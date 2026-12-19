@@ -8,35 +8,53 @@ import com.tricrotism.uworldguard.flags.StateFlag;
 import com.tricrotism.uworldguard.region.ApplicableRegionSet;
 import com.tricrotism.uworldguard.region.ProtectedRegion;
 import com.tricrotism.uworldguard.region.RegionContainerImpl;
+import com.tricrotism.uworldguard.region.RegionManager;
 import com.tricrotism.uworldguard.region.RegionQuery;
 import com.tricrotism.uworldguard.text.MessageService;
 import io.papermc.paper.event.block.VaultChangeStateEvent;
+import io.papermc.paper.event.entity.ItemTransportingEntityValidateTargetEvent;
 import org.bukkit.Location;
 import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
 import org.bukkit.Tag;
 import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.block.data.Directional;
+import org.bukkit.block.data.type.Chest;
+import org.bukkit.entity.Entity;
+import org.bukkit.entity.EntityType;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.*;
 import org.bukkit.event.enchantment.EnchantItemEvent;
+import org.bukkit.event.entity.CreatureSpawnEvent;
 import org.bukkit.event.inventory.BrewEvent;
 import org.bukkit.event.inventory.InventoryMoveItemEvent;
+import org.bukkit.inventory.DoubleChestInventory;
 import org.bukkit.inventory.Inventory;
+import org.bukkit.persistence.PersistentDataContainer;
+import org.bukkit.persistence.PersistentDataType;
 import org.jspecify.annotations.NullMarked;
 
+import java.util.Objects;
+
 /**
- * Automated and station-based block machinery: crafters, hoppers, dispensers, enchanting tables,
+ * Automated and station-based block machinery: crafters, hoppers, copper golems, dispensers, enchanting tables,
  * brewing stands, furnaces, TNT priming, sponges, and trial-chamber vaults. None of these run through
  * a player's build or interact check once placed, so each is its own way to keep acting inside a
  * region long after whoever set it up has gone.
  */
 @NullMarked
 public final class MachineListener implements Listener {
+
+    /**
+     * Where a copper golem was spawned, as {@code {x, y, z}} in its persistent data. A golem built
+     * before this was recorded gets the first place it is judged at.
+     */
+    private static final NamespacedKey GOLEM_HOME = Objects.requireNonNull(NamespacedKey.fromString("uworldguard:golem_home"));
 
     private final RegionContainerImpl container;
     private final RegionQuery query;
@@ -55,10 +73,19 @@ public final class MachineListener implements Listener {
         if (EventGate.disabled(event)) {
             return;
         }
-        final Block block = event.getBlock();
-        if (query.usesFlag(block.getWorld(), Flags.CRAFTER) && !query.testState(block, Flags.CRAFTER)) {
+        if (denies(event.getBlock(), Flags.CRAFTER)) {
             event.setCancelled(true);
         }
+    }
+
+    /**
+     * Whether {@code flag} is set anywhere in the block's world and denies at the block. The world is
+     * resolved once for both tests.
+     */
+    private boolean denies(final Block block, final StateFlag flag) {
+        final RegionManager manager = container.get(block.getWorld());
+        return manager != null && manager.anyRegionUses(flag)
+            && !manager.getApplicableRegions(block.getX(), block.getY(), block.getZ()).testState(flag);
     }
 
     /**
@@ -69,7 +96,8 @@ public final class MachineListener implements Listener {
      *
      * <p>With the flag unset the border still holds: a hopper may not pull from or push into a region
      * it does not stand in, as in WorldGuard. The end that moves the item answers for the other one,
-     * like a dispenser for its target.
+     * like a dispenser for its target. A double chest is judged at both halves, so a chest half
+     * outside a claim does not open its partner inside.
      *
      * <p>This is the hottest event the plugin listens to, it fires for every item every hopper moves,
      * and {@code getLocation()} allocates. So the work is laddered:
@@ -93,7 +121,10 @@ public final class MachineListener implements Listener {
         final Inventory initiator = event.getInitiator();
         final Inventory destination = event.getDestination();
         final boolean pulling = initiator == destination || initiator.equals(destination);
-        final Location targetAt = (pulling ? event.getSource() : destination).getLocation();
+        final Inventory target = pulling ? event.getSource() : destination;
+        // A double chest's own location is its midpoint, which floors into one half, so each half is judged.
+        final DoubleChestInventory doubleChest = target instanceof DoubleChestInventory chest ? chest : null;
+        final Location targetAt = (doubleChest != null ? doubleChest.getLeftSide() : target).getLocation();
         final Location known = targetAt != null ? targetAt : initiator.getLocation();
         if (known == null) {
             return;
@@ -102,26 +133,111 @@ public final class MachineListener implements Listener {
         if (EventGate.disabled(world, HOPPER_EVENT)) {
             return;
         }
-        final boolean flagged = flaggedAnywhere && query.usesFlag(world, Flags.HOPPER_TRANSFER);
-        final ApplicableRegionSet first = query.getApplicableRegions(known);
+        final RegionManager manager = container.get(world);
+        if (manager == null) {
+            return;
+        }
+        final boolean flagged = flaggedAnywhere && manager.anyRegionUses(Flags.HOPPER_TRANSFER);
+        final ApplicableRegionSet first = manager.getApplicableRegions(known.getBlockX(), known.getBlockY(), known.getBlockZ());
         if (flagged && !first.testState(Flags.HOPPER_TRANSFER)) {
             event.setCancelled(true);
             return;
         }
-        if (targetAt == null || !flagged && first.size() == 0) {
+        ApplicableRegionSet otherHalf = null;
+        if (doubleChest != null && targetAt != null) {
+            final Location rightAt = doubleChest.getRightSide().getLocation();
+            if (rightAt != null) {
+                final ApplicableRegionSet right = manager.getApplicableRegions(
+                    rightAt.getBlockX(), rightAt.getBlockY(), rightAt.getBlockZ());
+                if (right != first) {
+                    if (flagged && !right.testState(Flags.HOPPER_TRANSFER)) {
+                        event.setCancelled(true);
+                        return;
+                    }
+                    otherHalf = right;
+                }
+            }
+        }
+        if (targetAt == null || !flagged && first.size() == 0 && (otherHalf == null || otherHalf.size() == 0)) {
             return;
         }
         final Location actorAt = initiator.getLocation();
         if (actorAt == null) {
             return;
         }
-        final ApplicableRegionSet atActor = query.getApplicableRegions(actorAt);
-        if (atActor == first) {
+        final ApplicableRegionSet atActor = manager.getApplicableRegions(actorAt.getBlockX(), actorAt.getBlockY(), actorAt.getBlockZ());
+        if (atActor != first && (flagged && !atActor.testState(Flags.HOPPER_TRANSFER)
+            || !machineMayAct(atActor, first, Flags.HOPPER_TRANSFER))
+            || otherHalf != null && !machineMayAct(atActor, otherHalf, Flags.HOPPER_TRANSFER)) {
+            event.setCancelled(true);
+        }
+    }
+
+    /**
+     * Records where every copper golem is spawned, for {@link #onGolemTarget}.
+     */
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onGolemSpawn(final CreatureSpawnEvent event) {
+        if (event.getEntityType() == EntityType.COPPER_GOLEM) {
+            homeOf(event.getEntity());
+        }
+    }
+
+    private static int[] homeOf(final Entity golem) {
+        final PersistentDataContainer data = golem.getPersistentDataContainer();
+        final int[] home = data.get(GOLEM_HOME, PersistentDataType.INTEGER_ARRAY);
+        if (home != null && home.length == 3) {
+            return home;
+        }
+        final int[] here = {Location.locToBlock(golem.getX()), Location.locToBlock(golem.getY()), Location.locToBlock(golem.getZ())};
+        data.set(GOLEM_HOME, PersistentDataType.INTEGER_ARRAY, here);
+        return here;
+    }
+
+    /**
+     * Copper golems carry items between chests on their own, so one built outside a claim could
+     * empty the copper chests there. A golem is a machine like a hopper: it may not take from or fill
+     * a chest in a region it was not spawned in, unless {@code hopper-transfer} there says otherwise or
+     * the two share a {@code nonplayer-protection-domains} name. It is judged from where it was spawned,
+     * not where it stands, since unlike a hopper it can walk into the claim first. Both halves of a
+     * double chest are judged, since the golem opens the pair.
+     *
+     * <p>Fires each time a golem weighs a chest, so a world with no claims and no flag returns on
+     * two array walks, and a target outside every region costs one lookup.
+     */
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onGolemTarget(final ItemTransportingEntityValidateTargetEvent event) {
+        if (!event.isAllowed()
+            || !container.anyRegionUses(Flags.HOPPER_TRANSFER) && !container.anyClaims()) {
             return;
         }
-        if (flagged && !atActor.testState(Flags.HOPPER_TRANSFER)
-            || !machineMayAct(atActor, first, Flags.HOPPER_TRANSFER)) {
-            event.setCancelled(true);
+        if (EventGate.disabled(event)) {
+            return;
+        }
+        final Entity golem = event.getEntity();
+        final RegionManager manager = container.get(golem.getWorld());
+        if (manager == null) {
+            return;
+        }
+        final Block block = event.getBlock();
+        final int x = block.getX();
+        final int y = block.getY();
+        final int z = block.getZ();
+        final boolean flagged = manager.anyRegionUses(Flags.HOPPER_TRANSFER);
+        final ApplicableRegionSet atTarget = manager.getApplicableRegions(x, y, z);
+        ApplicableRegionSet atPartner = null;
+        if (block.getBlockData() instanceof Chest chest && chest.getType() != Chest.Type.SINGLE) {
+            final BlockFace partner = BuildProtectionListener.partnerOf(chest);
+            atPartner = manager.getApplicableRegions(x + partner.getModX(), y, z + partner.getModZ());
+        }
+        if (!flagged && atTarget.size() == 0 && (atPartner == null || atPartner.size() == 0)) {
+            return;
+        }
+        final int[] home = homeOf(golem);
+        final ApplicableRegionSet atGolem = manager.getApplicableRegions(home[0], home[1], home[2]);
+        if (!machineMayAct(atGolem, atTarget, Flags.HOPPER_TRANSFER)
+            || atPartner != null && !machineMayAct(atGolem, atPartner, Flags.HOPPER_TRANSFER)) {
+            event.setAllowed(false);
         }
     }
 
@@ -163,12 +279,18 @@ public final class MachineListener implements Listener {
             return;
         }
         final Block block = event.getBlock();
-        final World world = block.getWorld();
-        final boolean reaches = actsOnTarget(event.getItem().getType());
-        if (!reaches && !query.usesFlag(world, Flags.DISPENSE)) {
+        final RegionManager manager = container.get(block.getWorld());
+        if (manager == null) {
             return;
         }
-        final ApplicableRegionSet atDispenser = query.getApplicableRegions(block);
+        final boolean reaches = actsOnTarget(event.getItem().getType());
+        if (!reaches && !manager.anyRegionUses(Flags.DISPENSE)) {
+            return;
+        }
+        final int x = block.getX();
+        final int y = block.getY();
+        final int z = block.getZ();
+        final ApplicableRegionSet atDispenser = manager.getApplicableRegions(x, y, z);
         if (!atDispenser.testState(Flags.DISPENSE)) {
             event.setCancelled(true);
             return;
@@ -177,8 +299,8 @@ public final class MachineListener implements Listener {
             return;
         }
         final BlockFace facing = directional.getFacing();
-        final ApplicableRegionSet atTarget = query.getApplicableRegions(world,
-            block.getX() + facing.getModX(), block.getY() + facing.getModY(), block.getZ() + facing.getModZ());
+        final ApplicableRegionSet atTarget = manager.getApplicableRegions(
+            x + facing.getModX(), y + facing.getModY(), z + facing.getModZ());
         if (!machineMayAct(atDispenser, atTarget, Flags.BLOCK_PLACE)) {
             event.setCancelled(true);
         }
@@ -214,11 +336,13 @@ public final class MachineListener implements Listener {
 
     /**
      * Items a dispenser uses on the block in front of it with no event of their own to judge there:
-     * a bucket filling or draining it, bone meal, a lighter, TNT primed in place, a shulker box set down.
+     * a bucket filling or draining it, bone meal, a lighter, TNT primed in place, a shulker box set down,
+     * and shears or a glass bottle harvesting a beehive.
      */
     private static boolean actsOnTarget(final Material item) {
         return switch (item) {
-            case WATER_BUCKET, LAVA_BUCKET, POWDER_SNOW_BUCKET, BUCKET, BONE_MEAL, FLINT_AND_STEEL, TNT -> true;
+            case WATER_BUCKET, LAVA_BUCKET, POWDER_SNOW_BUCKET, BUCKET, BONE_MEAL, FLINT_AND_STEEL, TNT,
+                 SHEARS, GLASS_BOTTLE -> true;
             default -> Tag.SHULKER_BOXES.isTagged(item);
         };
     }
@@ -232,8 +356,7 @@ public final class MachineListener implements Listener {
         if (EventGate.disabled(event)) {
             return;
         }
-        final Block block = event.getBlock();
-        if (!query.usesFlag(block.getWorld(), Flags.TNT_PRIME) || query.testState(block, Flags.TNT_PRIME)) {
+        if (!denies(event.getBlock(), Flags.TNT_PRIME)) {
             return;
         }
         if (event.getPrimingEntity() instanceof Player player && Bypass.has(player)) {
@@ -247,8 +370,7 @@ public final class MachineListener implements Listener {
         if (EventGate.disabled(event)) {
             return;
         }
-        final Block block = event.getBlock();
-        if (query.usesFlag(block.getWorld(), Flags.SPONGE_ABSORB) && !query.testState(block, Flags.SPONGE_ABSORB)) {
+        if (denies(event.getBlock(), Flags.SPONGE_ABSORB)) {
             event.setCancelled(true);
         }
     }
@@ -275,7 +397,7 @@ public final class MachineListener implements Listener {
             return;
         }
         event.setCancelled(true);
-        messages.sendDeny(player, Flags.VAULT_USE);
+        messages.sendRegionDeny(player, Flags.VAULT_USE, set);
     }
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
@@ -284,12 +406,12 @@ public final class MachineListener implements Listener {
             return;
         }
         final Player player = event.getEnchanter();
-        if (query.getApplicableRegions(event.getEnchantBlock())
-            .testState(Flags.ENCHANT, player.getUniqueId()) || Bypass.has(player)) {
+        final ApplicableRegionSet set = query.getApplicableRegions(event.getEnchantBlock());
+        if (set.testState(Flags.ENCHANT, player.getUniqueId()) || Bypass.has(player)) {
             return;
         }
         event.setCancelled(true);
-        messages.sendDeny(player, Flags.ENCHANT);
+        messages.sendRegionDeny(player, Flags.ENCHANT, set);
     }
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
@@ -297,8 +419,7 @@ public final class MachineListener implements Listener {
         if (EventGate.disabled(event)) {
             return;
         }
-        final Block block = event.getBlock();
-        if (query.usesFlag(block.getWorld(), Flags.BREW) && !query.testState(block, Flags.BREW)) {
+        if (denies(event.getBlock(), Flags.BREW)) {
             event.setCancelled(true);
         }
     }
@@ -312,8 +433,7 @@ public final class MachineListener implements Listener {
         if (EventGate.disabled(event)) {
             return;
         }
-        final Block block = event.getBlock();
-        if (query.usesFlag(block.getWorld(), Flags.SMELT) && !query.testState(block, Flags.SMELT)) {
+        if (denies(event.getBlock(), Flags.SMELT)) {
             event.setCancelled(true);
         }
     }

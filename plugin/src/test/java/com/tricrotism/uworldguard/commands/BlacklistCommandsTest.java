@@ -6,7 +6,7 @@ import com.tricrotism.uworldguard.text.MessageService;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.Material;
-import org.incendo.cloud.paper.util.sender.Source;
+import org.bukkit.command.CommandSender;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -17,7 +17,6 @@ import org.mockbukkit.mockbukkit.plugin.PluginMock;
 import org.mockbukkit.mockbukkit.world.WorldMock;
 
 import java.io.File;
-import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -39,7 +38,7 @@ class BlacklistCommandsTest {
     private BlacklistService service;
     private BlacklistCommands commands;
     private PlayerMock admin;
-    private Source sender;
+    private CommandSender sender;
 
     @BeforeEach
     void setUp() throws Exception {
@@ -54,13 +53,7 @@ class BlacklistCommandsTest {
         service = new BlacklistService(plugin, new MessageService(plugin));
         commands = new BlacklistCommands(plugin, service);
         admin = server.addPlayer();
-        sender = (Source) Proxy.newProxyInstance(BlacklistCommandsTest.class.getClassLoader(),
-            new Class<?>[]{Source.class}, (proxy, method, args) -> switch (method.getName()) {
-                case "source" -> admin;
-                case "equals" -> proxy == args[0];
-                case "hashCode" -> System.identityHashCode(proxy);
-                default -> throw new UnsupportedOperationException(method.getName());
-            });
+        sender = admin;
     }
 
     @AfterEach
@@ -83,6 +76,24 @@ class BlacklistCommandsTest {
         assertTrue(reply().startsWith("Added entry #1."));
         commands.set(sender, "global", 1, "on-place", "deny,tell");
         assertEquals("Set on-place on entry #1.", reply());
+    }
+
+    /**
+     * Legacy materials have no key, and asking one for it threw on every keystroke.
+     */
+    @Test
+    void itemSuggestionsLeaveLegacyMaterialsOut() {
+        final List<String> offered = commands.suggestItems(null, "dia");
+
+        assertTrue(offered.contains("diamond"), offered.toString());
+        assertTrue(offered.stream().allMatch(name -> name.startsWith("dia")), offered.toString());
+    }
+
+    @Test
+    void itemSuggestionsKeepTheSpaceAfterAComma() {
+        final List<String> offered = commands.suggestItems(null, "tnt, lav");
+
+        assertTrue(offered.contains("tnt, lava_bucket"), offered.toString());
     }
 
     @Test

@@ -51,6 +51,21 @@ import java.util.UUID;
         };
     }
 
+    /**
+     * The player steering or behind {@code entity}: a player riding it first, since the rider chose
+     * where it goes, then {@link #of}.
+     */
+    static @Nullable Player riderOrOf(final Entity entity) {
+        if (!entity.isEmpty()) {
+            for (final Entity passenger : entity.getPassengers()) {
+                if (passenger instanceof Player rider) {
+                    return rider;
+                }
+            }
+        }
+        return of(entity);
+    }
+
     private static @Nullable Player owner(final Tameable pet) {
         final UUID id = pet.getOwnerUniqueId();
         return id == null ? null : Bukkit.getPlayer(id);

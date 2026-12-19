@@ -19,10 +19,14 @@ public final class IntegerFlag extends Flag<Integer> {
         }
     }
 
+    /**
+     * A stored number outside the {@code int} range is refused rather than wrapped into a different value.
+     */
     @Override
     public @Nullable Integer unmarshal(final Object stored) {
         if (stored instanceof Number n) {
-            return n.intValue();
+            final double value = n.doubleValue();
+            return value >= Integer.MIN_VALUE && value <= Integer.MAX_VALUE ? n.intValue() : null;
         }
         return parse(String.valueOf(stored));
     }

@@ -200,6 +200,14 @@ public final class WrappedRegionSet implements ApplicableRegionSet {
             FlagQueryAlgorithms.association(subject, regions), flag);
     }
 
+    /**
+     * WorldGuard's collection: values from the highest priority that set one, skipping regions that
+     * are parents of a region already walked, then the global region, then the flag's default.
+     *
+     * @param subject who the values must apply to
+     * @param flag    the flag to collect
+     * @return the values found, or a list of the default when none is set
+     */
     @Override
     @SuppressWarnings("unchecked")
     public <V> Collection<V> queryAllValues(final RegionAssociable subject, final Flag<V> flag) {
@@ -210,21 +218,47 @@ public final class WrappedRegionSet implements ApplicableRegionSet {
         }
         final com.tricrotism.uworldguard.flags.Flag<Object> engine = FlagBridge.engineFlag(flag);
         if (engine == null) {
-            return List.of();
+            return defaultValues(flag);
         }
         final UUID uuid = uuidOf(subject);
         final List<V> values = new ArrayList<>(4);
+        List<com.tricrotism.uworldguard.region.ProtectedRegion> ignoredParents = null;
+        boolean found = false;
+        int minimum = 0;
         for (int i = 0, n = backing.size(); i < n; i++) {
-            addValue(values, flag, engine, backing.get(i), uuid);
+            final com.tricrotism.uworldguard.region.ProtectedRegion region = backing.get(i);
+            if (found && region.getPriority() < minimum) {
+                break;
+            }
+            if (ignoredParents != null && ignoredParents.contains(region)) {
+                continue;
+            }
+            final V value = valueIn(flag, engine, region, uuid);
+            if (value != null) {
+                values.add(value);
+                found = true;
+                minimum = region.getPriority();
+            }
+            for (com.tricrotism.uworldguard.region.ProtectedRegion parent = region.getParent();
+                 parent != null; parent = parent.getParent()) {
+                if (ignoredParents == null) {
+                    ignoredParents = new ArrayList<>(2);
+                }
+                ignoredParents.add(parent);
+            }
         }
-        if (values.isEmpty() && manager != null) {
-            final com.tricrotism.uworldguard.region.ProtectedRegion global =
-                manager.getRegion(com.tricrotism.uworldguard.region.GlobalProtectedRegion.ID);
+        if (values.isEmpty()) {
+            final com.tricrotism.uworldguard.region.ProtectedRegion global = engineGlobal();
             if (global != null) {
                 addValue(values, flag, engine, global, uuid);
             }
         }
-        return values;
+        return values.isEmpty() ? defaultValues(flag) : values;
+    }
+
+    private static <V> Collection<V> defaultValues(final Flag<V> flag) {
+        final V fallback = flag.getDefault();
+        return fallback != null ? List.of(fallback) : List.of();
     }
 
     /**

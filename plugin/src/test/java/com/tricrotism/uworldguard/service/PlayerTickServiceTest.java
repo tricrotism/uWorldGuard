@@ -7,6 +7,10 @@ import com.tricrotism.uworldguard.region.RegionManager;
 import com.tricrotism.uworldguard.storage.RegionStore;
 import com.tricrotism.uworldguard.util.BlockVector3;
 import org.bukkit.Location;
+import org.bukkit.NamespacedKey;
+import org.bukkit.persistence.PersistentDataType;
+import org.bukkit.potion.PotionEffect;
+import org.bukkit.potion.PotionEffectType;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.mockbukkit.mockbukkit.MockBukkit;
@@ -105,6 +109,117 @@ class PlayerTickServiceTest {
         server.getScheduler().performTicks(20);
         assertEquals(Set.of(staff.getUniqueId()), holders, "only the holder is listed");
         assertFalse(holders.contains(other.getUniqueId()));
+    }
+
+    @Test
+    void infiniteEffectsAreInfiniteAndSwitchBackWhenTurnedOff() {
+        final ServerMock server = MockBukkit.mock();
+        final PluginMock plugin = MockBukkit.createMockPlugin("uWorldGuard");
+        final WorldMock world = server.addSimpleWorld("world");
+        final RegionContainerImpl container = new RegionContainerImpl(plugin, NO_STORE);
+        container.loadAll();
+        final RegionManager manager = container.get(world);
+        assertNotNull(manager);
+        final ProtectedCuboidRegion spawn =
+            new ProtectedCuboidRegion("spawn", BlockVector3.at(-32, 0, -32), BlockVector3.at(32, 255, 32));
+        spawn.setFlag(Flags.GIVE_EFFECTS, Flags.GIVE_EFFECTS.parse("NIGHT_VISION"));
+        manager.addRegion(spawn);
+        final PlayerMock player = server.addPlayer();
+        player.teleport(new Location(world, 0, 64, 0));
+
+        final PlayerTickService service = new PlayerTickService(plugin, container, container.createQuery(),
+            new ChunkUnloadService(plugin, container));
+        service.infiniteEffects(true);
+        service.start(null);
+        server.getScheduler().performTicks(20);
+        final PotionEffect given = player.getPotionEffect(PotionEffectType.NIGHT_VISION);
+        assertNotNull(given);
+        assertTrue(given.isInfinite(), "applied with an infinite duration");
+
+        service.infiniteEffects(false);
+        server.getScheduler().performTicks(20);
+        final PotionEffect timed = player.getPotionEffect(PotionEffectType.NIGHT_VISION);
+        assertNotNull(timed);
+        assertFalse(timed.isInfinite(), "turning the option off replaces the infinite effect");
+
+        service.infiniteEffects(true);
+        server.getScheduler().performTicks(20);
+        spawn.setFlag(Flags.GIVE_EFFECTS, Flags.GIVE_EFFECTS.parse("NIGHT_VISION:1"));
+        server.getScheduler().performTicks(20);
+        spawn.setFlag(Flags.GIVE_EFFECTS, Flags.GIVE_EFFECTS.parse("NIGHT_VISION"));
+        server.getScheduler().performTicks(20);
+        final PotionEffect lowered = player.getPotionEffect(PotionEffectType.NIGHT_VISION);
+        assertNotNull(lowered);
+        assertEquals(0, lowered.getAmplifier(), "a lowered amplifier replaces the infinite effect");
+    }
+
+    @Test
+    void anInfiniteEffectTheCurrentRegionGrantsComesBackAfterItIsCleared() {
+        final ServerMock server = MockBukkit.mock();
+        final PluginMock plugin = MockBukkit.createMockPlugin("uWorldGuard");
+        final WorldMock world = server.addSimpleWorld("world");
+        final RegionContainerImpl container = new RegionContainerImpl(plugin, NO_STORE);
+        container.loadAll();
+        final RegionManager manager = container.get(world);
+        assertNotNull(manager);
+        final ProtectedCuboidRegion spawn =
+            new ProtectedCuboidRegion("spawn", BlockVector3.at(-32, 0, -32), BlockVector3.at(32, 255, 32));
+        spawn.setFlag(Flags.GIVE_EFFECTS, Flags.GIVE_EFFECTS.parse("NIGHT_VISION"));
+        manager.addRegion(spawn);
+        final PlayerMock player = server.addPlayer();
+        player.teleport(new Location(world, 0, 64, 0));
+
+        final PlayerTickService service = new PlayerTickService(plugin, container, container.createQuery(),
+            new ChunkUnloadService(plugin, container));
+        service.infiniteEffects(true);
+        service.start(null);
+        server.getScheduler().performTicks(20);
+        assertNotNull(player.getPotionEffect(PotionEffectType.NIGHT_VISION));
+
+        player.removePotionEffect(PotionEffectType.NIGHT_VISION);
+        server.getScheduler().performTicks(200);
+
+        final PotionEffect back = player.getPotionEffect(PotionEffectType.NIGHT_VISION);
+        assertNotNull(back, "milk or /effect clear does not end the region's grant");
+        assertTrue(back.isInfinite());
+    }
+
+    @Test
+    void infiniteEffectsLeftByACrashAreStrippedOutsideTheRegion() {
+        final ServerMock server = MockBukkit.mock();
+        final PluginMock plugin = MockBukkit.createMockPlugin("uWorldGuard");
+        final WorldMock world = server.addSimpleWorld("world");
+        final RegionContainerImpl container = new RegionContainerImpl(plugin, NO_STORE);
+        container.loadAll();
+        final RegionManager manager = container.get(world);
+        assertNotNull(manager);
+        final ProtectedCuboidRegion spawn =
+            new ProtectedCuboidRegion("spawn", BlockVector3.at(-32, 0, -32), BlockVector3.at(32, 255, 32));
+        spawn.setFlag(Flags.GIVE_EFFECTS, Flags.GIVE_EFFECTS.parse("NIGHT_VISION"));
+        manager.addRegion(spawn);
+        final PlayerMock outside = server.addPlayer();
+        outside.teleport(new Location(world, 500, 64, 500));
+        final PlayerMock inside = server.addPlayer();
+        inside.teleport(new Location(world, 0, 64, 0));
+        final NamespacedKey key = new NamespacedKey(plugin, "infinite-effects");
+        for (final PlayerMock player : List.of(outside, inside)) {
+            player.addPotionEffect(new PotionEffect(PotionEffectType.NIGHT_VISION, PotionEffect.INFINITE_DURATION, 0));
+            player.getPersistentDataContainer().set(key, PersistentDataType.LIST.strings(),
+                List.of(PotionEffectType.NIGHT_VISION.getKey().asString()));
+        }
+
+        final PlayerTickService service = new PlayerTickService(plugin, container, container.createQuery(),
+            new ChunkUnloadService(plugin, container));
+        service.infiniteEffects(true);
+        service.start(null);
+        server.getScheduler().performTicks(20);
+
+        assertNull(outside.getPotionEffect(PotionEffectType.NIGHT_VISION), "stripped once outside the region");
+        assertFalse(outside.getPersistentDataContainer().has(key), "the record goes with the effect");
+        final PotionEffect kept = inside.getPotionEffect(PotionEffectType.NIGHT_VISION);
+        assertNotNull(kept);
+        assertTrue(kept.isInfinite(), "kept while still inside");
+        assertTrue(inside.getPersistentDataContainer().has(key));
     }
 
     @Test

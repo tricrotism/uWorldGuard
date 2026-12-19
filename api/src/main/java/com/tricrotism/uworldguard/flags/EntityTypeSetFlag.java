@@ -13,6 +13,7 @@ import java.util.*;
  * A flag whose value is a set of {@link EntityType}s — used by {@code deny-spawn}. Parsing accepts a
  * comma-separated list of either namespaced keys ({@code minecraft:creeper}) or plain names
  * ({@code CREEPER}), so a list copied out of a WorldGuard region file and one typed by hand both work.
+ * One unknown name refuses the whole input.
  *
  * <p>Values marshal back as namespaced keys, matching what WorldGuard writes.
  */
@@ -23,27 +24,46 @@ public final class EntityTypeSetFlag extends Flag<Set<EntityType>> {
         super(name);
     }
 
+    /**
+     * Typed input is all or nothing, so a misspelt entity is refused instead of silently dropped.
+     */
     @Override
     public @Nullable Set<EntityType> parse(final String input) {
-        final Set<EntityType> types = EnumSet.noneOf(EntityType.class);
-        for (final String raw : input.split(",")) {
-            final EntityType type = entityType(raw);
-            if (type != null) {
-                types.add(type);
-            }
-        }
-        return types.isEmpty() ? null : types;
+        final List<String> unreadable = new ArrayList<>(0);
+        final Set<EntityType> types = read(Arrays.asList(input.split(",")), unreadable);
+        return unreadable.isEmpty() ? types : null;
     }
 
     @Override
-    public @Nullable Set<EntityType> unmarshal(final Object stored) {
-        if (!(stored instanceof Collection<?> list)) {
-            return parse(String.valueOf(stored));
-        }
-        final Set<EntityType> types = EnumSet.noneOf(EntityType.class);
+    public List<String> unreadableTokens(final String input) {
         final List<String> unreadable = new ArrayList<>(0);
-        for (final Object element : list) {
-            final String token = String.valueOf(element);
+        read(Arrays.asList(input.split(",")), unreadable);
+        return unreadable;
+    }
+
+    /**
+     * Stored values load leniently: the readable entries are kept and the rest reported.
+     */
+    @Override
+    public @Nullable Set<EntityType> unmarshal(final Object stored) {
+        final Collection<?> tokens = stored instanceof Collection<?> list
+            ? list : Arrays.asList(String.valueOf(stored).split(","));
+        final List<String> unreadable = new ArrayList<>(0);
+        final Set<EntityType> types = read(tokens, unreadable);
+        DroppedValues.report(getName(), unreadable);
+        return types;
+    }
+
+    /**
+     * @param unreadable collects the non-blank tokens naming no entity type
+     */
+    private static @Nullable Set<EntityType> read(final Collection<?> tokens, final List<String> unreadable) {
+        final Set<EntityType> types = EnumSet.noneOf(EntityType.class);
+        for (final Object raw : tokens) {
+            final String token = String.valueOf(raw).trim();
+            if (token.isEmpty()) {
+                continue;
+            }
             final EntityType type = entityType(token);
             if (type != null) {
                 types.add(type);
@@ -51,7 +71,6 @@ public final class EntityTypeSetFlag extends Flag<Set<EntityType>> {
                 unreadable.add(token);
             }
         }
-        DroppedValues.report(getName(), unreadable);
         return types.isEmpty() ? null : types;
     }
 

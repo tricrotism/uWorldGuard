@@ -31,6 +31,7 @@ import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.World;
 import org.bukkit.entity.Entity;
+import org.bukkit.entity.EntityType;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.event.*;
@@ -60,6 +61,7 @@ public final class MovementListener implements Listener {
     private static final long[] STATE_FLAGS = Flags.mask(Flags.GAME_MODE, Flags.WALK_SPEED, Flags.FLY_SPEED,
         Flags.FLY, Flags.DISABLE_COLLISION, Flags.CHAT_PREFIX, Flags.CHAT_SUFFIX, Flags.SEND_CHAT,
         Flags.RECEIVE_CHAT, Flags.HIDE_PLAYERS);
+    private static final @Nullable EntityType CUSHION = EntityListener.entityType("CUSHION");
 
     private final Plugin plugin;
     private final RegionQuery query;
@@ -91,6 +93,10 @@ public final class MovementListener implements Listener {
      * Players with a post-teleport settle queued, so a burst of teleports queues one task.
      */
     private final Set<UUID> settling = ConcurrentHashMap.newKeySet();
+    /**
+     * TASK-mode players standing in a refused region whose world spawn is refused too, already told.
+     */
+    private final Set<UUID> stranded = ConcurrentHashMap.newKeySet();
 
     private volatile boolean taskMode;
     private volatile int taskTicks;
@@ -216,13 +222,19 @@ public final class MovementListener implements Listener {
     /**
      * Respawning moves the player without a move or teleport event. Nothing to refuse here, only the
      * effects and state of where they died versus where they come back.
+     *
+     * <p>In TASK mode the tracked position also moves to the respawn point. Left at the death spot,
+     * the next poll would judge the respawn as a walk out of it, and an {@code exit deny} region
+     * would teleport the player back to where they died.
      */
     @EventHandler(priority = EventPriority.MONITOR)
     public void onRespawn(final PlayerRespawnEvent event) {
-        if (!taskMode) {
-            final Player player = event.getPlayer();
-            settleAfter(event, player, player.getLocation(), event.getRespawnLocation());
+        final Player player = event.getPlayer();
+        final Location respawn = event.getRespawnLocation();
+        if (taskMode) {
+            lastPosition.put(player.getUniqueId(), respawn.clone());
         }
+        settleAfter(event, player, player.getLocation(), respawn);
     }
 
     /**
@@ -299,6 +311,7 @@ public final class MovementListener implements Listener {
         }
         readSettings(settings);
         lastPosition.clear();
+        stranded.clear();
         start();
     }
 
@@ -407,6 +420,9 @@ public final class MovementListener implements Listener {
             if (deniedInside(player, uuid, here)) {
                 eject(player, uuid, last, here);
             } else {
+                if (!stranded.isEmpty()) {
+                    stranded.remove(uuid);
+                }
                 applyState(player, here);
             }
             return;
@@ -419,6 +435,9 @@ public final class MovementListener implements Listener {
             if (deniedInside(player, uuid, toSet)) {
                 eject(player, uuid, last, toSet);
                 return;
+            }
+            if (!stranded.isEmpty()) {
+                stranded.remove(uuid);
             }
             lastPosition.put(uuid, current);
             applyState(player, toSet);
@@ -451,7 +470,7 @@ public final class MovementListener implements Listener {
         if (set.isEmpty() || Bypass.has(player)) {
             return false;
         }
-        return !set.testState(Flags.ENTRY, uuid) && !isMember(set, uuid);
+        return !set.testStateExemptingMembers(Flags.ENTRY, uuid);
     }
 
     /**
@@ -459,6 +478,11 @@ public final class MovementListener implements Listener {
      * accepted at and falling back to world spawn. The fallback is re-checked, because a region whose
      * entry flag changed while someone stood in it makes their last accepted position denied too —
      * teleporting them back there would leave them stuck, re-ejected every sweep.
+     *
+     * <p>When world spawn is refused as well there is nowhere to send them. The player stays put,
+     * gets the denial message once, and is left alone by later sweeps until a poll finds them
+     * somewhere they are allowed. Without that, every sweep teleported them to the same refused
+     * spawn and messaged them again, once a second.
      */
     private void eject(
         final Player player, final UUID uuid, final @Nullable Location last, final ApplicableRegionSet set
@@ -466,7 +490,15 @@ public final class MovementListener implements Listener {
         Location target = last;
         if (target == null || deniedInside(player, uuid, query.getApplicableRegions(target))) {
             target = player.getWorld().getSpawnLocation();
+            if (deniedInside(player, uuid, query.getApplicableRegions(target))) {
+                lastPosition.put(uuid, player.getLocation());
+                if (stranded.add(uuid)) {
+                    messages.sendFlag(player, set.queryValue(Flags.ENTRY_DENY_MESSAGE, uuid), "entry-denied");
+                }
+                return;
+            }
         }
+        stranded.remove(uuid);
         dismountIfRiding(player);
         lastPosition.put(uuid, target);
         messages.sendFlag(player, set.queryValue(Flags.ENTRY_DENY_MESSAGE, player.getUniqueId()), "entry-denied");
@@ -515,14 +547,14 @@ public final class MovementListener implements Listener {
         }
         final UUID uuid = player.getUniqueId();
 
-        if (entering && !toSet.testState(Flags.ENTRY, uuid) && !isMember(toSet, uuid)) {
+        if (entering && !toSet.testStateExemptingMembers(Flags.ENTRY, uuid)) {
             DenyDebug.explain(player, Flags.ENTRY, toSet);
             messages.sendFlag(player, toSet.queryValue(Flags.ENTRY_DENY_MESSAGE, player.getUniqueId()), "entry-denied");
             return true;
         }
 
-        if (leaving && !fromSet.testState(Flags.EXIT, uuid) && !isMember(fromSet, uuid)
-            && !Boolean.TRUE.equals(fromSet.queryValue(Flags.EXIT_OVERRIDE, player.getUniqueId()))) {
+        if (leaving && !fromSet.testStateExemptingMembers(Flags.EXIT, uuid)
+            &&!Boolean.TRUE.equals(fromSet.queryValue(Flags.EXIT_OVERRIDE, player.getUniqueId()))) {
             DenyDebug.explain(player, Flags.EXIT, fromSet);
             messages.sendFlag(player, fromSet.queryValue(Flags.EXIT_DENY_MESSAGE, player.getUniqueId()), "exit-denied");
             return true;
@@ -679,11 +711,11 @@ public final class MovementListener implements Listener {
                 continue;
             }
             final UUID uuid = player.getUniqueId();
-            if (entering && !toSet.testState(Flags.ENTRY, uuid) && !isMember(toSet, uuid)) {
+            if (entering && !toSet.testStateExemptingMembers(Flags.ENTRY, uuid)) {
                 DenyDebug.explain(player, Flags.ENTRY, toSet);
                 messages.sendFlag(player, toSet.queryValue(Flags.ENTRY_DENY_MESSAGE, player.getUniqueId()), "entry-denied");
             } else if (leaving && !Boolean.TRUE.equals(fromSet.queryValue(Flags.EXIT_OVERRIDE, uuid))
-                && !fromSet.testState(Flags.EXIT, uuid) && !isMember(fromSet, uuid)) {
+                && !fromSet.testStateExemptingMembers(Flags.EXIT, uuid)) {
                 DenyDebug.explain(player, Flags.EXIT, fromSet);
                 messages.sendFlag(player, fromSet.queryValue(Flags.EXIT_DENY_MESSAGE, player.getUniqueId()), "exit-denied");
             } else if (levelled && !isMember(toSet, uuid) && levelDenied(player, toSet)) {
@@ -722,8 +754,10 @@ public final class MovementListener implements Listener {
 
     /**
      * Blocks mounting a vehicle that sits in a region the player may not enter (otherwise a player
-     * could mount an animal standing inside a no-entry region and be carried in). Tracking starts in
-     * {@link #onMounted}, once no other plugin can still cancel the mount.
+     * could mount an animal standing inside a no-entry region and be carried in). Sitting on a
+     * cushion (26.3) also needs {@code ride}, since a cushion is not a vehicle and the vehicle check
+     * never sees it. Tracking starts in {@link #onMounted}, once no other plugin can still cancel the
+     * mount.
      */
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onMount(final EntityMountEvent event) {
@@ -736,9 +770,13 @@ public final class MovementListener implements Listener {
         final Entity mount = event.getMount();
         if (!Bypass.has(player)) {
             final ApplicableRegionSet set = query.getApplicableRegions(mount);
-            if (!set.testState(Flags.ENTRY, player.getUniqueId()) && !isMember(set, player.getUniqueId())) {
+            if (!set.testStateExemptingMembers(Flags.ENTRY, player.getUniqueId())) {
                 event.setCancelled(true);
                 messages.sendFlag(player, set.queryValue(Flags.ENTRY_DENY_MESSAGE, player.getUniqueId()), "entry-denied");
+                return;
+            }
+            if (mount.getType() == CUSHION && !set.testBuild(player.getUniqueId(), Flags.RIDE)) {
+                event.setCancelled(true);
                 return;
             }
         }
@@ -915,12 +953,14 @@ public final class MovementListener implements Listener {
      * any world or player, so it goes to the global region thread, and a player command goes to that
      * player's own scheduler. Besides being the Folia-correct owning thread in each case, this keeps
      * an arbitrary command out of the middle of the move event we are still handling.
+     *
+     * <p>PlaceholderAPI values lose their whitespace, so a value with spaces cannot add arguments.
      */
     private void runCommand(final Player player, final @Nullable String raw, final boolean console) {
         if (raw == null || raw.isBlank() || Bypass.has(player)) {
             return;
         }
-        final String command = messages.expand(player, raw.replace("%player%", player.getName()));
+        final String command = messages.expandForCommand(player, raw.replace("%player%", player.getName()));
         if (console) {
             plugin.getServer().getGlobalRegionScheduler().execute(plugin,
                 () -> Bukkit.dispatchCommand(Bukkit.getConsoleSender(), command));
@@ -1154,7 +1194,7 @@ public final class MovementListener implements Listener {
         }
 
         final Double walk = toSet.worldUses(Flags.WALK_SPEED) && !bypass ? toSet.queryValue(Flags.WALK_SPEED, uuid) : null;
-        if (walk != null) {
+        if (walk != null && Double.isFinite(walk)) {
             final float target = clampSpeed(walk.floatValue());
             if (player.getWalkSpeed() != target) {
                 if (savedWalkSpeed.get(uuid) == null) {
@@ -1173,7 +1213,7 @@ public final class MovementListener implements Listener {
         }
 
         final Double fly = toSet.worldUses(Flags.FLY_SPEED) && !bypass ? toSet.queryValue(Flags.FLY_SPEED, uuid) : null;
-        if (fly != null) {
+        if (fly != null && Double.isFinite(fly)) {
             final float target = clampSpeed(fly.floatValue());
             if (player.getFlySpeed() != target) {
                 if (savedFlySpeed.get(uuid) == null) {
@@ -1375,6 +1415,7 @@ public final class MovementListener implements Listener {
         chatTags.clear(uuid);
         hidden.remove(uuid);
         lastPosition.remove(uuid);
+        stranded.remove(uuid);
         settling.remove(uuid);
         Bypass.clear(uuid);
         DenyDebug.clear(uuid);

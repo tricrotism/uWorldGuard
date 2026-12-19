@@ -267,6 +267,64 @@ public final class ApplicableRegionSet {
     }
 
     /**
+     * {@link #testState(StateFlag, UUID)} with WorldGuard's {@code entry} and {@code exit} default
+     * group: a region's value without a group qualifier applies only to subjects who are not members
+     * of that region (as {@link ProtectedRegion#isMember}, parents included). A value with a
+     * qualifier applies to exactly that group, as {@code testState} reads it. A region whose value does
+     * not apply to the subject is skipped, so a lower-priority region, the global region or the flag's
+     * default decides.
+     *
+     * <p>Walks the regions itself rather than asking a storage backend, so call it on boundary
+     * crossings, not per block.
+     *
+     * @param flag the flag to resolve
+     * @param subject the player asking, or {@code null} for a cause with no player, which is never a member
+     * @return whether the resolved state is {@link State#ALLOW}
+     */
+    public boolean testStateExemptingMembers(final StateFlag flag, final @Nullable UUID subject) {
+        if (!worldUsesOrUnknown(flag)) {
+            return flag.getDefault() == State.ALLOW;
+        }
+        final boolean groups = groupsActive();
+        boolean found = false;
+        int bestPriority = 0;
+        State result = null;
+        for (int i = 0, n = applicable.size(); i < n; i++) {
+            final ProtectedRegion region = applicable.get(i);
+            if (found && region.getPriority() < bestPriority) {
+                break;
+            }
+            final State v = region.getFlag(flag);
+            if (v != null && appliesExemptingMembers(region, flag, subject, groups)) {
+                if (!found) {
+                    found = true;
+                    bestPriority = region.getPriority();
+                    result = v;
+                } else if (v == State.DENY) {
+                    result = State.DENY;
+                }
+            }
+        }
+        if (!found && global != null) {
+            final State v = global.getFlag(flag);
+            if (v != null && appliesExemptingMembers(global, flag, subject, groups)) {
+                result = v;
+            }
+        }
+        return (result != null ? result : flag.getDefault()) == State.ALLOW;
+    }
+
+    private static boolean appliesExemptingMembers(
+        final ProtectedRegion region, final Flag<?> flag, final @Nullable UUID subject, final boolean groups
+    ) {
+        final RegionGroup explicit = groups ? region.getExplicitFlagGroup(flag) : null;
+        if (explicit != null) {
+            return explicit.contains(subject == null ? null : region.getAssociation(subject));
+        }
+        return subject == null || !region.isMember(subject);
+    }
+
+    /**
      * Whether {@code region}'s value for {@code flag} applies to {@code subject}. Callers test
      * {@link #groupsActive} once per query first, so a world without qualifiers never gets here.
      */
@@ -290,9 +348,14 @@ public final class ApplicableRegionSet {
     }
 
     /**
-     * Whether the subject may build here. An explicit {@code build} flag wins; otherwise
-     * membership of the highest-priority region decides; otherwise the presence of any
-     * region means protected (deny).
+     * Whether the subject may build here, as WorldGuard decides it. An explicit {@code build} flag on
+     * the highest-priority regions wins. Otherwise the subject must be a member of every
+     * non-passthrough region at that priority, except a region that is a parent of one the subject is
+     * a member of there. Where no region applies, the global region decides: an explicit
+     * {@code build} on it, else, if it has owners or members, only they may build, else anyone may.
+     *
+     * @param subject the player asking, or {@code null} for a cause with no player behind it
+     * @return whether building is allowed
      */
     public boolean canBuild(final @Nullable UUID subject) {
         final boolean passthrough = worldUsesOrUnknown(Flags.PASSTHROUGH);
@@ -313,14 +376,21 @@ public final class ApplicableRegionSet {
         }
 
         if (top == null) {
-            final State g = global != null ? global.getFlag(Flags.BUILD) : null;
-            return g != State.DENY || buildFlag && groupsActive() && !appliesTo(global, Flags.BUILD, subject);
+            final ProtectedRegion g = global;
+            if (g == null) {
+                return true;
+            }
+            final State v = buildFlag ? g.getFlag(Flags.BUILD) : null;
+            if (v != null && (!groupsActive() || appliesTo(g, Flags.BUILD, subject))) {
+                return v == State.ALLOW;
+            }
+            return g.getOwners().isEmpty() && g.getMembers().isEmpty() || subject != null && g.isMember(subject);
         }
         final boolean groups = buildFlag && groupsActive();
 
         final int topPriority = top.getPriority();
         State explicit = null;
-        boolean memberOfTop = false;
+        boolean nonMember = false;
         for (int i = start, n = applicable.size(); i < n; i++) {
             final ProtectedRegion region = applicable.get(i);
             if (passthrough && i != start && region.getFlag(Flags.PASSTHROUGH) == State.ALLOW) {
@@ -335,15 +405,59 @@ public final class ApplicableRegionSet {
                     explicit = explicit == State.DENY ? State.DENY : v;
                 }
             }
-            if (subject != null && region.isMember(subject)) {
-                memberOfTop = true;
+            if (!nonMember && (subject == null || !region.isMember(subject))) {
+                nonMember = true;
             }
         }
 
         if (explicit != null) {
             return explicit == State.ALLOW;
         }
-        return memberOfTop;
+        return !nonMember || subject != null && memberOfTier(start, topPriority, passthrough, subject);
+    }
+
+    /**
+     * The slow half of {@link #canBuild}, reached only once some top-priority region turned the
+     * subject away: whether every region in that tier the subject is not a member of is a parent of
+     * one it is. WorldGuard skips such a parent, since membership of the child is the narrower grant.
+     */
+    private boolean memberOfTier(final int start, final int topPriority, final boolean passthrough, final UUID subject) {
+        for (int i = start, n = applicable.size(); i < n; i++) {
+            final ProtectedRegion region = applicable.get(i);
+            if (passthrough && i != start && region.getFlag(Flags.PASSTHROUGH) == State.ALLOW) {
+                continue;
+            }
+            if (region.getPriority() != topPriority) {
+                break;
+            }
+            if (!region.isMember(subject) && !parentOfMemberRegion(region, start, topPriority, passthrough, subject)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private boolean parentOfMemberRegion(
+        final ProtectedRegion parent, final int start, final int topPriority, final boolean passthrough, final UUID subject
+    ) {
+        for (int j = start, n = applicable.size(); j < n; j++) {
+            final ProtectedRegion child = applicable.get(j);
+            if (passthrough && j != start && child.getFlag(Flags.PASSTHROUGH) == State.ALLOW) {
+                continue;
+            }
+            if (child.getPriority() != topPriority) {
+                break;
+            }
+            for (ProtectedRegion p = child.getParent(); p != null; p = p.getParent()) {
+                if (p == parent) {
+                    if (child.isMember(subject)) {
+                        return true;
+                    }
+                    break;
+                }
+            }
+        }
+        return false;
     }
 
     /**

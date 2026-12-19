@@ -3,6 +3,7 @@ package com.tricrotism.uworldguard.listeners;
 import com.tricrotism.uworldguard.config.Bypass;
 import com.tricrotism.uworldguard.config.EventGate;
 import com.tricrotism.uworldguard.flags.Flags;
+import com.tricrotism.uworldguard.region.ApplicableRegionSet;
 import com.tricrotism.uworldguard.region.RegionQuery;
 import com.tricrotism.uworldguard.text.MessageService;
 import org.bukkit.entity.EnderCrystal;
@@ -42,12 +43,13 @@ public final class EndCrystalListener implements Listener {
         if (player == null) {
             return;
         }
-        if (!query.getApplicableRegions(crystal).testBuild(player.getUniqueId(), Flags.END_CRYSTAL_PLACE)) {
+        final ApplicableRegionSet set = query.getApplicableRegions(crystal);
+        if (!set.testBuild(player.getUniqueId(), Flags.END_CRYSTAL_PLACE)) {
             if (Bypass.has(player)) {
                 return;
             }
             event.setCancelled(true);
-            messages.sendDeny(player, Flags.END_CRYSTAL_PLACE);
+            messages.sendRegionDeny(player, Flags.END_CRYSTAL_PLACE, set);
         }
     }
 
@@ -63,12 +65,13 @@ public final class EndCrystalListener implements Listener {
         if (player == null) {
             return;
         }
-        if (!query.getApplicableRegions(crystal).testBuild(player.getUniqueId(), Flags.END_CRYSTAL_INTERACT)) {
+        final ApplicableRegionSet set = query.getApplicableRegions(crystal);
+        if (!set.testBuild(player.getUniqueId(), Flags.END_CRYSTAL_INTERACT)) {
             if (Bypass.has(player)) {
                 return;
             }
             event.setCancelled(true);
-            messages.sendDeny(player, Flags.END_CRYSTAL_INTERACT);
+            messages.sendRegionDeny(player, Flags.END_CRYSTAL_INTERACT, set);
         }
     }
 }

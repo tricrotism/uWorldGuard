@@ -4,8 +4,6 @@ import com.tricrotism.uworldguard.flags.Flags;
 import com.tricrotism.uworldguard.flags.State;
 import com.tricrotism.uworldguard.region.ApplicableRegionSet;
 import org.bukkit.Material;
-import org.bukkit.block.Block;
-import org.bukkit.block.Container;
 import org.jspecify.annotations.NullMarked;
 
 import java.util.EnumSet;
@@ -37,6 +35,15 @@ import java.util.UUID;
         Material.CRAFTING_TABLE, Material.ANVIL, Material.CHIPPED_ANVIL, Material.DAMAGED_ANVIL,
         Material.ENDER_CHEST, Material.SMITHING_TABLE, Material.GRINDSTONE, Material.LOOM,
         Material.CARTOGRAPHY_TABLE, Material.STONECUTTER, Material.ENCHANTING_TABLE);
+
+    /**
+     * Blocks {@code chest-access} governs, decided from the type alone without building a block state.
+     * Every block whose state is a {@link org.bukkit.block.Container} (barrel, brewing stand, chest,
+     * crafter, dispenser, dropper, the furnaces, hopper, shulker boxes, copper chests), plus the blocks
+     * that hold items a click takes out, as in WorldGuard: jukebox, chiseled bookshelf, shelves and
+     * decorated pot. Shared with {@link PlayerStateListener}, which enforces the flag.
+     */
+    static final Set<Material> CHEST_ACCESS_BLOCKS = chestAccessBlocks();
 
     /**
      * Blocks that do something when right-clicked. Paper deprecates {@code isInteractable} as not
@@ -72,6 +79,21 @@ import java.util.UUID;
         return CHANGES_BLOCK.contains(item);
     }
 
+    private static Set<Material> chestAccessBlocks() {
+        final Set<Material> set = EnumSet.of(Material.CHEST, Material.TRAPPED_CHEST, Material.BARREL,
+            Material.BREWING_STAND, Material.CRAFTER, Material.DISPENSER, Material.DROPPER,
+            Material.FURNACE, Material.BLAST_FURNACE, Material.SMOKER, Material.HOPPER,
+            Material.JUKEBOX, Material.CHISELED_BOOKSHELF, Material.DECORATED_POT);
+        for (final Material material : Material.values()) {
+            final String name = material.name();
+            if (!material.isLegacy() && (name.endsWith("SHULKER_BOX") || name.endsWith("COPPER_CHEST")
+                || name.endsWith("_SHELF"))) {
+                set.add(material);
+            }
+        }
+        return set;
+    }
+
     @SuppressWarnings("deprecation")
     private static Set<Material> reactsToClick() {
         final Set<Material> blocks = EnumSet.noneOf(Material.class);
@@ -102,12 +124,9 @@ import java.util.UUID;
      * by listing it in {@code allow-interact} or by setting the block's own flag to allow. {@code type}
      * is the block's type, which the caller has already read.
      *
-     * <p>Only called once the broad check has already decided to deny, so the common case of an
-     * allowed interaction never reaches the block-state read that identifies a container.
+     * <p>Only called once the broad check has already decided to deny.
      */
-    static boolean explicitlyAllowed(
-        final ApplicableRegionSet set, final UUID uuid, final Block block, final Material type
-    ) {
+    static boolean explicitlyAllowed(final ApplicableRegionSet set, final UUID uuid, final Material type) {
         if (set.flagSetContains(Flags.ALLOW_INTERACT, type, uuid)) {
             return true;
         }
@@ -124,7 +143,7 @@ import java.util.UUID;
                 && set.queryExplicitState(Flags.INTERACT, uuid) != State.DENY
                 && set.queryExplicitState(Flags.USE, uuid) != State.DENY;
         }
-        return set.queryExplicitState(Flags.CHEST_ACCESS, uuid) == State.ALLOW
-            && block.getState(false) instanceof Container;
+        return CHEST_ACCESS_BLOCKS.contains(type)
+            && set.queryExplicitState(Flags.CHEST_ACCESS, uuid) == State.ALLOW;
     }
 }

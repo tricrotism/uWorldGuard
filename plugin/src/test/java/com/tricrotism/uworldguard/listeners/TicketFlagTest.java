@@ -2,6 +2,7 @@ package com.tricrotism.uworldguard.listeners;
 
 import com.tricrotism.uworldguard.flags.Flags;
 import com.tricrotism.uworldguard.flags.State;
+import com.tricrotism.uworldguard.region.GlobalProtectedRegion;
 import com.tricrotism.uworldguard.region.ProtectedCuboidRegion;
 import com.tricrotism.uworldguard.region.RegionContainerImpl;
 import com.tricrotism.uworldguard.region.RegionManager;
@@ -24,6 +25,7 @@ import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.entity.EntityCombustByEntityEvent;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.EntityDamageEvent;
+import org.bukkit.event.entity.ExplosionPrimeEvent;
 import org.bukkit.event.entity.ProjectileLaunchEvent;
 import org.bukkit.event.player.PlayerFishEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
@@ -38,6 +40,7 @@ import org.junit.jupiter.api.Test;
 import org.mockbukkit.mockbukkit.MockBukkit;
 import org.mockbukkit.mockbukkit.ServerMock;
 import org.mockbukkit.mockbukkit.entity.PlayerMock;
+import org.mockbukkit.mockbukkit.entity.WindChargeMock;
 import org.mockbukkit.mockbukkit.plugin.PluginMock;
 import org.mockbukkit.mockbukkit.world.WorldMock;
 
@@ -46,6 +49,7 @@ import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -91,7 +95,7 @@ class TicketFlagTest {
         final MessageService messages = new MessageService(plugin);
         final RegionQuery query = container.createQuery();
         build = new BuildProtectionListener(query, messages, true);
-        items = new ItemUseListener(container, query, messages);
+        items = new ItemUseListener(plugin, container, query, messages);
         workbenches = new WorkbenchListener(container, query, messages);
         containers = new PlayerStateListener(query, messages);
     }
@@ -167,9 +171,14 @@ class TicketFlagTest {
     }
 
     /**
-     * A burst as Paper reports it: an explosion pushed by whoever threw the charge, not the charge.
+     * A burst as Paper reports it: the charge primes at the victim, then its explosion is pushed by
+     * whoever threw the charge, not the charge.
      */
-    private static EntityPushedByEntityAttackEvent burst(final PlayerMock victim, final PlayerMock thrower) {
+    private EntityPushedByEntityAttackEvent burst(final PlayerMock victim, final PlayerMock thrower) {
+        final WindChargeMock charge = new WindChargeMock(server, UUID.randomUUID());
+        charge.teleport(victim.getLocation());
+        new EntityListener(container, container.createQuery())
+            .onExplosionPrime(new ExplosionPrimeEvent(charge, 1.2f, false));
         return new EntityPushedByEntityAttackEvent(
             victim, EntityKnockbackEvent.Cause.EXPLOSION, thrower, new Vector(0, 1, 0));
     }
@@ -317,6 +326,34 @@ class TicketFlagTest {
         final Block block = world.getBlockAt(16, 64, 17);
         block.setType(type);
         return block;
+    }
+
+    @Test
+    void globalInteractDenyRefusesAnAnvilEvenWithUseAllowed() {
+        final GlobalProtectedRegion global = new GlobalProtectedRegion();
+        global.setFlag(Flags.USE, State.ALLOW);
+        global.setFlag(Flags.CHEST_ACCESS, State.ALLOW);
+        global.setFlag(Flags.BUILD, State.DENY);
+        global.setFlag(Flags.INTERACT, State.DENY);
+        container.get(world).addRegion(global);
+
+        assertFalse(open(playerAt(16), blockAt(Material.ANVIL)));
+    }
+
+    @Test
+    void chestAccessAllowOpensAHopperUnlessDenyInteractListsIt() {
+        final GlobalProtectedRegion global = new GlobalProtectedRegion();
+        global.setFlag(Flags.INTERACT, State.DENY);
+        global.setFlag(Flags.CHEST_ACCESS, State.ALLOW);
+        container.get(world).addRegion(global);
+
+        assertTrue(open(playerAt(16), blockAt(Material.HOPPER)));
+
+        global.setFlag(Flags.DENY_INTERACT, Set.of(Material.HOPPER));
+        container.get(world).addRegion(global);
+
+        assertFalse(open(playerAt(16), blockAt(Material.HOPPER)));
+        assertTrue(open(playerAt(16), blockAt(Material.CHEST)));
     }
 
     @Test

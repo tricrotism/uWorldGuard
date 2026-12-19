@@ -305,23 +305,47 @@ class GroupQualifierStressTest {
     ) {
         if (regions.isEmpty()) {
             final State g = global.getFlag(Flags.BUILD);
-            return g == null || !applies(global, Flags.BUILD, subject) || g != State.DENY;
+            if (g != null && applies(global, Flags.BUILD, subject)) {
+                return g != State.DENY;
+            }
+            if (global.getOwners().size() + global.getMembers().size() > 0) {
+                return subject != null && global.isMember(subject);
+            }
+            return true;
         }
         final int top = regions.getFirst().getPriority();
         State explicit = null;
-        boolean member = false;
+        final List<ProtectedRegion> atTop = new java.util.ArrayList<>();
         for (final ProtectedRegion region : regions) {
             if (region.getPriority() != top) {
                 break;
             }
+            atTop.add(region);
             final State v = region.getFlag(Flags.BUILD);
             if (v != null && applies(region, Flags.BUILD, subject)) {
                 explicit = explicit == State.DENY ? State.DENY : v;
             }
-            if (subject != null && region.isMember(subject)) {
-                member = true;
+        }
+        if (explicit != null) {
+            return explicit == State.ALLOW;
+        }
+        if (subject == null) {
+            return false;
+        }
+        // WorldGuard: a member of every top region, where an ancestor of a region the subject belongs to is excused
+        final java.util.Set<ProtectedRegion> excused = new java.util.HashSet<>();
+        for (final ProtectedRegion region : atTop) {
+            if (region.isMember(subject)) {
+                for (ProtectedRegion p = region.getParent(); p != null; p = p.getParent()) {
+                    excused.add(p);
+                }
             }
         }
-        return explicit != null ? explicit == State.ALLOW : member;
+        for (final ProtectedRegion region : atTop) {
+            if (!excused.contains(region) && !region.isMember(subject)) {
+                return false;
+            }
+        }
+        return true;
     }
 }

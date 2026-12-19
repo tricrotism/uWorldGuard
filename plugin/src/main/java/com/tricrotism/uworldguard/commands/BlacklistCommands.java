@@ -2,22 +2,22 @@ package com.tricrotism.uworldguard.commands;
 
 import com.tricrotism.uworldguard.blacklist.Blacklist;
 import com.tricrotism.uworldguard.blacklist.BlacklistService;
+import com.tricrotism.uworldguard.commands.framework.Argument;
+import com.tricrotism.uworldguard.commands.framework.Command;
+import com.tricrotism.uworldguard.commands.framework.CommandDescription;
+import com.tricrotism.uworldguard.commands.framework.Greedy;
+import com.tricrotism.uworldguard.commands.framework.Permission;
+import com.tricrotism.uworldguard.commands.framework.SuggestionContext;
+import com.tricrotism.uworldguard.commands.framework.Suggestions;
 import com.tricrotism.uworldguard.text.Messages;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 import net.kyori.adventure.text.minimessage.tag.resolver.TagResolver;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.World;
+import org.bukkit.command.CommandSender;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.plugin.Plugin;
-import org.incendo.cloud.annotation.specifier.Greedy;
-import org.incendo.cloud.annotations.Argument;
-import org.incendo.cloud.annotations.Command;
-import org.incendo.cloud.annotations.CommandDescription;
-import org.incendo.cloud.annotations.Permission;
-import org.incendo.cloud.annotations.suggestion.Suggestions;
-import org.incendo.cloud.context.CommandContext;
-import org.incendo.cloud.paper.util.sender.Source;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
 
@@ -42,6 +42,10 @@ public final class BlacklistCommands {
 
     private static final String GLOBAL = "global";
     private static final List<String> OTHER_OPTIONS = List.of("items", "message", "comment", "ignore-perms", "ignore-groups");
+    /**
+     * Every item's key, read once rather than on each keystroke. Legacy materials have no key.
+     */
+    private static final List<String> ITEM_NAMES = itemNames();
 
     private final Plugin plugin;
     private final BlacklistService blacklist;
@@ -59,7 +63,7 @@ public final class BlacklistCommands {
     @CommandDescription("List the blacklist entries for every world (global) or one world")
     @Permission("uworldguard.blacklist")
     public void list(
-        final Source sender,
+        final CommandSender sender,
         @Argument(value = "scope", suggestions = "blacklist-scopes") final @Nullable String scopeArg
     ) {
         final String scope = scopeArg == null ? GLOBAL : scopeArg;
@@ -100,7 +104,7 @@ public final class BlacklistCommands {
     @CommandDescription("Add a blacklist entry for some items, comma-separated")
     @Permission("uworldguard.blacklist")
     public void add(
-        final Source sender,
+        final CommandSender sender,
         @Argument(value = "scope", suggestions = "blacklist-scopes") final String scope,
         @Argument(value = "items", suggestions = "blacklist-items") @Greedy final String items
     ) {
@@ -119,7 +123,7 @@ public final class BlacklistCommands {
     @CommandDescription("Remove a blacklist entry")
     @Permission("uworldguard.blacklist")
     public void remove(
-        final Source sender,
+        final CommandSender sender,
         @Argument(value = "scope", suggestions = "blacklist-scopes") final String scope,
         @Argument("number") final int number
     ) {
@@ -136,7 +140,7 @@ public final class BlacklistCommands {
     @CommandDescription("Set or clear one option of a blacklist entry (on-place, message, ignore-perms, ...)")
     @Permission("uworldguard.blacklist")
     public void set(
-        final Source sender,
+        final CommandSender sender,
         @Argument(value = "scope", suggestions = "blacklist-scopes") final String scope,
         @Argument("number") final int number,
         @Argument(value = "option", suggestions = "blacklist-options") final String optionArg,
@@ -192,7 +196,7 @@ public final class BlacklistCommands {
     @CommandDescription("Turn whitelist mode on or off: listed items refuse every rule not set to allow")
     @Permission("uworldguard.blacklist")
     public void whitelist(
-        final Source sender,
+        final CommandSender sender,
         @Argument(value = "scope", suggestions = "blacklist-scopes") final String scope,
         @Argument("enabled") final boolean enabled
     ) {
@@ -210,7 +214,7 @@ public final class BlacklistCommands {
     }
 
     @Suggestions("blacklist-scopes")
-    public List<String> suggestScopes(final CommandContext<Source> context, final String input) {
+    public List<String> suggestScopes(final SuggestionContext context, final String input) {
         final List<String> scopes = new ArrayList<>();
         scopes.add(GLOBAL);
         for (final World world : Bukkit.getWorlds()) {
@@ -220,7 +224,7 @@ public final class BlacklistCommands {
     }
 
     @Suggestions("blacklist-options")
-    public List<String> suggestOptions(final CommandContext<Source> context, final String input) {
+    public List<String> suggestOptions(final SuggestionContext context, final String input) {
         final List<String> options = new ArrayList<>();
         for (final Blacklist.Rule rule : Blacklist.Rule.values()) {
             options.add(rule.key());
@@ -230,34 +234,52 @@ public final class BlacklistCommands {
     }
 
     /**
-     * Completes the last name of a comma-separated list, keeping what is typed before it.
+     * Completes the last name of a comma-separated list, keeping what is typed before it, spaces
+     * included.
      */
     @Suggestions("blacklist-items")
-    public List<String> suggestItems(final CommandContext<Source> context, final String input) {
-        final int comma = input.lastIndexOf(',');
-        final String done = input.substring(0, comma + 1);
-        final String partial = input.substring(comma + 1).toLowerCase(Locale.ROOT);
+    public List<String> suggestItems(final SuggestionContext context, final String input) {
+        final int start = entryStart(input);
+        final String done = input.substring(0, start);
+        final String partial = input.substring(start).toLowerCase(Locale.ROOT);
         final List<String> out = new ArrayList<>();
-        for (final Material material : Material.values()) {
-            final String name = material.getKey().getKey();
-            if (!material.isLegacy() && name.startsWith(partial)) {
+        for (final String name : ITEM_NAMES) {
+            if (name.startsWith(partial)) {
                 out.add(done + name);
             }
         }
         return out;
     }
 
+    /**
+     * Where the entry being typed starts: after the last comma and any spaces after it.
+     */
+    private static int entryStart(final String input) {
+        int start = input.lastIndexOf(',') + 1;
+        while (start < input.length() && input.charAt(start) == ' ') start++;
+        return start;
+    }
+
+    private static List<String> itemNames() {
+        final List<String> names = new ArrayList<>();
+        for (final Material material : Material.values()) {
+            if (!material.isLegacy()) {
+                names.add(material.getKey().getKey());
+            }
+        }
+        return List.copyOf(names);
+    }
+
     @Suggestions("blacklist-values")
-    public List<String> suggestValues(final CommandContext<Source> context, final String input) {
-        final String option = context.<String>optional("option").orElse("");
+    public List<String> suggestValues(final SuggestionContext context, final String input) {
+        final String option = context.getOrDefault("option", "");
         if (option.equalsIgnoreCase("items")) {
             return suggestItems(context, input);
         }
         if (Blacklist.Rule.byKey(option) == null) {
             return List.of();
         }
-        final int comma = input.lastIndexOf(',');
-        final String done = input.substring(0, comma + 1);
+        final String done = input.substring(0, entryStart(input));
         final List<String> out = new ArrayList<>();
         for (final Blacklist.Action action : Blacklist.Action.values()) {
             out.add(done + action.name().toLowerCase(Locale.ROOT));
@@ -271,7 +293,7 @@ public final class BlacklistCommands {
      * written.
      */
     private void edit(
-        final Source sender, final String scope, final Function<List<Map<String, Object>>, @Nullable String> change
+        final CommandSender sender, final String scope, final Function<List<Map<String, Object>>, @Nullable String> change
     ) {
         final String path = path(sender, scope);
         if (path == null) return;
@@ -324,7 +346,7 @@ public final class BlacklistCommands {
     /**
      * The config path for a scope, or {@code null} after telling the sender it is not one.
      */
-    private static @Nullable String path(final Source sender, final String scope) {
+    private static @Nullable String path(final CommandSender sender, final String scope) {
         if (GLOBAL.equalsIgnoreCase(scope)) {
             return "blacklist";
         }
@@ -354,7 +376,7 @@ public final class BlacklistCommands {
     /**
      * The comma-separated names as material keys, or {@code null} after naming the ones that are not.
      */
-    private static @Nullable List<String> materials(final Source sender, final String input) {
+    private static @Nullable List<String> materials(final CommandSender sender, final String input) {
         final List<String> names = new ArrayList<>();
         final List<String> unknown = new ArrayList<>();
         for (final String name : Blacklist.strings(input)) {
@@ -373,15 +395,15 @@ public final class BlacklistCommands {
         return names;
     }
 
-    private static void send(final Source sender, final String message, final TagResolver... resolvers) {
-        sender.source().sendMessage(Messages.format(message, resolvers));
+    private static void send(final CommandSender sender, final String message, final TagResolver... resolvers) {
+        sender.sendMessage(Messages.format(message, resolvers));
     }
 
-    private static void error(final Source sender, final String message, final TagResolver... resolvers) {
+    private static void error(final CommandSender sender, final String message, final TagResolver... resolvers) {
         send(sender, "<red>" + message, resolvers);
     }
 
-    private static void success(final Source sender, final String message, final TagResolver... resolvers) {
+    private static void success(final CommandSender sender, final String message, final TagResolver... resolvers) {
         send(sender, "<green>" + message, resolvers);
     }
 }

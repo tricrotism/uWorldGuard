@@ -194,14 +194,16 @@ public final class MessageService {
 
     /**
      * Deserialize a template, expanding PlaceholderAPI placeholders against {@code player} when the
-     * plugin is present. No cooldown — for greetings/farewells that should always show.
+     * plugin is present. No cooldown, for greetings and farewells that should always show. Placeholder
+     * values are inserted as text, so a player-set value cannot add tags of its own.
      */
     public Component render(final String template, final @Nullable Player player, final TagResolver... resolvers) {
         if (resolvers.length == 0
             && (player == null || !placeholderApi || template.indexOf('%') < 0)) {
             return Messages.format(template);
         }
-        final String text = placeholderApi && player != null ? PlaceholderSupport.expand(player, template) : template;
+        final String text = placeholderApi && player != null && template.indexOf('%') >= 0
+            ? PlaceholderSupport.expandEscaped(player, template) : template;
         return Messages.format(text, resolvers);
     }
 
@@ -371,10 +373,24 @@ public final class MessageService {
 
     /**
      * Expand PlaceholderAPI placeholders against {@code player} when the plugin is present; returns
-     * {@code text} unchanged otherwise. For non-message uses (commands, location/level flag values).
+     * {@code text} unchanged otherwise. For non-message uses such as location and level flag values.
+     * Commands use {@link #expandForCommand}.
      */
     public String expand(final Player player, final String text) {
         return placeholderApi ? PlaceholderSupport.expand(player, text) : text;
+    }
+
+    /**
+     * Expand PlaceholderAPI placeholders in a command to dispatch, with whitespace removed from each
+     * value so a value cannot add arguments. The operator's text is kept as written. Returns
+     * {@code command} unchanged when PlaceholderAPI is absent.
+     *
+     * @param player  who the placeholders are expanded against
+     * @param command the command flag's value
+     * @return the command ready to dispatch
+     */
+    public String expandForCommand(final Player player, final String command) {
+        return placeholderApi ? PlaceholderSupport.expandForCommand(player, command) : command;
     }
 
     /**

@@ -92,6 +92,9 @@ public final class SettingsMenu {
                 Placeholder.unparsed("key", key)),
             messages.raw(key),
             value -> {
+                if (MenuItems.denied(player, MenuItems.SETTINGS)) {
+                    return;
+                }
                 messages.setMessage(key, value);
                 player.sendMessage(Messages.format("<green>Updated <aqua><key></aqua>.",
                     Placeholder.unparsed("key", key)));
@@ -116,6 +119,9 @@ public final class SettingsMenu {
             Messages.format("<gray>Type how many seconds before the same message can show again. <white>0</white> = no limit."),
             Long.toString(messages.cooldownSeconds()),
             value -> {
+                if (MenuItems.denied(player, MenuItems.SETTINGS)) {
+                    return;
+                }
                 try {
                     messages.setCooldownSeconds(Long.parseLong(value.trim()));
                     player.sendMessage(Messages.format("<green>Cooldown updated."));

@@ -76,6 +76,18 @@ public abstract class Flag<T> {
     }
 
     /**
+     * The parts of {@code input} this flag cannot read, so a caller whose {@link #parse} came back
+     * {@code null} can say which ones were wrong.
+     *
+     * @param input the value as typed
+     * @return the unreadable comma-separated tokens, or empty when the flag has no such tokens or
+     *     every one reads
+     */
+    public List<String> unreadableTokens(final String input) {
+        return List.of();
+    }
+
+    /**
      * A short description of what this flag accepts, for menus and command help, or {@code null} to
      * let the caller infer it from the flag's type. Only flags whose type is not visible to the
      * caller — bridged WorldGuard flags, which all share one engine class — need to answer this.

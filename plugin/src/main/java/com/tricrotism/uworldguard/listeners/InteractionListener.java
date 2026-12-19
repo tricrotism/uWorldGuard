@@ -16,6 +16,7 @@ import org.bukkit.entity.*;
 import org.bukkit.entity.minecart.HopperMinecart;
 import org.bukkit.entity.minecart.StorageMinecart;
 import org.bukkit.event.Cancellable;
+import org.bukkit.event.Event;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
@@ -25,12 +26,16 @@ import org.bukkit.event.entity.PlayerLeashEntityEvent;
 import org.bukkit.event.entity.SheepDyeWoolEvent;
 import org.bukkit.event.player.*;
 import org.bukkit.inventory.EquipmentSlot;
+import org.bukkit.plugin.IllegalPluginAccessException;
+import org.bukkit.plugin.Plugin;
 import org.jspecify.annotations.NullMarked;
+
+import java.lang.reflect.Method;
 
 /**
  * Grief vectors that reach a block or entity without going through block-break, block-place or the
  * plain interact flag: shearing, leashing, naming, flower pots, lecterns, signs, entity buckets,
- * armour stands, mannequins and item frames.
+ * armour stands, mannequins, item frames, age locks and sulfur cubes.
  *
  * <p>Every handler here follows one shape — resolve the flag at the target, allow bypass, cancel and
  * explain — so each is a couple of lines over {@link #deny}.
@@ -138,13 +143,13 @@ public final class InteractionListener implements Listener {
             return;
         }
         final Player player = event.getPlayer();
-        if (query.getApplicableRegions(frame).testBuild(player.getUniqueId(), Flags.ITEM_FRAME_ROTATION)
-            || Bypass.has(player)) {
+        final ApplicableRegionSet set = query.getApplicableRegions(frame);
+        if (set.testBuild(player.getUniqueId(), Flags.ITEM_FRAME_ROTATION) || Bypass.has(player)) {
             return;
         }
         event.setCancelled(true);
         if (event.getHand() == EquipmentSlot.HAND) {
-            messages.sendDeny(player, Flags.ITEM_FRAME_ROTATION);
+            messages.sendRegionDeny(player, Flags.ITEM_FRAME_ROTATION, set);
         }
     }
 
@@ -156,12 +161,12 @@ public final class InteractionListener implements Listener {
      * <p>Deliberately narrow. Villagers and plain horses are inventory holders too and have their own
      * flags ({@code villager-trade}, {@code ride}); gating every inventory-holding entity here would
      * make {@code chest-access} decide who may mount a horse.
+     *
+     * <p>Both hands are judged, since a modified client can send the off-hand interaction on its own
+     * to open the storage. Only the main-hand attempt prints a reason.
      */
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onEntityContainer(final PlayerInteractEntityEvent event) {
-        if (event.getHand() != EquipmentSlot.HAND) {
-            return;
-        }
         final Entity target = event.getRightClicked();
         if (!(target instanceof StorageMinecart || target instanceof HopperMinecart
             || target instanceof ChestBoat
@@ -178,7 +183,9 @@ public final class InteractionListener implements Listener {
             return;
         }
         event.setCancelled(true);
-        messages.sendRegionDeny(player, Flags.CHEST_ACCESS, set);
+        if (event.getHand() == EquipmentSlot.HAND) {
+            messages.sendRegionDeny(player, Flags.CHEST_ACCESS, set);
+        }
     }
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
@@ -186,6 +193,58 @@ public final class InteractionListener implements Listener {
         final Player player = event.getPlayer();
         if (player != null && !EventGate.disabled(event)) {
             deny(event, player, event.getEntity(), Flags.INTERACT);
+        }
+    }
+
+    /**
+     * Registers the interact checks for events newer than the API this builds against: a golden
+     * dandelion locking or unlocking a baby animal's age (26.1) and swapping the item a sulfur cube
+     * holds (26.2). Each is judged like dyeing a sheep. Servers without an event skip it.
+     *
+     * @param plugin the plugin that owns the registrations
+     */
+    public void registerNewerInteractions(final Plugin plugin) {
+        registerInteract(plugin, "io.papermc.paper.event.player.PlayerToggleEntityAgeLockEvent");
+        registerInteract(plugin, "io.papermc.paper.event.entity.SulfurCubeSwallowItemEvent");
+    }
+
+    /**
+     * Registers an {@code interact} check for a cancellable event read by reflection through its
+     * {@code getPlayer} and {@code getEntity} methods. An event with no player is left alone.
+     *
+     * @param plugin    the plugin that owns the registration
+     * @param className the event's fully qualified name
+     * @return whether the event was found and registered
+     */
+    boolean registerInteract(final Plugin plugin, final String className) {
+        final Class<? extends Event> type;
+        final Method player;
+        final Method entity;
+        try {
+            type = Class.forName(className).asSubclass(Event.class);
+            player = type.getMethod("getPlayer");
+            entity = type.getMethod("getEntity");
+        } catch (final ReflectiveOperationException | ClassCastException e) {
+            return false;
+        }
+        if (!Cancellable.class.isAssignableFrom(type)) {
+            return false;
+        }
+        try {
+            plugin.getServer().getPluginManager().registerEvent(type, this, EventPriority.HIGH, (listener, event) -> {
+                if (!type.isInstance(event) || EventGate.disabled(event)) {
+                    return;
+                }
+                if (EntityListener.invoke(player, event) instanceof Player actor
+                    && EntityListener.invoke(entity, event) instanceof Entity target) {
+                    deny((Cancellable) event, actor, target, Flags.INTERACT);
+                }
+            }, plugin, true);
+            return true;
+        } catch (final IllegalPluginAccessException e) {
+            plugin.getLogger().warning(type.getSimpleName() + " is unprotected: it has no handler list here ("
+                + e.getMessage() + ")");
+            return false;
         }
     }
 
@@ -231,11 +290,12 @@ public final class InteractionListener implements Listener {
     private void deny(
         final Cancellable event, final Player player, final Entity target, final StateFlag flag
     ) {
-        if (query.getApplicableRegions(target).testBuild(player.getUniqueId(), flag) || Bypass.has(player)) {
+        final ApplicableRegionSet set = query.getApplicableRegions(target);
+        if (set.testBuild(player.getUniqueId(), flag) || Bypass.has(player)) {
             return;
         }
         event.setCancelled(true);
-        messages.sendDeny(player, flag);
+        messages.sendRegionDeny(player, flag, set);
     }
 
     private void denyAt(
@@ -247,6 +307,6 @@ public final class InteractionListener implements Listener {
             return;
         }
         event.setCancelled(true);
-        messages.sendDeny(player, flag);
+        messages.sendRegionDeny(player, flag, set);
     }
 }

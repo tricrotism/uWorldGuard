@@ -77,12 +77,21 @@ public final class SessionBridge extends com.sk89q.worldguard.bukkit.session.Buk
 
     /**
      * Answers with uWorldGuard's own bypass state, which the plugin supplies through
-     * {@link WgCompatBridge#bypassCheck(Predicate)}. A player who is not online cannot be bypassing.
+     * {@link WgCompatBridge#bypassCheck(Predicate)}. A player who is not online cannot be bypassing,
+     * and neither can one whose session has bypass disabled, as in WorldGuard.
+     *
+     * @param player the player to test
+     * @param world  the world the test is for
+     * @return whether the player bypasses protection there
      */
     @Override
     public boolean hasBypass(
         final com.sk89q.worldguard.LocalPlayer player, final com.sk89q.worldedit.world.World world
     ) {
+        final com.sk89q.worldguard.session.Session session = sessions.get(player.getUniqueId());
+        if (session != null && session.hasBypassDisabled()) {
+            return false;
+        }
         final org.bukkit.entity.Player bukkit = org.bukkit.Bukkit.getPlayer(player.getUniqueId());
         return bukkit != null && WgCompatBridge.hasBypass(bukkit);
     }
@@ -319,7 +328,8 @@ public final class SessionBridge extends com.sk89q.worldguard.bukkit.session.Buk
         final com.tricrotism.uworldguard.region.@NonNull ApplicableRegionSet toSet
     ) {
         if (!com.sk89q.worldguard.session.Session.uwgAnyTestsMoves()
-            && com.sk89q.worldguard.session.Session.uwgSameRegions(fromSet, toSet)) {
+            && com.sk89q.worldguard.session.Session.uwgSameRegions(fromSet, toSet)
+            && from.getWorld() == to.getWorld()) {
             return null;
         }
         final com.tricrotism.uworldguard.region.RegionManager fromWorld = WgCompatBridge.container().get(from.getWorld());

@@ -1,5 +1,6 @@
 # uWorldGuard configuration.
-# /uwg reload applies everything here except `storage` and `compatibility`, which need a restart.
+# /uwg reload applies everything here except `storage`, `selection.wand-item`, `updates.check` and
+# `compatibility`, which need a restart.
 
 storage:
     # yaml: one file per world. The right choice for almost every server.
@@ -141,6 +142,15 @@ regions:
     #        so the block their client briefly shows cannot be used to climb on air.
     # false: the block is refused but the player keeps whatever height the client gave them.
     stop-ghost-climb: true
+    # true:  give-effects are applied with an infinite duration and show as infinite in the
+    #        inventory. They are removed when the player leaves the region, logs out, or, on Paper,
+    #        the plugin stops. Each player's data records what was given, so after a crash, or a
+    #        stop on Folia or Canvas where the plugin cannot reach players as it shuts down, they
+    #        are removed when the player next joins with uWorldGuard installed, unless they are
+    #        still in the region. Remove the plugin and any effects still recorded stay on the player.
+    # false: give-effects last 15 seconds and are refreshed while the player stays inside, so they
+    #        wear off on their own if anything goes wrong.
+    infinite-effects: false
 
 # Version uWorldGuard reports to other plugins. Some plugins (BetonQuest, PvPManager, ...) only hook
 # into WorldGuard 7+, so by default uWorldGuard reports the WorldGuard version it emulates.

@@ -77,7 +77,10 @@ import org.jspecify.annotations.NullMarked;
             return bracketed('[', token.substring(1, token.length() - 1), ']', OPTIONAL);
         }
 
-        // note: this was done because cloud renders aliases as "a|b|c", dim the separators so the first name reads as the command.
+        if (token.equals("|")) {
+            return Component.text("|", PUNCTUATION);
+        }
+        // Names joined by "|" are alternatives, so dim the separators and the first name reads as the command.
         if (token.indexOf('|') >= 0) {
             Component out = Component.empty();
             final String[] parts = token.split("\\|");

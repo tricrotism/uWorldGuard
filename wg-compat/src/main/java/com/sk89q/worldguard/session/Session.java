@@ -113,6 +113,13 @@ public class Session {
         }
     }
 
+    /**
+     * A handler of {@code type}: one a consumer registered first, then WorldGuard's built-in of that
+     * type, which every WorldGuard session carries.
+     *
+     * @param type the handler class
+     * @return the handler, or {@code null} when neither a consumer nor WorldGuard provides one
+     */
     @SuppressWarnings("unchecked")
     public <T extends Handler> T getHandler(final Class<T> type) {
         for (final Handler handler : dispatch) {
@@ -120,7 +127,56 @@ public class Session {
                 return (T) handler;
             }
         }
+        for (final Handler handler : builtIns()) {
+            if (type.isInstance(handler)) {
+                return (T) handler;
+            }
+        }
         return null;
+    }
+
+    /**
+     * WorldGuard's default handlers, in its order. Kept out of {@link #dispatch}: uWorldGuard applies
+     * these flags itself, so the instances only answer {@link #getHandler} and hold what a consumer
+     * sets on them, and moves never iterate them.
+     */
+    private static final Handler.Factory<?>[] BUILT_IN = {
+        com.sk89q.worldguard.session.handler.HealFlag.FACTORY,
+        com.sk89q.worldguard.session.handler.FeedFlag.FACTORY,
+        com.sk89q.worldguard.session.handler.NotifyEntryFlag.FACTORY,
+        com.sk89q.worldguard.session.handler.NotifyExitFlag.FACTORY,
+        com.sk89q.worldguard.session.handler.EntryFlag.FACTORY,
+        com.sk89q.worldguard.session.handler.ExitFlag.FACTORY,
+        com.sk89q.worldguard.session.handler.FarewellFlag.FACTORY,
+        com.sk89q.worldguard.session.handler.GreetingFlag.FACTORY,
+        com.sk89q.worldguard.session.handler.GameModeFlag.FACTORY,
+        com.sk89q.worldguard.session.handler.InvincibilityFlag.FACTORY,
+        com.sk89q.worldguard.session.handler.TimeLockFlag.FACTORY,
+        com.sk89q.worldguard.session.handler.WeatherLockFlag.FACTORY,
+        com.sk89q.worldguard.session.handler.GodMode.FACTORY,
+        com.sk89q.worldguard.session.handler.WaterBreathing.FACTORY
+    };
+
+    /**
+     * Built on the first {@link #getHandler} miss, so a session nobody asks about allocates none.
+     */
+    private volatile Handler[] builtIns;
+
+    private Handler[] builtIns() {
+        Handler[] current = builtIns;
+        if (current == null) {
+            synchronized (BUILT_IN) {
+                current = builtIns;
+                if (current == null) {
+                    current = new Handler[BUILT_IN.length];
+                    for (int i = 0; i < BUILT_IN.length; i++) {
+                        current[i] = BUILT_IN[i].create(this);
+                    }
+                    builtIns = current;
+                }
+            }
+        }
+        return current;
     }
 
     public boolean hasBypassDisabled() {
@@ -182,7 +238,16 @@ public class Session {
         com.tricrotism.uworldguard.wgcompat.CompatDiagnostics.SESSION_DISPATCHES.increment();
     }
 
+    /**
+     * WorldGuard's answer: any handler saying {@code DENY} wins, otherwise any {@code ALLOW} makes the
+     * player invincible. Built-in handlers count only once something asked for them, as nothing else
+     * can have set god mode on one.
+     *
+     * @param player the player
+     * @return whether the player is invincible
+     */
     public boolean isInvincible(final LocalPlayer player) {
+        boolean invincible = false;
         for (final Handler handler : dispatch) {
             final StateFlag.State state;
             try {
@@ -191,11 +256,26 @@ public class Session {
                 threw(handler, "getInvincibility", e);
                 continue;
             }
-            if (state != null) {
-                return state == StateFlag.State.ALLOW;
+            if (state == StateFlag.State.DENY) {
+                return false;
+            }
+            if (state == StateFlag.State.ALLOW) {
+                invincible = true;
             }
         }
-        return false;
+        final Handler[] built = builtIns;
+        if (built != null) {
+            for (final Handler handler : built) {
+                final StateFlag.State state = handler.getInvincibility(player);
+                if (state == StateFlag.State.DENY) {
+                    return false;
+                }
+                if (state == StateFlag.State.ALLOW) {
+                    invincible = true;
+                }
+            }
+        }
+        return invincible;
     }
 
     public Location testMoveTo(final LocalPlayer player, final Location to, final MoveType moveType) {
@@ -218,8 +298,8 @@ public class Session {
     /**
      * Internal: the same test with the origin supplied rather than read back off the player, which
      * is what uWorldGuard's polled movement tracker has and a {@code PlayerMoveEvent} gives for
-     * free. Runs the handlers' {@code testMoveTo}, then — only when the region set actually changed
-     * — their {@code onCrossBoundary}.
+     * free. Runs the handlers' {@code testMoveTo}, then their {@code onCrossBoundary} when the region
+     * set changed or the move changed world.
      *
      * <p>A movement that cannot be cancelled (a respawn) still runs every handler, so their entry
      * and exit bookkeeping stays correct; only the veto is dropped. Stopping short would leave a
@@ -262,7 +342,7 @@ public class Session {
         }
 
         final ApplicableRegionSet fromSet = knownFrom != null ? knownFrom : regionsAt(from);
-        if ((fromSet.size() == 0 && toSet.size() == 0) || sameRegions(fromSet, toSet)) {
+        if (((fromSet.size() == 0 && toSet.size() == 0) || sameRegions(fromSet, toSet)) && sameWorld(from, to)) {
             com.tricrotism.uworldguard.wgcompat.CompatDiagnostics.SESSION_DISPATCHES.increment();
             return null;
         }
@@ -278,7 +358,7 @@ public class Session {
             entered = difference(toRegions, fromRegions);
             exited = difference(fromRegions, toRegions);
         }
-        if (!entered.isEmpty() || !exited.isEmpty()) {
+        if (!entered.isEmpty() || !exited.isEmpty() || !sameWorld(from, to)) {
             for (final Handler handler : current) {
                 final boolean allowed;
                 try {
@@ -313,6 +393,20 @@ public class Session {
                 + type.getName() + " threw from " + stage + "; continuing without it. This is a bug"
                 + " in the plugin that registered the handler, not in uWorldGuard.", error);
         }
+    }
+
+    /**
+     * Whether both locations are in one world. A world change crosses every handler even with no
+     * named region on either side, as each world has its own {@code __global__}. The shim caches one
+     * world wrapper per world, so identity answers the usual case. A move with no known start, as
+     * when the caller already holds the start's regions, counts as staying in the world.
+     *
+     * @param from where the move started, or {@code null} when unknown
+     * @param to   where the move ends
+     * @return whether the extents are the same world
+     */
+    private static boolean sameWorld(final @Nullable Location from, final Location to) {
+        return from == null || from.getExtent() == to.getExtent() || from.getExtent().equals(to.getExtent());
     }
 
     /**

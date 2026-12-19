@@ -116,6 +116,13 @@ class SafezoneIsolationTest {
     }
 
     @Test
+    void turnedOffByReloadTheSafezonePlayerBuildsInTheArena() {
+        listener.enabled(false);
+
+        assertTrue(placeAllowed(SAFE, ARENA));
+    }
+
+    @Test
     void aPlayerInTheArenaBuildsThere() {
         assertTrue(placeAllowed(ARENA, ARENA));
     }

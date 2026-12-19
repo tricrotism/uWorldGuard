@@ -225,6 +225,9 @@ public final class RegionMenu {
                 Placeholder.unparsed("id", region.getId())),
             Integer.toString(region.getPriority()),
             raw -> {
+                if (MenuItems.denied(player, MenuItems.PRIORITY)) {
+                    return;
+                }
                 try {
                     final int priority = Integer.parseInt(raw.trim());
                     if (new RegionEditorImpl(world, manager).setPriority(region, priority, player).isApplied()) {
@@ -261,6 +264,12 @@ public final class RegionMenu {
                 Messages.format("<!i><dark_gray>Click twice to delete")),
             player -> {
                 if (MenuItems.denied(player, MenuItems.REMOVE)) {
+                    return;
+                }
+                // Removal goes by id, so a stale menu must not delete a region recreated under it.
+                if (manager.getRegion(region.getId()) != region) {
+                    player.sendMessage(Messages.format("<red>That region has changed since this menu opened."));
+                    open(player);
                     return;
                 }
                 if (new RegionEditorImpl(world, manager).remove(region.getId(), player).isApplied()) {
@@ -318,9 +327,17 @@ public final class RegionMenu {
             player.sendMessage(Messages.format("<red>Make a selection first, with the wand or WorldEdit."));
             return;
         }
+        if (!sel.world().equals(world)) {
+            player.sendMessage(Messages.format("<red>Your selection is in <aqua><world></aqua>, not the world this menu edits.",
+                Placeholder.unparsed("world", sel.world().getName())));
+            return;
+        }
         MenuItems.prompt(player, chatInput,
             Messages.format("<gray>Type a name for the new region. Letters, numbers, <white>_</white> and <white>-</white>."),
             null, name -> {
+                if (MenuItems.denied(player, MenuItems.DEFINE)) {
+                    return;
+                }
                 final @Nullable ProtectedRegion created = create(player, name.trim(), sel);
                 if (created != null) {
                     openRegion(player, created);

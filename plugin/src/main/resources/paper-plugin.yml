@@ -90,7 +90,8 @@ permissions:
         description: Set and clear region flags.
         default: op
     uworldguard.region.flag.console:
-        description: Set the console-command-on-entry and console-command-on-exit flags, which run as the console.
+        description: Set the command-on-entry, command-on-exit, console-command-on-entry and
+            console-command-on-exit flags, which run commands as the console or as whoever crosses the border.
         default: op
     uworldguard.region.info:
         description: View a region's details.

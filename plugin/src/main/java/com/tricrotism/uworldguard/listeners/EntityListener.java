@@ -8,12 +8,16 @@ import com.tricrotism.uworldguard.flags.Flags;
 import com.tricrotism.uworldguard.flags.StateFlag;
 import com.tricrotism.uworldguard.region.ApplicableRegionSet;
 import com.tricrotism.uworldguard.region.RegionContainerImpl;
+import com.tricrotism.uworldguard.region.RegionManager;
 import com.tricrotism.uworldguard.region.RegionQuery;
 import com.tricrotism.uworldguard.text.DenyDebug;
+import io.papermc.paper.event.entity.EntityKnockbackEvent;
 import io.papermc.paper.event.entity.EntityPushedByEntityAttackEvent;
 import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.entity.*;
+import org.bukkit.entity.minecart.ExplosiveMinecart;
+import org.bukkit.event.Cancellable;
 import org.bukkit.event.Event;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
@@ -26,17 +30,23 @@ import org.bukkit.event.raid.RaidTriggerEvent;
 import org.bukkit.event.weather.LightningStrikeEvent;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
+import org.bukkit.plugin.IllegalPluginAccessException;
+import org.bukkit.plugin.Plugin;
 import org.bukkit.potion.PotionType;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
 
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
 import java.util.Collection;
+import java.util.UUID;
 
 /**
  * Enforces mob-spawning and deny-spawn, the explosion flags, mob grief (enderman, ravager, wither,
  * ender dragon), mob-damage, damage-animals, allow-entity-damage, firework-damage, lightning, potion-splash,
- * item-frame/painting/armor-stand destruction, and mob-drops / exp-drops. Also pvp for thrown and
- * lingering potions, and block-break for blocks a projectile shatters.
+ * item-frame/painting/armor-stand/cushion destruction, and mob-drops / exp-drops. Also pvp for thrown and
+ * lingering potions, damage-animals for harmful ones, wind-charge for bursts pushing protected entities,
+ * and block-break for blocks a projectile shatters.
  */
 @NullMarked
 public final class EntityListener implements Listener {
@@ -117,6 +127,10 @@ public final class EntityListener implements Listener {
      * <p>Projectiles land here too: an arrow or trident shattering a decorated pot, pointed dripstone
      * or a chorus flower. A player's shot is a block break by that player, membership included. Any
      * other shooter only meets an explicit {@code block-break} deny.
+     *
+     * <p>Brittle ice (26.4) cracked by an entity stepping on it arrives here. It is judged by
+     * {@link CropTrampleListener#mayBreakBrittleIce}: a block break by the player riding or owning the
+     * entity, else the mob rule, and a denied {@code block-break} stops every entity.
      */
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onMobGrief(final EntityChangeBlockEvent event) {
@@ -128,10 +142,16 @@ public final class EntityListener implements Listener {
             onProjectileChange(event, projectile);
             return;
         }
+        final Block block = event.getBlock();
+        if (CropTrampleListener.BRITTLE_ICE != null && block.getType() == CropTrampleListener.BRITTLE_ICE) {
+            if (!CropTrampleListener.mayBreakBrittleIce(query, block, entity)) {
+                event.setCancelled(true);
+            }
+            return;
+        }
         if (entity instanceof Player) {
             return;
         }
-        final Block block = event.getBlock();
         final StateFlag flag = griefFlag(entity);
         final ApplicableRegionSet at = query.getApplicableRegions(block);
         if (flag != null && query.usesFlag(block.getWorld(), flag) && !at.testState(flag)) {
@@ -185,6 +205,9 @@ public final class EntityListener implements Listener {
      * <p>A harmful potion thrown by a player is also {@code pvp}: poison or slowness reaching another
      * player where pvp is denied to the thrower has its intensity zeroed for that player. Beneficial
      * potions still reach allies. A witch's potion is {@code mob-damage} for every player it reaches.
+     *
+     * <p>A harmful potion reaching an animal is {@code damage-animals}, judged as a direct hit by the
+     * bottle would be, so a stranger cannot poison or slow a claim's livestock.
      */
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onPotionSplash(final PotionSplashEvent event) {
@@ -193,11 +216,14 @@ public final class EntityListener implements Listener {
         }
         final boolean splashFlag = container.anyRegionUses(Flags.POTION_SPLASH);
         final ThrownPotion potion = event.getPotion();
-        final Player thrower = container.anyRegionUses(Flags.PVP)
-            && potion.getShooter() instanceof Player player && harmful(potion.getEffects()) ? player : null;
+        final boolean pvp = container.anyRegionUses(Flags.PVP) && potion.getShooter() instanceof Player;
+        final boolean claims = guardsAnimals();
+        final boolean harmful = (pvp || claims) && harmful(potion.getEffects());
+        final Player thrower = pvp && harmful && potion.getShooter() instanceof Player player ? player : null;
+        final boolean animals = claims && harmful;
         final boolean mobThrown = container.anyRegionUses(Flags.MOB_DAMAGE)
             && potion.getShooter() instanceof LivingEntity shooter && !(shooter instanceof Player);
-        if (!splashFlag && thrower == null && !mobThrown) {
+        if (!splashFlag && thrower == null && !mobThrown && !animals) {
             return;
         }
 
@@ -210,26 +236,57 @@ public final class EntityListener implements Listener {
             } else if (mobThrown && affected instanceof Player
                 && !query.testState(affected, Flags.MOB_DAMAGE)) {
                 event.setIntensity(affected, 0.0);
+            } else if (animals && !mayHurtAnimal(potion, affected)) {
+                event.setIntensity(affected, 0.0);
             }
         }
     }
 
     /**
      * Lingering clouds re-apply every few ticks, long after the splash event, so {@code pvp} is
-     * checked again here. Victims are dropped from the affected list, which also covers instant
-     * damage since the cloud only applies effects to what is left in it.
+     * checked again here, and {@code damage-animals} for animals. Victims are dropped from the
+     * affected list, which also covers instant damage since the cloud only applies effects to what
+     * is left in it.
      */
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onCloudApply(final AreaEffectCloudApplyEvent event) {
-        if (EventGate.disabled(event) || !container.anyRegionUses(Flags.PVP)) {
+        if (EventGate.disabled(event)) {
             return;
         }
         final AreaEffectCloud cloud = event.getEntity();
-        if (!(cloud.getSource() instanceof Player attacker) || !harmful(cloud)) {
+        final Player attacker = container.anyRegionUses(Flags.PVP)
+            && cloud.getSource() instanceof Player player ? player : null;
+        final boolean animals = guardsAnimals();
+        if ((attacker == null && !animals) || !harmful(cloud)) {
             return;
         }
-        event.getAffectedEntities().removeIf(affected ->
-            affected instanceof Player defender && pvpDenied(attacker, defender, event));
+        event.getAffectedEntities().removeIf(affected -> affected instanceof Player defender
+            ? attacker != null && pvpDenied(attacker, defender, event)
+            : animals && !mayHurtAnimal(cloud, affected));
+    }
+
+    /**
+     * Whether {@code damage-animals} can refuse anything anywhere: some world has a claim, or some
+     * region sets the flag.
+     */
+    private boolean guardsAnimals() {
+        return container.anyClaims() || container.anyRegionUses(Flags.DAMAGE_ANIMALS);
+    }
+
+    /**
+     * The {@code damage-animals} rule for a direct hit, applied to an indirect one. Anything that is
+     * not an animal passes.
+     */
+    private boolean mayHurtAnimal(final Entity damager, final LivingEntity victim) {
+        if (harmFlag(victim) != Flags.DAMAGE_ANIMALS) {
+            return true;
+        }
+        final ApplicableRegionSet at = query.getApplicableRegions(victim);
+        final Player attacker = Attackers.of(damager);
+        final boolean allowedType = attacker != null
+            ? at.flagSetContains(Flags.ALLOW_ENTITY_DAMAGE, victim.getType(), attacker.getUniqueId())
+            : at.flagSetContains(Flags.ALLOW_ENTITY_DAMAGE, victim.getType());
+        return allowedType || mayHarm(damager, at, Flags.DAMAGE_ANIMALS);
     }
 
     /**
@@ -302,6 +359,7 @@ public final class EntityListener implements Listener {
         final StateFlag blast = switch (damager) {
             case EnderCrystal _ -> Flags.OTHER_EXPLOSION;
             case Creeper _ -> Flags.CREEPER_EXPLOSION;
+            case TNTPrimed _, ExplosiveMinecart _ -> Flags.TNT;
             case LightningStrike _ -> Flags.LIGHTNING;
             default -> null;
         };
@@ -592,6 +650,97 @@ public final class EntityListener implements Listener {
     }
 
     /**
+     * A wind charge burst pushing an animal or armor stand, so a stranger cannot blow them out of a
+     * claim into lava or the void. Judged as a build by the thrower with {@code wind-charge} as the
+     * flag: an explicit deny refuses, an explicit allow permits, and unset falls back to membership.
+     * A charge nobody threw counts from where it is, as other sourceless harm does. Hostile mobs and
+     * players are left to {@code pvp} and the {@code wind-charge} state check. Carts and boats are
+     * not living, and Paper fires no knockback event for them.
+     *
+     * <p>Paper names the thrower as the pusher, the charge itself only when nobody threw it. A player
+     * is also the pusher of their own TNT or a crystal they hit, so a player pusher counts only near
+     * a burst {@link #onExplosionPrime} marked on this thread. A world with nothing but its global
+     * region exits before any region lookup.
+     */
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onWindChargePush(final EntityPushedByEntityAttackEvent event) {
+        final Entity victim = event.getEntity();
+        final Entity pushedBy = event.getPushedBy();
+        if (victim instanceof Player || event.getCause() != EntityKnockbackEvent.Cause.EXPLOSION
+            || !(pushedBy instanceof Player || pushedBy instanceof AbstractWindCharge)) {
+            return;
+        }
+        final RegionManager manager = container.get(victim.getWorld());
+        if (manager == null || manager.size() <= 1 || EventGate.disabled(event)
+            || pushedBy instanceof Player && !windBurstReaches(victim)) {
+            return;
+        }
+        if (harmFlag(victim) != null && !mayHarm(pushedBy, query.getApplicableRegions(victim), Flags.WIND_CHARGE)) {
+            event.setCancelled(true);
+        }
+    }
+
+    /**
+     * The last burst primed on this thread: start nanos, world UID high and low bits, then centre x,
+     * y, z and reach squared as raw double bits. Reach squared is -1 once cleared. Paper primes a
+     * charge and pushes everything it reaches in one call on one thread, so a per-thread slot needs
+     * no lock. The slot holds JDK types only, so a hot swap leaves no plugin class on a server thread.
+     */
+    private static final ThreadLocal<long[]> WIND_BURST = ThreadLocal.withInitial(
+        () -> new long[]{0, 0, 0, 0, 0, 0, Double.doubleToRawLongBits(-1.0)});
+    private static final long BURST_WINDOW_NANOS = 250_000_000L;
+
+    /**
+     * Marks a wind charge about to burst, or clears the mark for any other explosion, so a push that
+     * names a player can be told apart from the same player's TNT. Paper's push event carries the
+     * thrower but not the explosion, and every charge fires this event right before it bursts.
+     * Verified on Paper 1.21.11: {@code WindCharge.explode} and {@code BreezeWindCharge.explode} fire
+     * it and then explode in the same call, and {@code ServerExplosion} pushes within that call.
+     */
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onExplosionPrime(final ExplosionPrimeEvent event) {
+        final long[] mark = WIND_BURST.get();
+        final Entity source = event.getEntity();
+        if (event.isCancelled() || !(source instanceof AbstractWindCharge)) {
+            mark[6] = Double.doubleToRawLongBits(-1.0);
+            return;
+        }
+        final UUID world = source.getWorld().getUID();
+        // pushes reach twice the radius, and a charge bursts up to a tick of travel from where it was
+        final double reach = 2.0 * event.getRadius() + 2.0;
+        mark[0] = System.nanoTime();
+        mark[1] = world.getMostSignificantBits();
+        mark[2] = world.getLeastSignificantBits();
+        mark[3] = Double.doubleToRawLongBits(source.getX());
+        mark[4] = Double.doubleToRawLongBits(source.getY());
+        mark[5] = Double.doubleToRawLongBits(source.getZ());
+        mark[6] = Double.doubleToRawLongBits(reach * reach);
+    }
+
+    /**
+     * Whether a wind charge burst marked by {@link #onExplosionPrime} on this thread can be what is
+     * pushing {@code victim} now.
+     *
+     * @param victim the entity being pushed
+     * @return {@code true} when a live burst in the victim's world reaches it
+     */
+    static boolean windBurstReaches(final Entity victim) {
+        final long[] mark = WIND_BURST.get();
+        final double reachSquared = Double.longBitsToDouble(mark[6]);
+        if (reachSquared < 0 || System.nanoTime() - mark[0] > BURST_WINDOW_NANOS) {
+            return false;
+        }
+        final UUID world = victim.getWorld().getUID();
+        if (world.getMostSignificantBits() != mark[1] || world.getLeastSignificantBits() != mark[2]) {
+            return false;
+        }
+        final double dx = victim.getX() - Double.longBitsToDouble(mark[3]);
+        final double dy = victim.getY() - Double.longBitsToDouble(mark[4]);
+        final double dz = victim.getZ() - Double.longBitsToDouble(mark[5]);
+        return dx * dx + dy * dy + dz * dz <= reachSquared;
+    }
+
+    /**
      * Reeling in a hooked entity drags it, so a rod cast from outside could pull a player out of a
      * {@code pvp} deny region, or an animal, stand or cart out of a claim.
      */
@@ -661,6 +810,75 @@ public final class EntityListener implements Listener {
     }
 
     /**
+     * Cushions (26.3) are attached to a block but are not hangings, so Paper fires its own
+     * {@code EntityBreakEvent} for them and neither hanging handler above sees it. Judged like a leash
+     * knot: build rights for whoever is behind the break, {@code other-explosion} for a blast with
+     * nobody behind it. The event is missing from the API this builds against, so it is read by
+     * reflection and registered only on servers that have it. A server whose event has no reachable
+     * handler list logs one warning and leaves cushions unprotected instead of failing enable.
+     *
+     * @param plugin the plugin that owns the registration
+     */
+    public void registerEntityBreaks(final Plugin plugin) {
+        final Class<? extends Event> type;
+        final Method cause;
+        final Method remover;
+        try {
+            type = Class.forName("io.papermc.paper.event.entity.EntityBreakEvent").asSubclass(Event.class);
+            cause = type.getMethod("getCause");
+            remover = Class.forName("io.papermc.paper.event.entity.EntityBreakByEntityEvent").getMethod("getRemover");
+        } catch (final ReflectiveOperationException e) {
+            return;
+        }
+        final Class<?> byEntity = remover.getDeclaringClass();
+        try {
+            plugin.getServer().getPluginManager().registerEvent(type, this, EventPriority.HIGH, (listener, event) -> {
+                if (!type.isInstance(event) || EventGate.disabled(event)) {
+                    return;
+                }
+                final Entity entity = ((EntityEvent) event).getEntity();
+                final boolean allowed;
+                if (byEntity.isInstance(event)) {
+                    allowed = mayHarm((Entity) invoke(remover, event), query.getApplicableRegions(entity), Flags.BUILD);
+                } else if ("EXPLOSION".equals(((Enum<?>) invoke(cause, event)).name())) {
+                    allowed = query.getApplicableRegions(entity).testBuild(null, Flags.OTHER_EXPLOSION);
+                } else {
+                    return;
+                }
+                if (!allowed) {
+                    ((Cancellable) event).setCancelled(true);
+                }
+            }, plugin, true);
+        } catch (final IllegalPluginAccessException e) {
+            plugin.getLogger().warning("Cushions are unprotected: EntityBreakEvent has no handler list here ("
+                + e.getMessage() + ")");
+        }
+    }
+
+    static Object invoke(final Method getter, final Event event) {
+        try {
+            return getter.invoke(event);
+        } catch (final IllegalAccessException | InvocationTargetException e) {
+            throw new IllegalStateException("could not read " + event.getEventName(), e);
+        }
+    }
+
+    /**
+     * Looks up an entity type the compile-time API may not have, so newer types are compared by
+     * identity instead of by name on every event.
+     *
+     * @param name the enum constant name, such as {@code CUSHION}
+     * @return the type, or {@code null} when this server does not have it
+     */
+    static @Nullable EntityType entityType(final String name) {
+        try {
+            return EntityType.valueOf(name);
+        } catch (final IllegalArgumentException e) {
+            return null;
+        }
+    }
+
+    /**
      * Enforces mob-drops / exp-drops. Players are excluded — their drops are governed by the
      * keep-inventory / keep-exp flags on {@code PlayerDeathEvent}, which is a subclass of this event.
      */
@@ -699,7 +917,7 @@ public final class EntityListener implements Listener {
     private static StateFlag explosionFlag(final Entity entity) {
         return switch (entity) {
             case Creeper _ -> Flags.CREEPER_EXPLOSION;
-            case TNTPrimed _ -> Flags.TNT;
+            case TNTPrimed _, ExplosiveMinecart _ -> Flags.TNT;
             case WitherSkull _, Wither _ -> Flags.WITHER_DAMAGE;
             case BreezeWindCharge _ -> Flags.BREEZE_CHARGE_EXPLOSION;
             case WindCharge _ -> Flags.OTHER_EXPLOSION;

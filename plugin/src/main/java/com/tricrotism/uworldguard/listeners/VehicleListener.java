@@ -46,12 +46,13 @@ public final class VehicleListener implements Listener {
         if (player == null) {
             return;
         }
-        if (!query.getApplicableRegions(vehicle).testBuild(player.getUniqueId(), Flags.VEHICLE_PLACE)) {
+        final ApplicableRegionSet set = query.getApplicableRegions(vehicle);
+        if (!set.testBuild(player.getUniqueId(), Flags.VEHICLE_PLACE)) {
             if (Bypass.has(player)) {
                 return;
             }
             event.setCancelled(true);
-            messages.sendDeny(player, Flags.VEHICLE_PLACE);
+            messages.sendRegionDeny(player, Flags.VEHICLE_PLACE, set);
         }
     }
 
@@ -66,12 +67,13 @@ public final class VehicleListener implements Listener {
             return;
         }
         final Player attacker = Attackers.of(event.getAttacker());
-        if (mayDestroy(event.getVehicle(), event.getAttacker(), attacker)) {
+        final ApplicableRegionSet at = query.getApplicableRegions(event.getVehicle());
+        if (mayDestroy(at, event.getAttacker(), attacker)) {
             return;
         }
         event.setCancelled(true);
         if (attacker != null) {
-            messages.sendDeny(attacker, Flags.VEHICLE_DESTROY);
+            messages.sendRegionDeny(attacker, Flags.VEHICLE_DESTROY, at);
         }
     }
 
@@ -85,13 +87,15 @@ public final class VehicleListener implements Listener {
         if (EventGate.disabled(event)) {
             return;
         }
-        if (!mayDestroy(event.getVehicle(), event.getAttacker(), Attackers.of(event.getAttacker()))) {
+        if (!mayDestroy(query.getApplicableRegions(event.getVehicle()), event.getAttacker(),
+            Attackers.of(event.getAttacker()))) {
             event.setCancelled(true);
         }
     }
 
-    private boolean mayDestroy(final Vehicle vehicle, final @Nullable Entity cause, final @Nullable Player attacker) {
-        final ApplicableRegionSet at = query.getApplicableRegions(vehicle);
+    private boolean mayDestroy(
+        final ApplicableRegionSet at, final @Nullable Entity cause, final @Nullable Player attacker
+    ) {
         if (attacker == null) {
             return Attackers.sourceMayBuild(query, cause, at, Flags.VEHICLE_DESTROY);
         }

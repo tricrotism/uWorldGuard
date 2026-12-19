@@ -43,10 +43,12 @@ public final class RegionContainerImpl implements RegionContainer {
      */
     private volatile RegionManager[] managers = new RegionManager[0];
     /**
-     * {@link #loaded} again, for {@link #get} to scan by reference. Every query resolves its world
-     * first, and comparing a handful of references is cheaper than hashing a UUID.
+     * {@link #loaded} again as world, manager, world, manager, for {@link #get} to scan by reference.
+     * Every query resolves its world first, and comparing a handful of references is cheaper than
+     * hashing a UUID. Flat pairs rather than records so the scan never dereferences an entry, and one
+     * array so a reader cannot pair a world with another snapshot's manager.
      */
-    private volatile Loaded[] byWorld = new Loaded[0];
+    private volatile Object[] byWorld = new Object[0];
     private final Set<String> failedLoads = ConcurrentHashMap.newKeySet();
     /**
      * Worlds whose async populate is still in flight. The publish at the end of {@link #load} claims
@@ -55,6 +57,12 @@ public final class RegionContainerImpl implements RegionContainer {
      * that is gone into the map, where it stayed for the session.
      */
     private final Set<UUID> loading = ConcurrentHashMap.newKeySet();
+    /**
+     * Held across each change to {@link #loading} and {@link #loaded} and the republish after it. The
+     * async populate and the global-thread unload otherwise interleave, and an unload landing between
+     * a populate's claim and its put let a manager for a gone world be published.
+     */
+    private final Object publishLock = new Object();
     /**
      * Monitors guarding store access, one per world name by hash. Three writers can reach the same
      * world's document — the autosave, the shutdown save, and a world unload — and the YAML backend
@@ -134,8 +142,10 @@ public final class RegionContainerImpl implements RegionContainer {
             }
             manager.clearDirty();
             manager.uwgUseIndex(store.index(name, manager));
-            loaded.put(world.getUID(), new Loaded(world, name, manager));
-            republishManagers();
+            synchronized (publishLock) {
+                loaded.put(world.getUID(), new Loaded(world, name, manager));
+                republishManagers();
+            }
             warnAboutUnenforcedGroups(name, manager);
             Bukkit.getPluginManager().callEvent(new RegionsLoadedEvent(world, manager));
         }
@@ -174,12 +184,15 @@ public final class RegionContainerImpl implements RegionContainer {
                 manager.addRegion(new GlobalProtectedRegion());
             }
             manager.clearDirty();
-            if (!loading.remove(uid)) {
-                return;
+            synchronized (publishLock) {
+                if (!loading.remove(uid)) {
+                    return;
+                }
+                // index only records the manager in memory, so it is safe under the lock
+                manager.uwgUseIndex(store.index(name, manager));
+                loaded.put(uid, new Loaded(world, name, manager));
+                republishManagers();
             }
-            manager.uwgUseIndex(store.index(name, manager));
-            loaded.put(uid, new Loaded(world, name, manager));
-            republishManagers();
             FlagLifecycle.resolvePending(manager);
             warnAboutUnenforcedGroups(name, manager);
             Bukkit.getPluginManager().callEvent(new RegionsLoadedEvent(world, manager));
@@ -230,9 +243,12 @@ public final class RegionContainerImpl implements RegionContainer {
      * region and refilled that record for a world nobody manages any more.
      */
     public void unload(final World world) {
-        loading.remove(world.getUID());
-        final Loaded removed = loaded.remove(world.getUID());
-        republishManagers();
+        final Loaded removed;
+        synchronized (publishLock) {
+            loading.remove(world.getUID());
+            removed = loaded.remove(world.getUID());
+            republishManagers();
+        }
         if (removed == null) {
             return;
         }
@@ -337,10 +353,10 @@ public final class RegionContainerImpl implements RegionContainer {
 
     @Override
     public @Nullable RegionManager get(final World world) {
-        final Loaded[] snapshot = byWorld;
-        for (int i = 0; i < snapshot.length; i++) {
-            if (snapshot[i].world() == world) {
-                return snapshot[i].manager();
+        final Object[] snapshot = byWorld;
+        for (int i = 0; i < snapshot.length; i += 2) {
+            if (snapshot[i] == world) {
+                return (RegionManager) snapshot[i + 1];
             }
         }
         final Loaded found = loaded.get(world.getUID());
@@ -413,15 +429,20 @@ public final class RegionContainerImpl implements RegionContainer {
     /**
      * Rebuilds the {@link #managers} snapshot. Called after every {@link #loaded} mutation; world
      * loads and unloads are rare enough that rebuilding beats keeping the two in step incrementally.
+     * Callers hold {@link #publishLock} with the mutation, or a load and an unload racing here could
+     * publish a copy that misses a world.
      */
     private void republishManagers() {
         final List<Loaded> worlds = new ArrayList<>(loaded.values());
         final RegionManager[] snapshot = new RegionManager[worlds.size()];
+        final Object[] pairs = new Object[snapshot.length * 2];
         for (int i = 0; i < snapshot.length; i++) {
             snapshot[i] = worlds.get(i).manager();
+            pairs[2 * i] = worlds.get(i).world();
+            pairs[2 * i + 1] = snapshot[i];
         }
         managers = snapshot;
-        byWorld = worlds.toArray(new Loaded[0]);
+        byWorld = pairs;
     }
 
     @Override

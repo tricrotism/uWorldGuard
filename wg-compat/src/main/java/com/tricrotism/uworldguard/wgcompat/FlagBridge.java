@@ -277,6 +277,14 @@ public final class FlagBridge {
         };
     }
 
+    /**
+     * A consumer's set, parsed whole. Typed parsing refuses the whole input over one bad entry, so
+     * when it does the entries are parsed one at a time and the readable ones kept, as WorldGuard
+     * would have stored them.
+     *
+     * @param engine the engine set flag
+     * @return the converter from a shim collection to the engine value
+     */
     private static Conv setToEngine(final Flag<?> engine) {
         return value -> {
             if (!(value instanceof Collection<?> elements)) {
@@ -286,7 +294,17 @@ public final class FlagBridge {
             for (final Object element : elements) {
                 joiner.add(String.valueOf(element));
             }
-            return engine.parse(joiner.toString());
+            final Object whole = engine.parse(joiner.toString());
+            if (whole != null || elements.size() < 2) {
+                return whole;
+            }
+            final Set<Object> kept = new LinkedHashSet<>(elements.size());
+            for (final Object element : elements) {
+                if (engine.parse(String.valueOf(element)) instanceof Collection<?> one) {
+                    kept.addAll(one);
+                }
+            }
+            return kept.isEmpty() ? null : kept;
         };
     }
 

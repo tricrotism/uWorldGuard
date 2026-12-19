@@ -15,8 +15,10 @@ import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.block.Block;
+import org.bukkit.block.BlockFace;
 import org.bukkit.block.BlockState;
 import org.bukkit.block.data.Waterlogged;
+import org.bukkit.block.data.type.Chest;
 import org.bukkit.entity.*;
 import org.bukkit.event.Event;
 import org.bukkit.event.EventHandler;
@@ -56,9 +58,14 @@ public final class BuildProtectionListener implements Listener {
     private static final Set<Material> TRIGGERS = triggers();
     private static final double GHOST_CLIMB_DROP = -0.5;
 
+    /**
+     * Chests that can join a neighbour into a double chest: plain, trapped and every copper chest.
+     */
+    private static final Set<Material> CHESTS = chests();
+
     private final RegionQuery query;
     private final MessageService messages;
-    private final boolean stopGhostClimb;
+    private volatile boolean stopGhostClimb;
 
     public BuildProtectionListener(final RegionQuery query, final MessageService messages, final boolean stopGhostClimb) {
         this.query = query;
@@ -111,6 +118,16 @@ public final class BuildProtectionListener implements Listener {
             stopGhostClimb(player, block);
             return;
         }
+        // A chest that joins its neighbour opens the neighbour too, and vanilla fires nothing for that half.
+        if (CHESTS.contains(block.getType())
+            && block.getBlockData() instanceof Chest chest && chest.getType() != Chest.Type.SINGLE) {
+            final BlockFace partner = partnerOf(chest);
+            if (placeRefused(query.getApplicableRegions(block.getWorld(),
+                block.getX() + partner.getModX(), block.getY(), block.getZ() + partner.getModZ()), player, type)) {
+                event.setCancelled(true);
+                return;
+            }
+        }
         // A bed or door also fills a second position, which may lie in another region.
         if (event instanceof BlockMultiPlaceEvent multi) {
             for (final BlockState replaced : multi.getReplacedBlockStates()) {
@@ -125,6 +142,29 @@ public final class BuildProtectionListener implements Listener {
                 }
             }
         }
+    }
+
+    /**
+     * The side a double chest half's other half lies on, as vanilla's {@code getConnectedDirection}.
+     */
+    static BlockFace partnerOf(final Chest chest) {
+        final BlockFace facing = chest.getFacing();
+        final boolean left = chest.getType() == Chest.Type.LEFT;
+        return switch (facing) {
+            case NORTH -> left ? BlockFace.EAST : BlockFace.WEST;
+            case EAST -> left ? BlockFace.SOUTH : BlockFace.NORTH;
+            case SOUTH -> left ? BlockFace.WEST : BlockFace.EAST;
+            default -> left ? BlockFace.NORTH : BlockFace.SOUTH;
+        };
+    }
+
+    /**
+     * Turns {@code regions.stop-ghost-climb} on or off, for a config reload.
+     *
+     * @param enabled whether refused placements under the player's feet push them back down
+     */
+    public void stopGhostClimb(final boolean enabled) {
+        this.stopGhostClimb = enabled;
     }
 
     /**
@@ -305,8 +345,10 @@ public final class BuildProtectionListener implements Listener {
     }
 
     /**
-     * Armour stands and mannequins are placed as entities, so no block event covers them and they
-     * are not hangings either — a non-member could decorate a fully protected region with them.
+     * Armour stands, mannequins and cushions (26.3) are placed as entities, so no block event covers
+     * them and they are not hangings either. Without this a non-member could decorate a fully
+     * protected region with them. Cushions are matched by type name because the compile API predates
+     * them.
      *
      * <p>Narrow on purpose. The other entities this event carries are placed through flags of their
      * own ({@code vehicle-place}, {@code end-crystal-place}), and a spawn egg is judged by
@@ -315,7 +357,8 @@ public final class BuildProtectionListener implements Listener {
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onEntityPlace(final EntityPlaceEvent event) {
         final Entity placed = event.getEntity();
-        if (!(placed instanceof ArmorStand || placed instanceof Mannequin)) {
+        if (!(placed instanceof ArmorStand || placed instanceof Mannequin
+            || "CUSHION".equals(placed.getType().name()))) {
             return;
         }
         if (EventGate.disabled(event)) {
@@ -354,16 +397,38 @@ public final class BuildProtectionListener implements Listener {
         }
         final Material item = event.getMaterial();
         final Material type = block.getType();
-        if (!InteractFlags.usesBlock(type, item) || InteractionWhitelist.allows(block.getWorld(), type)) {
+        if (!InteractFlags.usesBlock(type, item)) {
             return;
         }
         final Player player = event.getPlayer();
-        final ApplicableRegionSet set = query.getApplicableRegions(block);
+        final World world = block.getWorld();
+        ApplicableRegionSet set = null;
+        if (query.usesFlag(world, Flags.DENY_INTERACT)) {
+            set = query.getApplicableRegions(block);
+            if (set.flagSetContains(Flags.DENY_INTERACT, type, player.getUniqueId()) && !Bypass.has(player)) {
+                // Only the block's use is refused, so a hopper chain can still be built by sneak-placing against one.
+                if (InteractFlags.changesBlock(item)) {
+                    event.setCancelled(true);
+                } else {
+                    event.setUseInteractedBlock(Event.Result.DENY);
+                }
+                if (event.getHand() == EquipmentSlot.HAND && !(player.isSneaking() && event.hasItem())) {
+                    messages.sendRegionDeny(player, Flags.INTERACT, set);
+                }
+                return;
+            }
+        }
+        if (InteractionWhitelist.allows(world, type)) {
+            return;
+        }
+        if (set == null) {
+            set = query.getApplicableRegions(block);
+        }
         if (!set.testBuild(player.getUniqueId(), Flags.INTERACT, Flags.USE)) {
             if (Bypass.has(player)) {
                 return;
             }
-            if (InteractFlags.explicitlyAllowed(set, player.getUniqueId(), block, type)) {
+            if (InteractFlags.explicitlyAllowed(set, player.getUniqueId(), type)) {
                 return;
             }
             if (InteractFlags.changesBlock(item)) {
@@ -394,7 +459,7 @@ public final class BuildProtectionListener implements Listener {
         final Player player = event.getPlayer();
         final ApplicableRegionSet set = query.getApplicableRegions(block);
         if (set.testBuild(player.getUniqueId(), Flags.INTERACT, Flags.USE) || Bypass.has(player)
-            || InteractFlags.explicitlyAllowed(set, player.getUniqueId(), block, Material.DRAGON_EGG)) {
+            || InteractFlags.explicitlyAllowed(set, player.getUniqueId(), Material.DRAGON_EGG)) {
             return;
         }
         event.setUseInteractedBlock(Event.Result.DENY);
@@ -465,6 +530,16 @@ public final class BuildProtectionListener implements Listener {
     private boolean mayTrigger(final Block block, final Material type, final UUID uuid) {
         return InteractionWhitelist.allows(block.getWorld(), type)
             || query.getApplicableRegions(block).testBuild(uuid, Flags.INTERACT, Flags.USE);
+    }
+
+    private static Set<Material> chests() {
+        final Set<Material> chests = EnumSet.of(Material.CHEST, Material.TRAPPED_CHEST);
+        for (final Material material : Material.values()) {
+            if (!material.isLegacy() && material.name().endsWith("COPPER_CHEST")) {
+                chests.add(material);
+            }
+        }
+        return chests;
     }
 
     private static Set<Material> triggers() {

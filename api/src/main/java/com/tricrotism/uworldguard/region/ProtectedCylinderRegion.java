@@ -20,12 +20,18 @@ public final class ProtectedCylinderRegion extends ProtectedRegion {
     private final BlockVector3 min;
     private final BlockVector3 max;
 
+    /**
+     * @throws IllegalArgumentException if a radius is not positive, or the bounding box would reach
+     *     past the {@code int} coordinate range
+     */
     public ProtectedCylinderRegion(final String id, final int centerX, final int centerZ,
                                    final int radiusX, final int radiusZ, final int minY, final int maxY) {
         super(id);
         if (radiusX <= 0 || radiusZ <= 0) {
             throw new IllegalArgumentException("Cylinder radii must be positive");
         }
+        ProtectedSphereRegion.checkSpan("X", centerX, radiusX);
+        ProtectedSphereRegion.checkSpan("Z", centerZ, radiusZ);
         this.centerX = centerX;
         this.centerZ = centerZ;
         this.radiusX = radiusX;
@@ -48,8 +54,8 @@ public final class ProtectedCylinderRegion extends ProtectedRegion {
         if (y < minY || y > maxY) {
             return false;
         }
-        final double dx = x - centerX;
-        final double dz = z - centerZ;
+        final double dx = (double) x - centerX;
+        final double dz = (double) z - centerZ;
         return dx * dx * invRadiusX2 + dz * dz * invRadiusZ2 <= 1.0;
     }
 

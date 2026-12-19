@@ -13,13 +13,17 @@ import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.block.Block;
-import org.bukkit.block.Container;
+import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
+import org.bukkit.entity.ThrownExpBottle;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.Action;
+import org.bukkit.event.block.BlockExpEvent;
+import org.bukkit.event.entity.EntityBreedEvent;
 import org.bukkit.event.entity.EntityDamageEvent;
+import org.bukkit.event.entity.ExpBottleEvent;
 import org.bukkit.event.entity.EntityPotionEffectEvent;
 import org.bukkit.event.entity.EntityRegainHealthEvent;
 import org.bukkit.event.entity.EntityRegainHealthEvent.RegainReason;
@@ -31,24 +35,16 @@ import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
 import org.jspecify.annotations.NullMarked;
 
-import java.util.EnumSet;
 import java.util.Set;
 import java.util.UUID;
 
 /**
  * Enforces sleep, enderpearl/chorus teleport, chest-access, respawn-anchors, ride,
- * invincible/godmode, fall-damage, natural-health-regen, natural-hunger-drain, blocked-effects, and
- * item-durability.
+ * invincible/godmode, fall-damage, natural-health-regen, natural-hunger-drain, blocked-effects,
+ * item-durability, and exp-drops for XP from blocks, furnaces, bottles, fishing and breeding.
  */
 @NullMarked
 public final class PlayerStateListener implements Listener {
-
-    /**
-     * Every block whose state is a {@link Container}, so chest-access is decided from the type alone
-     * without building a block state. Built from the {@code Container} subtypes: barrel, brewing stand, chest,
-     * crafter, dispenser, dropper, the furnaces, hopper and shulker box. Copper chests are chests.
-     */
-    private static final Set<Material> CONTAINERS = containers();
 
     private final RegionQuery query;
     private final MessageService messages;
@@ -56,19 +52,6 @@ public final class PlayerStateListener implements Listener {
     public PlayerStateListener(final RegionQuery query, final MessageService messages) {
         this.query = query;
         this.messages = messages;
-    }
-
-    private static Set<Material> containers() {
-        final EnumSet<Material> set = EnumSet.of(Material.CHEST, Material.TRAPPED_CHEST, Material.BARREL,
-            Material.BREWING_STAND, Material.CRAFTER, Material.DISPENSER, Material.DROPPER,
-            Material.FURNACE, Material.BLAST_FURNACE, Material.SMOKER, Material.HOPPER);
-        for (final Material material : Material.values()) {
-            final String name = material.name();
-            if (!material.isLegacy() && (name.endsWith("SHULKER_BOX") || name.endsWith("COPPER_CHEST"))) {
-                set.add(material);
-            }
-        }
-        return set;
     }
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
@@ -233,7 +216,7 @@ public final class PlayerStateListener implements Listener {
             }
             return;
         }
-        if (!CONTAINERS.contains(type)) {
+        if (!InteractFlags.CHEST_ACCESS_BLOCKS.contains(type)) {
             return;
         }
         final ApplicableRegionSet set = query.getApplicableRegions(block);
@@ -357,6 +340,55 @@ public final class PlayerStateListener implements Listener {
                 event.setCancelled(true);
                 return;
             }
+        }
+    }
+
+    /**
+     * {@code exp-drops} for XP that no mob death drops: a mined ore or spawner, and a furnace emptied
+     * by hand. Bukkit's {@code BlockBreakEvent} and {@code FurnaceExtractEvent} share this event's
+     * handler list, so one handler covers all three.
+     */
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onBlockExp(final BlockExpEvent event) {
+        if (event.getExpToDrop() == 0 || EventGate.disabled(event)) {
+            return;
+        }
+        final Block block = event.getBlock();
+        if (query.usesFlag(block.getWorld(), Flags.EXP_DROPS) && !query.testState(block, Flags.EXP_DROPS)) {
+            event.setExpToDrop(0);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onExpBottle(final ExpBottleEvent event) {
+        if (EventGate.disabled(event)) {
+            return;
+        }
+        final ThrownExpBottle bottle = event.getEntity();
+        if (query.usesFlag(bottle.getWorld(), Flags.EXP_DROPS) && !query.testState(bottle, Flags.EXP_DROPS)) {
+            event.setExperience(0);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onFish(final PlayerFishEvent event) {
+        if (event.getExpToDrop() == 0 || EventGate.disabled(event)) {
+            return;
+        }
+        final Player player = event.getPlayer();
+        if (query.usesFlag(player.getWorld(), Flags.EXP_DROPS) && !query.testState(player, Flags.EXP_DROPS)) {
+            event.setExpToDrop(0);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onBreed(final EntityBreedEvent event) {
+        if (event.getExperience() == 0 || EventGate.disabled(event)) {
+            return;
+        }
+        final Entity child = event.getEntity();
+        if (query.usesFlag(child.getWorld(), Flags.EXP_DROPS) && !query.testState(child, Flags.EXP_DROPS)) {
+            event.setExperience(0);
         }
     }
 

@@ -14,11 +14,10 @@ import java.util.Set;
 /**
  * Which flags actually honour a {@code <flag>-group} qualifier today.
  *
- * <p>A group only takes effect where the enforcing listener knows who is acting. Most protection
- * flags do; environmental ones (explosions, block spread, chunk unload) have no player to judge, and
- * a handful more have a player available that is not yet threaded through. On those, a qualifier is
- * stored and round-trips but is evaluated as "non-member", which for a {@code deny} means it applies
- * to everyone — stricter than the author intended.
+ * <p>A group only takes effect where the enforcing listener knows who is acting. Player-driven flags
+ * do. Environmental ones (explosions, block spread, chunk unload) have no player to judge, so a
+ * qualifier on them is stored and round-trips but is evaluated as "non-member", which for a
+ * {@code deny} means it applies to everyone, stricter than the author intended.
  *
  * <p>That silent over-restriction is exactly the migration failure this class exists to surface, so
  * the qualifier is never dropped; it is reported instead. Keep {@link #HONOURED} in step with the
@@ -46,7 +45,7 @@ public final class FlagGroupSupport {
         Flags.DENY_ITEM_DROPS, Flags.DENY_ITEM_PICKUP, Flags.BLOCKED_CMDS, Flags.ALLOWED_CMDS,
         Flags.TELEPORT, Flags.TELEPORT_MESSAGE,
         Flags.DENY_BLOCK_BREAK, Flags.ALLOW_BLOCK_BREAK, Flags.DENY_BLOCK_PLACE, Flags.ALLOW_BLOCK_PLACE,
-        Flags.ALLOW_INTERACT, Flags.ALLOW_ENTITY_DAMAGE, Flags.CHAMBERED_ENDERPEARL,
+        Flags.ALLOW_INTERACT, Flags.DENY_INTERACT, Flags.ALLOW_ENTITY_DAMAGE, Flags.CHAMBERED_ENDERPEARL,
         // ApplicableRegionSet.canBuild
         Flags.BUILD,
         // BuildProtectionListener.onBreak
@@ -75,7 +74,7 @@ public final class FlagGroupSupport {
         Flags.EXIT,
         // PlayerStateListener.onSleep
         Flags.SLEEP,
-        // PlayerStateListener.onRide
+        // PlayerStateListener.onRide, and MovementListener.onMount for cushions
         Flags.RIDE,
         // PlayerStateListener.onDamage
         Flags.FALL_DAMAGE,
@@ -121,7 +120,32 @@ public final class FlagGroupSupport {
         // MachineListener.onVault
         Flags.VAULT_USE,
         // PlayerStateListener.onChestAccess (the respawn-anchor branch)
-        Flags.RESPAWN_ANCHORS
+        Flags.RESPAWN_ANCHORS,
+        // ItemUseListener.onDrop / onPickup
+        Flags.ITEM_DROP,
+        Flags.ITEM_PICKUP,
+        // PlayerStateListener.teleportRefused
+        Flags.ENDERPEARL,
+        Flags.CHORUS_TELEPORT,
+        // PlayerStateListener.checkExitViaTeleport
+        Flags.EXIT_VIA_TELEPORT,
+        // PlayerStateListener regen and hunger handlers
+        Flags.NATURAL_HEALTH_REGEN,
+        Flags.NATURAL_HUNGER_DRAIN,
+        // EntityListener breed, tame and raid handlers (player-caused path)
+        Flags.BREED,
+        Flags.TAME,
+        Flags.RAID,
+        // ItemUseListener wind charge handlers and EntityListener.mayHarm
+        Flags.WIND_CHARGE,
+        // WorkbenchListener and InteractFlags
+        Flags.USE_ANVIL,
+        // MachineListener enchanting table
+        Flags.ENCHANT,
+        // CropTrampleListener dripleaf
+        Flags.USE_DRIPLEAF,
+        // ItemUseListener goat horn
+        Flags.GOAT_HORN
     );
 
     /**

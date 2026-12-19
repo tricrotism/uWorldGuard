@@ -10,7 +10,6 @@ import com.tricrotism.uworldguard.gui.ChatInputService;
 import com.tricrotism.uworldguard.integration.*;
 import com.tricrotism.uworldguard.listeners.*;
 import com.tricrotism.uworldguard.migration.MigrationCommands;
-import com.tricrotism.uworldguard.packet.PacketHooks;
 import com.tricrotism.uworldguard.packet.PacketSink;
 import com.tricrotism.uworldguard.region.FlagLifecycle;
 import com.tricrotism.uworldguard.region.RegionContainer;
@@ -52,6 +51,7 @@ public final class UWorldGuard extends com.sk89q.worldguard.bukkit.WorldGuardPlu
     private @Nullable WorldEditFlagGuard worldEditGuard;
     private @Nullable RegionStore store;
     private @Nullable MetricsBase metrics;
+    private boolean packetsInstalled;
     private volatile @Nullable ScheduledTask autoSaveTask;
     private long autoSavePeriod;
     private volatile @Nullable ScheduledTask messageExpiryTask;
@@ -60,12 +60,13 @@ public final class UWorldGuard extends com.sk89q.worldguard.bukkit.WorldGuardPlu
     private @Nullable ChunkUnloadService chunkUnload;
     private @Nullable PendingRestores restores;
     private @Nullable BlacklistService blacklist;
+    private @Nullable SafezoneListener safezone;
+    private @Nullable BuildProtectionListener buildProtection;
 
     /**
-     * Re-reads {@code config.yml} and applies everything that can change at runtime. Movement mode
-     * and the autosave cadence are included, so switching EVENT/TASK, retuning the poll, or changing
-     * {@code auto-save-minutes} no longer needs a restart; storage backend and the selection wand are
-     * still bound at enable.
+     * Re-reads {@code config.yml} and applies everything that can change at runtime, movement mode,
+     * autosave cadence, safezone isolation and ghost-climb included. The storage backend, the
+     * selection wand, the update check and the compatibility layer are still bound at enable.
      */
     public void reloadSettings() {
         reloadConfig();
@@ -86,6 +87,18 @@ public final class UWorldGuard extends com.sk89q.worldguard.bukkit.WorldGuardPlu
         }
         if (current != null) {
             scheduleAutoSave(current);
+        }
+        final PlayerTickService ticks = this.playerTick;
+        if (ticks != null && current != null) {
+            ticks.infiniteEffects(current.infiniteEffects());
+        }
+        final SafezoneListener isolation = this.safezone;
+        if (isolation != null && current != null) {
+            isolation.enabled(current.safezoneIsolation());
+        }
+        final BuildProtectionListener build = this.buildProtection;
+        if (build != null && current != null) {
+            build.stopGhostClimb(current.stopGhostClimb());
         }
     }
 
@@ -213,22 +226,27 @@ public final class UWorldGuard extends com.sk89q.worldguard.bukkit.WorldGuardPlu
         restores.start();
 
         activatePackets();
-        getServer().getPluginManager().registerEvents(new BuildProtectionListener(query, messages, settings.stopGhostClimb()), this);
+        final BuildProtectionListener buildProtection = new BuildProtectionListener(query, messages, settings.stopGhostClimb());
+        this.buildProtection = buildProtection;
+        getServer().getPluginManager().registerEvents(buildProtection, this);
         getServer().getPluginManager().registerEvents(new PlacedBlocks(this, query, messages), this);
         final ChunkUnloadService chunkUnload = new ChunkUnloadService(this, regionContainer);
         this.chunkUnload = chunkUnload;
         final PlayerTickService playerTick = new PlayerTickService(this, regionContainer, query, chunkUnload);
         this.playerTick = playerTick;
+        playerTick.infiniteEffects(settings.infiniteEffects());
         blacklist.useStaff(playerTick.watch(BlacklistService.NOTIFY_PERMISSION, blacklist::notifies));
         final MovementListener movement = new MovementListener(this, query, messages, collision, pearls, chatTags, restores, playerTick, settings);
         this.movement = movement;
         getServer().getPluginManager().registerEvents(movement, this);
         getServer().getPluginManager().registerEvents(new NaturalListener(query), this);
         getServer().getPluginManager().registerEvents(new CropTrampleListener(query), this);
-        getServer().getPluginManager().registerEvents(new EntityListener(regionContainer, query), this);
+        final EntityListener entities = new EntityListener(regionContainer, query);
+        getServer().getPluginManager().registerEvents(entities, this);
+        entities.registerEntityBreaks(this);
         final PlayerStateListener playerState = new PlayerStateListener(query, messages);
         getServer().getPluginManager().registerEvents(playerState, this);
-        getServer().getPluginManager().registerEvents(new ItemUseListener(regionContainer, query, messages), this);
+        getServer().getPluginManager().registerEvents(new ItemUseListener(this, regionContainer, query, messages), this);
         getServer().getPluginManager().registerEvents(new EndCrystalListener(query, messages), this);
         getServer().getPluginManager().registerEvents(new WorkbenchListener(regionContainer, query, messages), this);
         getServer().getPluginManager().registerEvents(new DeathListener(query, messages), this);
@@ -244,12 +262,15 @@ public final class UWorldGuard extends com.sk89q.worldguard.bukkit.WorldGuardPlu
             new WorldListener(regionContainer, chunkUnload, movement, wand), this);
         getServer().getPluginManager().registerEvents(new ChatListener(chatTags), this);
         getServer().getPluginManager().registerEvents(new CommandListener(query, messages), this);
-        getServer().getPluginManager().registerEvents(new PistonListener(query), this);
+        getServer().getPluginManager().registerEvents(new PistonListener(regionContainer), this);
         getServer().getPluginManager().registerEvents(new VehicleListener(query, messages), this);
-        getServer().getPluginManager().registerEvents(new InteractionListener(query, messages), this);
-        if (settings.safezoneIsolation()) {
-            getServer().getPluginManager().registerEvents(new SafezoneListener(query, messages), this);
-        }
+        final InteractionListener interactions = new InteractionListener(query, messages);
+        getServer().getPluginManager().registerEvents(interactions, this);
+        interactions.registerNewerInteractions(this);
+        final SafezoneListener safezone = new SafezoneListener(query, messages);
+        safezone.enabled(settings.safezoneIsolation());
+        this.safezone = safezone;
+        getServer().getPluginManager().registerEvents(safezone, this);
         getServer().getPluginManager().registerEvents(new MachineListener(regionContainer, query, messages), this);
         getServer().getPluginManager().registerEvents(new BlacklistListener(blacklist), this);
         if (wand != null) {
@@ -335,15 +356,17 @@ public final class UWorldGuard extends com.sk89q.worldguard.bukkit.WorldGuardPlu
     }
 
     /**
-     * Arms the packet layer behind {@code disable-collision}.
+     * Arms the packet layer behind {@code disable-collision} and the spear Lunge cooldown.
      *
      * <p>PacketEvents is a required dependency, but an incompatible build can still fail to link, so
      * {@code PacketSink} (the only class naming it outside InvUI) is loaded only from here. Without it
-     * collision still works for every player on the main scoreboard, which is nearly all of them.
+     * collision still works for every player on the main scoreboard, which is nearly all of them, and
+     * spears keep their Lunge push during an {@code item-cooldowns} cooldown.
      */
     private void activatePackets() {
         try {
             PacketSink.install(this);
+            packetsInstalled = true;
         } catch (final LinkageError | RuntimeException e) {
             getLogger().log(Level.WARNING, "PacketEvents is installed but its API could not be used;"
                 + " players on a per-player scoreboard will not get client-side disable-collision.", e);
@@ -506,7 +529,8 @@ public final class UWorldGuard extends com.sk89q.worldguard.bukkit.WorldGuardPlu
         if (collision != null) {
             collision.shutdown();
         }
-        if (PacketHooks.ACTIVE) {
+        if (packetsInstalled) {
+            packetsInstalled = false;
             PacketSink.uninstall();
         }
         if (metrics != null) {

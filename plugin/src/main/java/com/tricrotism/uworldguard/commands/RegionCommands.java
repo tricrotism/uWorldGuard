@@ -1,6 +1,16 @@
 package com.tricrotism.uworldguard.commands;
 
 import com.tricrotism.uworldguard.UWorldGuard;
+import com.tricrotism.uworldguard.commands.framework.Argument;
+import com.tricrotism.uworldguard.commands.framework.Command;
+import com.tricrotism.uworldguard.commands.framework.CommandDescription;
+import com.tricrotism.uworldguard.commands.framework.CommandFlag;
+import com.tricrotism.uworldguard.commands.framework.CommandTree;
+import com.tricrotism.uworldguard.commands.framework.FlagYielding;
+import com.tricrotism.uworldguard.commands.framework.Greedy;
+import com.tricrotism.uworldguard.commands.framework.Permission;
+import com.tricrotism.uworldguard.commands.framework.SuggestionContext;
+import com.tricrotism.uworldguard.commands.framework.Suggestions;
 import com.tricrotism.uworldguard.config.Bypass;
 import com.tricrotism.uworldguard.domain.DefaultDomain;
 import com.tricrotism.uworldguard.event.RegionMembershipChangeEvent;
@@ -15,7 +25,9 @@ import com.tricrotism.uworldguard.text.MessageService;
 import com.tricrotism.uworldguard.text.Messages;
 import com.tricrotism.uworldguard.util.BlockVector3;
 import com.tricrotism.uworldguard.util.Locations;
+import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents;
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.event.HoverEvent;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 import net.kyori.adventure.text.minimessage.tag.resolver.TagResolver;
@@ -26,23 +38,15 @@ import org.bukkit.OfflinePlayer;
 import org.bukkit.World;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
-import org.incendo.cloud.annotation.specifier.FlagYielding;
-import org.incendo.cloud.annotations.*;
-import org.incendo.cloud.annotations.suggestion.Suggestions;
-import org.incendo.cloud.component.CommandComponent;
-import org.incendo.cloud.context.CommandContext;
-import org.incendo.cloud.execution.ExecutionCoordinator;
-import org.incendo.cloud.paper.PaperCommandManager;
-import org.incendo.cloud.paper.util.sender.PaperSimpleSenderMapper;
-import org.incendo.cloud.paper.util.sender.Source;
 import org.jetbrains.annotations.NotNull;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
 
 import java.util.*;
+import java.util.logging.Level;
 
 /**
- * Region management commands, registered through Cloud's annotation parser.
+ * Region management commands, registered through {@link CommandTree}.
  */
 @NullMarked
 public final class RegionCommands {
@@ -52,7 +56,7 @@ public final class RegionCommands {
     private final SelectionService selection;
     private final ChatInputService chatInput;
     private final MessageService messages;
-    private @Nullable PaperCommandManager<Source> manager;
+    private @Nullable CommandTree tree;
 
     public RegionCommands(
         final UWorldGuard plugin, final RegionContainerImpl container, final SelectionService selection,
@@ -65,16 +69,26 @@ public final class RegionCommands {
         this.messages = messages;
     }
 
+    /**
+     * Builds the command tree from this and {@code extraHandlers}, and registers it with Paper each
+     * time the server builds its commands. A failure while registering is logged, not thrown: Paper
+     * runs the first registration while the server starts, and an exception there stops the server.
+     *
+     * @throws IllegalStateException when the annotations do not describe a usable tree
+     */
     public void register(final Object... extraHandlers) {
-        this.manager = PaperCommandManager
-            .builder(PaperSimpleSenderMapper.simpleSenderMapper())
-            .executionCoordinator(ExecutionCoordinator.simpleCoordinator())
-            .buildOnEnable(plugin);
-        final AnnotationParser<Source> parser = new AnnotationParser<>(manager, Source.class);
-        parser.parse(this);
-        for (final Object handler : extraHandlers) {
-            parser.parse(handler);
-        }
+        final Object[] handlers = new Object[extraHandlers.length + 1];
+        handlers[0] = this;
+        System.arraycopy(extraHandlers, 0, handlers, 1, extraHandlers.length);
+        final CommandTree built = CommandTree.of(plugin.getLogger(), handlers);
+        this.tree = built;
+        plugin.getLifecycleManager().registerEventHandler(LifecycleEvents.COMMANDS, event -> {
+            try {
+                built.register(event.registrar());
+            } catch (final RuntimeException e) {
+                plugin.getLogger().log(Level.SEVERE, "Could not register the /uwg commands", e);
+            }
+        });
     }
 
     /**
@@ -105,6 +119,7 @@ public final class RegionCommands {
         Map.entry("here", "inspect"),
         Map.entry("teleport", "inspect"),
         Map.entry("flag", "flags"),
+        Map.entry("flags", "inspect"),
         Map.entry("priority", "flags"),
         Map.entry("parent", "flags"),
         Map.entry("owner", "people"),
@@ -147,13 +162,18 @@ public final class RegionCommands {
     private static final int PRIORITY_STEP = 10;
 
     /**
+     * The longest line the client chat box accepts. A suggested command past it is cut short.
+     */
+    static final int CHAT_INPUT_LIMIT = 256;
+
+    /**
      * The landing page: three commands to start with, then one clickable row per section. Printing
      * every command at once put two dozen lines of syntax on screen before a player knew which of
      * them they wanted, and the useful ones scrolled away with the rest.
      */
     @Command("uworldguard|uwg|worldguard|wg|region|regions|rg")
     @CommandDescription("Show what uWorldGuard can do")
-    public void help(final Source sender) {
+    public void help(final CommandSender sender) {
         final Map<String, List<Component>> sections = visibleCommands(sender);
         if (sections == null) return;
 
@@ -179,7 +199,7 @@ public final class RegionCommands {
                 "/uwg help " + section.key()));
         }
 
-        sender.source().sendMessage(message.append(Component.newline()).append(CommandText.runnable(
+        sender.sendMessage(message.append(Component.newline()).append(CommandText.runnable(
             Component.text("  everything at once", CommandText.DESCRIPTION),
             "/uwg help all", "/uwg help all")));
     }
@@ -190,7 +210,7 @@ public final class RegionCommands {
     @Command("uworldguard|uwg|worldguard|wg|region|regions|rg help [section]")
     @CommandDescription("Show the commands in one section, or all of them")
     public void helpSection(
-        final Source sender,
+        final CommandSender sender,
         @Argument(value = "section", suggestions = "help-sections") final @Nullable String name
     ) {
         if (name == null) {
@@ -219,7 +239,7 @@ public final class RegionCommands {
                 Placeholder.unparsed("name", name));
             return;
         }
-        sender.source().sendMessage(message.append(Component.newline()).append(
+        sender.sendMessage(message.append(Component.newline()).append(
             Component.text("Colours: ", CommandText.DESCRIPTION)
                 .append(Component.text("command", CommandText.LITERAL))
                 .append(Component.text("  <", CommandText.PUNCTUATION))
@@ -230,7 +250,7 @@ public final class RegionCommands {
     }
 
     @Suggestions("help-sections")
-    public List<String> suggestHelpSections(final CommandContext<Source> context, final String input) {
+    public List<String> suggestHelpSections(final SuggestionContext context, final String input) {
         final List<String> keys = new ArrayList<>(SECTIONS.size() + 1);
         for (final Section section : SECTIONS) {
             keys.add(section.key());
@@ -241,31 +261,25 @@ public final class RegionCommands {
 
     /**
      * Every command this sender may run, as rendered lines grouped by section key, with the legacy
-     * spellings left out. {@code null} when the manager is not built yet.
+     * spellings left out. {@code null} when the tree is not built yet.
      */
-    private @Nullable Map<String, List<Component>> visibleCommands(final Source sender) {
-        final PaperCommandManager<Source> mgr = this.manager;
-        if (mgr == null) return null;
+    private @Nullable Map<String, List<Component>> visibleCommands(final CommandSender sender) {
+        final CommandTree built = this.tree;
+        if (built == null) return null;
 
         final Map<String, List<Component>> sections = new HashMap<>();
-        for (final org.incendo.cloud.Command<Source> command : mgr.commands()) {
-            final List<CommandComponent<Source>> components = command.components();
-            if (components.size() < 2) continue;
-            if (!mgr.testPermission(sender, command.commandPermission()).allowed()) continue;
-
-            final List<CommandComponent<Source>> arguments = components.subList(1, components.size());
-            final String root = arguments.getFirst().name();
+        for (final CommandTree.Entry command : built.commands()) {
+            final String root = command.name();
+            if (root.isEmpty() || !command.permitted(sender)) continue;
             if (LEGACY_NAMES.contains(root) || "help".equals(root)) continue;
 
-            final String syntax = "/uwg " + mgr.commandSyntaxFormatter().apply(sender, arguments, null);
+            final String syntax = "/uwg " + command.syntax();
             Component line = CommandText.suggestable(
                 CommandText.syntax(syntax), syntax + " ", "Click to put this in your chat box");
-            final org.incendo.cloud.description.CommandDescription description = command.commandDescription();
-            if (!description.isEmpty()) {
+            if (!command.description().isEmpty()) {
                 line = line
                     .append(Component.text("  —  ", CommandText.PUNCTUATION))
-                    .append(Component.text(
-                        description.description().textDescription(), CommandText.DESCRIPTION));
+                    .append(Component.text(command.description(), CommandText.DESCRIPTION));
             }
             sections.computeIfAbsent(HELP_SECTIONS.getOrDefault(root, "other"), _ -> new ArrayList<>())
                 .add(line);
@@ -279,7 +293,7 @@ public final class RegionCommands {
     @Command("uworldguard|uwg|worldguard|wg|region|regions|rg define <id>")
     @CommandDescription("Define a region from your selection, cuboid or polygon")
     @Permission("uworldguard.region.define")
-    public void define(final Source sender, @Argument("id") final String id) {
+    public void define(final CommandSender sender, @Argument("id") final String id) {
         fromSelection(sender, id, false);
     }
 
@@ -287,7 +301,7 @@ public final class RegionCommands {
     @CommandDescription("Reshape a region to your selection, keeping its flags, members and priority")
     @Permission("uworldguard.region.redefine")
     public void redefine(
-        final Source sender, @Argument(value = "id", suggestions = "region-ids") final String id
+        final CommandSender sender, @Argument(value = "id", suggestions = "region-ids") final String id
     ) {
         fromSelection(sender, id, true);
     }
@@ -297,13 +311,18 @@ public final class RegionCommands {
      * defines a polygon spanning the selection's own Y range, anything else the bounding cuboid.
      * {@code define-polygon} remains the way to give a polygon a Y range of your own.
      */
-    private void fromSelection(final Source sender, final String id, final boolean replace) {
+    private void fromSelection(final CommandSender sender, final String id, final boolean replace) {
         final Player player = asPlayer(sender);
         if (player == null) return;
 
         final Selection sel = selection.getSelection(player);
         if (sel == null) {
             error(sender, "Make a selection first.");
+            return;
+        }
+        if (!sel.world().equals(player.getWorld())) {
+            error(sender, "Your selection is in <aqua><world></aqua>. Go there to define it, or select again here.",
+                Placeholder.unparsed("world", sel.world().getName()));
             return;
         }
 
@@ -332,7 +351,7 @@ public final class RegionCommands {
     @CommandDescription("Define a cylinder region at your location")
     @Permission("uworldguard.region.define")
     public void defineCylinder(
-        final Source sender,
+        final CommandSender sender,
         @Argument("id") final String id,
         @Argument("radiusX") final int radiusX,
         @Argument("radiusZ") final int radiusZ,
@@ -347,7 +366,7 @@ public final class RegionCommands {
     @CommandDescription("Reshape a region into a cylinder at your location, keeping its settings")
     @Permission("uworldguard.region.redefine")
     public void redefineCylinder(
-        final Source sender,
+        final CommandSender sender,
         @Argument(value = "id", suggestions = "region-ids") final String id,
         @Argument("radiusX") final int radiusX,
         @Argument("radiusZ") final int radiusZ,
@@ -358,7 +377,7 @@ public final class RegionCommands {
     }
 
     private void cylinder(
-        final Source sender, final String id, final int radiusX, final int radiusZ,
+        final CommandSender sender, final String id, final int radiusX, final int radiusZ,
         final int minY, final int maxY, final boolean replace
     ) {
         final Player player = asPlayer(sender);
@@ -384,7 +403,7 @@ public final class RegionCommands {
     @CommandDescription("Define a sphere region at your location")
     @Permission("uworldguard.region.define")
     public void defineSphere(
-        final Source sender,
+        final CommandSender sender,
         @Argument("id") final String id,
         @Argument("radiusX") final int radiusX,
         @Argument("radiusY") final int radiusY,
@@ -398,7 +417,7 @@ public final class RegionCommands {
     @CommandDescription("Reshape a region into a sphere at your location, keeping its settings")
     @Permission("uworldguard.region.redefine")
     public void redefineSphere(
-        final Source sender,
+        final CommandSender sender,
         @Argument(value = "id", suggestions = "region-ids") final String id,
         @Argument("radiusX") final int radiusX,
         @Argument("radiusY") final int radiusY,
@@ -408,7 +427,7 @@ public final class RegionCommands {
     }
 
     private void sphere(
-        final Source sender, final String id, final int radiusX, final int radiusY,
+        final CommandSender sender, final String id, final int radiusX, final int radiusY,
         final int radiusZ, final boolean replace
     ) {
         final Player player = asPlayer(sender);
@@ -434,7 +453,7 @@ public final class RegionCommands {
     @CommandDescription("Define a polygon region from your WorldEdit selection")
     @Permission("uworldguard.region.define")
     public void definePolygon(
-        final Source sender,
+        final CommandSender sender,
         @Argument("id") final String id,
         @Argument("minY") final int minY,
         @Argument("maxY") final int maxY
@@ -447,7 +466,7 @@ public final class RegionCommands {
     @CommandDescription("Reshape a region to your WorldEdit polygon, keeping its settings")
     @Permission("uworldguard.region.redefine")
     public void redefinePolygon(
-        final Source sender,
+        final CommandSender sender,
         @Argument(value = "id", suggestions = "region-ids") final String id,
         @Argument("minY") final int minY,
         @Argument("maxY") final int maxY
@@ -456,7 +475,7 @@ public final class RegionCommands {
     }
 
     private void polygon(
-        final Source sender, final String id, final int minY, final int maxY, final boolean replace
+        final CommandSender sender, final String id, final int minY, final int maxY, final boolean replace
     ) {
         final Player player = asPlayer(sender);
         if (player == null) return;
@@ -486,7 +505,7 @@ public final class RegionCommands {
      * the existing region's flags, members, priority and children instead of claiming a free id.
      */
     private void apply(
-        final Source sender, final World world, final RegionManager regionManager,
+        final CommandSender sender, final World world, final RegionManager regionManager,
         final ProtectedRegion region, final boolean replace
     ) {
         final TagResolver idTag = Placeholder.unparsed("id", region.getId());
@@ -499,7 +518,7 @@ public final class RegionCommands {
         final RegionEditor editor = new RegionEditorImpl(world, regionManager);
 
         if (replace) {
-            switch (editor.redefine(region, sender.source())) {
+            switch (editor.redefine(region, sender)) {
                 case APPLIED -> success(sender, "Redefined region <aqua><id></aqua>.", idTag);
                 case NOT_FOUND -> error(sender, "No region named <aqua><id></aqua>.", idTag);
                 case INVALID -> error(sender, "The global region covers the whole world and has no shape to redefine.");
@@ -509,7 +528,7 @@ public final class RegionCommands {
             return;
         }
 
-        switch (editor.create(region, sender.source())) {
+        switch (editor.create(region, sender)) {
             case APPLIED -> success(sender, "Created region <aqua><id></aqua>.", idTag);
             case ALREADY_EXISTS -> error(sender, "A region named <aqua><id></aqua> already exists.", idTag);
             default -> {
@@ -521,15 +540,15 @@ public final class RegionCommands {
     @CommandDescription("Remove a region")
     @Permission("uworldguard.region.remove")
     public void remove(
-        final Source sender,
+        final CommandSender sender,
         @Argument(value = "id", suggestions = "region-ids") final String id,
-        @org.incendo.cloud.annotations.Flag(value = "world", aliases = "w",
+        @CommandFlag(value = "world", aliases = "w",
             suggestions = "worlds") final @Nullable String worldName
     ) {
         final RegionEditor editor = editorFor(sender, worldName);
         if (editor == null) return;
 
-        switch (editor.remove(id, sender.source())) {
+        switch (editor.remove(id, sender)) {
             case APPLIED -> success(sender, "Removed region <aqua><id></aqua>.", Placeholder.unparsed("id", id));
             case NOT_FOUND -> error(sender, "No region named <aqua><id></aqua>.", Placeholder.unparsed("id", id));
             case INVALID -> error(sender, "The global region cannot be removed.");
@@ -547,10 +566,10 @@ public final class RegionCommands {
     @CommandDescription("List regions in this world, a page at a time")
     @Permission("uworldguard.region.list")
     public void list(
-        final Source sender,
-        // A string that yields to flags: an optional integer tried to parse "-w" and failed.
+        final CommandSender sender,
+        // A string, so a page that is not a number gets the reply below rather than Brigadier's.
         @Argument("page") @FlagYielding final @Nullable String pageArg,
-        @org.incendo.cloud.annotations.Flag(value = "world", aliases = "w",
+        @CommandFlag(value = "world", aliases = "w",
             suggestions = "worlds") final @Nullable String worldName
     ) {
         final int page;
@@ -601,7 +620,7 @@ public final class RegionCommands {
         if (pages > 1) {
             message = message.append(Component.newline()).append(pager(index, pages, elsewhere));
         }
-        sender.source().sendMessage(message);
+        sender.sendMessage(message);
     }
 
     /**
@@ -628,7 +647,7 @@ public final class RegionCommands {
     @Command("uworldguard|uwg|worldguard|wg|region|regions|rg here")
     @CommandDescription("Show the regions you are standing in")
     @Permission("uworldguard.region.info")
-    public void here(final Source sender) {
+    public void here(final CommandSender sender) {
         final Player player = asPlayer(sender);
         if (player == null) return;
 
@@ -657,11 +676,13 @@ public final class RegionCommands {
                 "/uwg info " + region.getId(),
                 "Click for details about " + region.getId()));
         }
-        message = message.append(Component.newline()).append(Component.text(
-                "  You may build here: ", CommandText.DESCRIPTION))
-            .append(set.canBuild(uuid)
-                ? Component.text("yes", NamedTextColor.GREEN)
-                : Component.text("no", NamedTextColor.RED));
+        // The same checks placing and breaking make. canBuild alone said "no" wherever a passthrough
+        // region allowed block-place and block-break, while the player could build there.
+        message = message.append(Component.newline())
+            .append(Component.text("  You may place blocks here: ", CommandText.DESCRIPTION))
+            .append(yesNo(set.testBuild(uuid, Flags.BLOCK_PLACE)))
+            .append(Component.text(", break: ", CommandText.DESCRIPTION))
+            .append(yesNo(set.testBuild(uuid, Flags.BLOCK_BREAK)));
         final RegionManager manager = container.get(player.getWorld());
         if (manager != null) {
             final Location at = player.getLocation();
@@ -671,13 +692,13 @@ public final class RegionCommands {
                     + (overlapping > RegionManager.cachedChunkLimit() ? " (too many to cache lookups)" : ""),
                 CommandText.DESCRIPTION));
         }
-        sender.source().sendMessage(message);
+        sender.sendMessage(message);
     }
 
     @Command("uworldguard|uwg|worldguard|wg|region|regions|rg bypass")
     @CommandDescription("Toggle your own region bypass off or on")
     @Permission(Bypass.NODE)
-    public void bypass(final Source sender) {
+    public void bypass(final CommandSender sender) {
         final Player player = asPlayer(sender);
         if (player == null) return;
 
@@ -695,7 +716,7 @@ public final class RegionCommands {
     @Command("uworldguard|uwg|worldguard|wg|region|regions|rg debug")
     @CommandDescription("Toggle explanations of which flag refused you and which region set it")
     @Permission(DenyDebug.NODE)
-    public void debug(final Source sender) {
+    public void debug(final CommandSender sender) {
         final Player player = asPlayer(sender);
         if (player == null) return;
 
@@ -715,7 +736,7 @@ public final class RegionCommands {
     @Command("uworldguard|uwg|worldguard|wg|region|regions|rg select <id>")
     @CommandDescription("Set your selection to a region's bounds")
     @Permission("uworldguard.region.select")
-    public void select(final Source sender, @Argument(value = "id", suggestions = "region-ids") final String id) {
+    public void select(final CommandSender sender, @Argument(value = "id", suggestions = "region-ids") final String id) {
         final Player player = asPlayer(sender);
         if (player == null) return;
 
@@ -753,7 +774,7 @@ public final class RegionCommands {
     @Command("uworldguard|uwg|worldguard|wg|region|regions|rg teleport|tp <id>")
     @CommandDescription("Teleport to a region")
     @Permission("uworldguard.region.teleport")
-    public void teleport(final Source sender, @Argument(value = "id", suggestions = "region-ids") final String id) {
+    public void teleport(final CommandSender sender, @Argument(value = "id", suggestions = "region-ids") final String id) {
         final Player player = asPlayer(sender);
         if (player == null) return;
 
@@ -792,7 +813,7 @@ public final class RegionCommands {
     }
 
     private void arrive(
-        final Source sender, final Player player, final ProtectedRegion region, final Location target
+        final CommandSender sender, final Player player, final ProtectedRegion region, final Location target
     ) {
         player.teleportAsync(target);
         final String custom = region.getFlagGroup(Flags.TELEPORT_MESSAGE).contains(region.getAssociation(player.getUniqueId()))
@@ -804,23 +825,21 @@ public final class RegionCommands {
         }
     }
 
-    @Command("uworldguard|uwg|worldguard|wg|region|regions|rg info <id>")
-    @CommandDescription("Show details about a region")
+    @Command("uworldguard|uwg|worldguard|wg|region|regions|rg info|i [id]")
+    @CommandDescription("Show details about a region, by default the one you are standing in")
     @Permission("uworldguard.region.info")
     public void info(
-        final Source sender,
-        @Argument(value = "id", suggestions = "region-ids") final String id,
-        @org.incendo.cloud.annotations.Flag(value = "world", aliases = "w",
+        final CommandSender sender,
+        // greedy up to the flags, so an id with letters Brigadier's word refuses still reads
+        @Argument(value = "id", suggestions = "region-ids") @FlagYielding final @Nullable String id,
+        @CommandFlag(value = "world", aliases = "w",
             suggestions = "worlds") final @Nullable String worldName
     ) {
         final RegionManager regionManager = managerFor(sender, worldName);
         if (regionManager == null) return;
 
-        final ProtectedRegion region = regionManager.getRegion(id);
-        if (region == null) {
-            error(sender, "No region named <aqua><id></aqua>.", Placeholder.unparsed("id", id));
-            return;
-        }
+        final ProtectedRegion region = named(sender, regionManager, blankToNull(id), "info");
+        if (region == null) return;
 
         final ProtectedRegion parent = region.getParent();
         final int flagCount = region.getFlags().size();
@@ -843,30 +862,161 @@ public final class RegionCommands {
 
         card = card.append(Component.newline()).append(CommandText.field("Flags",
             CommandText.runnable(
-                Component.text(flagCount + (flagCount == 0 ? " set" : " set — click to edit"),
+                Component.text(flagCount + (flagCount == 0 ? " set" : " set, click to list"),
                     CommandText.VALUE),
-                "/uwg menu " + region.getId(),
-                "Open the flag menu for " + region.getId())));
+                "/uwg flags " + region.getId() + (worldName == null ? "" : " -w " + worldName),
+                "List the flags on " + region.getId())));
 
-        sender.source().sendMessage(card);
+        sender.sendMessage(card.append(alsoHere(sender, worldName, region, "info")));
+    }
+
+    /**
+     * WorldGuard's {@code /rg flags}: every flag set on a region, each one clickable to edit. Leaving
+     * the id out picks the region you are standing in, so a server with many look-alike arena names
+     * never has to tab through them.
+     */
+    @Command("uworldguard|uwg|worldguard|wg|region|regions|rg flags [id]")
+    @CommandDescription("List a region's flags, by default the region you are standing in")
+    @Permission("uworldguard.region.info")
+    public void flags(
+        final CommandSender sender,
+        @Argument(value = "id", suggestions = "region-ids") @FlagYielding final @Nullable String id,
+        @CommandFlag(value = "world", aliases = "w",
+            suggestions = "worlds") final @Nullable String worldName
+    ) {
+        final RegionManager regionManager = managerFor(sender, worldName);
+        if (regionManager == null) return;
+
+        final ProtectedRegion region = named(sender, regionManager, blankToNull(id), "flags");
+        if (region == null) return;
+
+        // The value yields to flags, so -w goes last.
+        final String world = worldName == null ? "" : " -w " + worldName;
+        final String edit = "/uwg flag " + region.getId() + " ";
+        final Map<Flag<?>, Object> set = region.getFlags();
+        Component list = CommandText.header("Flags on " + region.getId() + " (priority "
+            + region.getPriority() + ")");
+        if (set.isEmpty()) {
+            list = list.append(Component.newline())
+                .append(Component.text("  None set.", CommandText.DESCRIPTION));
+        }
+        final List<Flag<?>> sorted = new ArrayList<>(set.keySet());
+        sorted.sort(Comparator.comparing(Flag::getName));
+        for (final Flag<?> flag : sorted) {
+            final String value = inputOf(flag, set.get(flag));
+            final RegionGroup group = region.getExplicitFlagGroup(flag);
+            final Component line = Component.text()
+                .append(Component.text("  • ", CommandText.PUNCTUATION))
+                .append(Component.text(flag.getName(), CommandText.REGION))
+                .append(Component.text(": ", CommandText.PUNCTUATION))
+                .append(Component.text(value, valueColour(set.get(flag))))
+                .append(group == null ? Component.empty()
+                    : Component.text("  (" + group.serialized() + ")", CommandText.DESCRIPTION))
+                .build();
+            final String suggestion = edit + flag.getName() + " " + value + world;
+            // The chat box cuts input at 256, which would save a truncated value or drop -w.
+            list = list.append(Component.newline()).append(suggestion.length() <= CHAT_INPUT_LIMIT
+                ? CommandText.suggestable(line, suggestion, "Click to edit " + flag.getName())
+                : line.hoverEvent(HoverEvent.showText(Component.text(
+                "Too long to edit from chat. Use /uwg menu " + region.getId(), CommandText.DESCRIPTION))));
+        }
+        if (worldName == null) {
+            list = list.append(Component.newline()).append(CommandText.suggestable(
+                Component.text("  [+ set a flag]", CommandText.REQUIRED), edit,
+                "Click to set a flag on " + region.getId()));
+        }
+        sender.sendMessage(list.append(alsoHere(sender, worldName, region, "flags")));
+    }
+
+    private static Component yesNo(final boolean yes) {
+        return yes ? Component.text("yes", NamedTextColor.GREEN) : Component.text("no", NamedTextColor.RED);
+    }
+
+    private static NamedTextColor valueColour(final Object value) {
+        return value == State.ALLOW || Boolean.TRUE.equals(value) ? NamedTextColor.GREEN
+            : value == State.DENY || Boolean.FALSE.equals(value) ? NamedTextColor.RED : NamedTextColor.WHITE;
+    }
+
+    private static @Nullable String blankToNull(final @Nullable String id) {
+        return id == null || id.isBlank() ? null : id.trim();
+    }
+
+    /**
+     * The region {@code id} names, or with no id the strongest region the player stands in, falling
+     * back to the world's global region. When {@code manager} is another world's, as {@code -w} picks,
+     * the player stands in none of its regions, so it is that world's global region. The console
+     * stands nowhere, so it also gets the global region of the world it named. Reports why there is
+     * none.
+     */
+    private @Nullable ProtectedRegion named(
+        final CommandSender sender, final RegionManager manager, final @Nullable String id, final String command
+    ) {
+        if (id != null) {
+            final ProtectedRegion region = manager.getRegion(id);
+            if (region == null) {
+                error(sender, "No region named <aqua><id></aqua>.", Placeholder.unparsed("id", id));
+            }
+            return region;
+        }
+        if (!(sender instanceof Player player)) {
+            final ProtectedRegion global = manager.getRegion(GlobalProtectedRegion.ID);
+            if (global == null) {
+                error(sender, "Name a region: <aqua>/uwg " + command + " <id></aqua>.");
+            }
+            return global;
+        }
+        final List<ProtectedRegion> here = container.get(player.getWorld()) == manager
+            ? container.createQuery().getApplicableRegions(player).getRegions()
+            : List.of();
+        final ProtectedRegion region = here.isEmpty() ? manager.getRegion(GlobalProtectedRegion.ID) : here.getFirst();
+        if (region == null) {
+            error(sender, "You are not standing in any region.");
+        }
+        return region;
+    }
+
+    /**
+     * With no id given, the other regions the player stands in, each a click away, so picking the
+     * strongest is never a dead end when they meant another.
+     */
+    private Component alsoHere(
+        final CommandSender sender, final @Nullable String worldName, final ProtectedRegion shown, final String command
+    ) {
+        if (worldName != null || !(sender instanceof Player player)) {
+            return Component.empty();
+        }
+        final List<ProtectedRegion> here = container.createQuery().getApplicableRegions(player).getRegions();
+        if (here.size() < 2 || !here.contains(shown)) {
+            return Component.empty();
+        }
+        Component line = Component.newline().append(Component.text("  Also here: ", CommandText.DESCRIPTION));
+        boolean first = true;
+        for (final ProtectedRegion other : here) {
+            if (other == shown) continue;
+            if (!first) line = line.append(Component.text(", ", CommandText.PUNCTUATION));
+            first = false;
+            line = line.append(CommandText.runnable(Component.text(other.getId(), CommandText.REGION),
+                "/uwg " + command + " " + other.getId(), "Click for " + command + " of " + other.getId()));
+        }
+        return line;
     }
 
     @Command("uworldguard|uwg|worldguard|wg|region|regions|rg flag <id> <flag> [value]")
     @CommandDescription("Set or clear a flag on a region (-g to limit who it applies to)")
     @Permission("uworldguard.region.flag")
     public void flag(
-        final Source sender,
+        final CommandSender sender,
         @Argument(value = "id", suggestions = "region-ids") final String id,
         @Argument(value = "flag", suggestions = "flags") final String flagName,
-        @org.incendo.cloud.annotations.Flag(value = "group", aliases = "g",
+        @CommandFlag(value = "group", aliases = "g",
             suggestions = "flag-groups") final @Nullable String groupName,
-        @org.incendo.cloud.annotations.Flag(value = "world", aliases = "w",
+        @CommandFlag(value = "world", aliases = "w",
             suggestions = "worlds") final @Nullable String worldName,
         @Argument(value = "value", suggestions = "flag-values") @FlagYielding final @Nullable String value
     ) {
         final RegionEditor editor = editorFor(sender, worldName);
         if (editor == null) return;
-        final Player player = sender.source() instanceof Player online ? online : null;
+        final Player player = sender instanceof Player online ? online : null;
 
         final ProtectedRegion region = editor.manager().getRegion(id);
         if (region == null) {
@@ -879,7 +1029,7 @@ public final class RegionCommands {
             error(sender, "Unknown flag <aqua><flag></aqua>.", Placeholder.unparsed("flag", flagName));
             return;
         }
-        if (!RegionEdits.mayEditFlag(sender.source(), flag)) {
+        if (!RegionEdits.mayEditFlag(sender, flag)) {
             return;
         }
 
@@ -897,7 +1047,7 @@ public final class RegionCommands {
         final TagResolver flagTag = Placeholder.unparsed("flag", flag.getName());
         if (value == null || value.isBlank()) {
             if (group != null) {
-                switch (editor.setFlagGroup(region, flag, group, sender.source())) {
+                switch (editor.setFlagGroup(region, flag, group, sender)) {
                     case APPLIED, UNCHANGED -> success(sender,
                         "Flag <aqua><flag></aqua> now applies to <aqua><group></aqua>.",
                         flagTag, Placeholder.unparsed("group", group.serialized()));
@@ -908,7 +1058,7 @@ public final class RegionCommands {
                 }
                 return;
             }
-            final EditResult cleared = editor.setFlag(region, flag, null, sender.source());
+            final EditResult cleared = editor.setFlag(region, flag, null, sender);
             if (cleared == EditResult.APPLIED || cleared == EditResult.UNCHANGED) {
                 success(sender, "Cleared flag <aqua><flag></aqua>.", flagTag);
             }
@@ -917,10 +1067,16 @@ public final class RegionCommands {
 
         final Object parsed = flag.parse(value, player);
         if (parsed == null) {
-            error(sender, "Invalid value for flag <aqua><flag></aqua>.", flagTag);
+            final List<String> unreadable = flag.unreadableTokens(value);
+            if (unreadable.isEmpty()) {
+                error(sender, "Invalid value for flag <aqua><flag></aqua>.", flagTag);
+            } else {
+                error(sender, "Invalid value for flag <aqua><flag></aqua>. Not understood: <bad>.", flagTag,
+                    Placeholder.unparsed("bad", String.join(", ", unreadable)));
+            }
             return;
         }
-        final EditResult set = storeFlag(editor, region, flag, parsed, group, sender.source());
+        final EditResult set = storeFlag(editor, region, flag, parsed, group, sender);
         if (set != EditResult.APPLIED && set != EditResult.UNCHANGED) {
             return;
         }
@@ -934,7 +1090,7 @@ public final class RegionCommands {
     }
 
     @Suggestions("flag-groups")
-    public List<String> suggestFlagGroups(final CommandContext<Source> ctx, final String input) {
+    public List<String> suggestFlagGroups(final SuggestionContext ctx, final String input) {
         return List.of("all", "members", "owners", "nonmembers", "nonowners", "none");
     }
 
@@ -947,32 +1103,59 @@ public final class RegionCommands {
      * they actually know. Numbers stay underneath, so everything reading a priority still reads an
      * int and nothing else in the plugin changes.
      *
-     * <p>Both spellings share one command because Cloud dispatches on a literal tree, not on how many
-     * arguments were typed: two commands under {@code priority} taking a variable first argument are
-     * an ambiguous node, and the plugin refuses to enable.
+     * <p>Both spellings share one command because commands dispatch on a literal tree, not on how
+     * many arguments were typed: two commands under {@code priority} taking a variable first argument
+     * are ambiguous, and {@link CommandTree} refuses to build.
+     *
+     * <p>The rest of the line is one greedy argument split here, {@code -w} included. A single-word
+     * argument becomes Brigadier's {@code word}, which stops at {@code >}, so Paper refused
+     * {@code shop>spawn} before the command ever ran.
      */
-    @Command("uworldguard|uwg|worldguard|wg|region|regions|rg priority <id> [priority]")
-    @CommandDescription("Set a region's priority, or order regions with shop>spawn")
+    @Command("uworldguard|uwg|worldguard|wg|region|regions|rg priority <args>")
+    @CommandDescription("Set a region's priority, or order regions with shop>spawn (-w <world> for another world)")
     @Permission("uworldguard.region.priority")
     public void priority(
-        final Source sender,
-        @Argument(value = "id", suggestions = "region-ids") final String id,
-        @Argument("priority") final @Nullable Integer priority,
-        @org.incendo.cloud.annotations.Flag(value = "world", aliases = "w",
-            suggestions = "worlds") final @Nullable String worldName
+        final CommandSender sender,
+        @Argument(value = "args", suggestions = "priority-args") @Greedy final String args
     ) {
+        final List<String> words = new ArrayList<>(List.of(args.trim().split("\\s+")));
+        String worldName = null;
+        for (int i = 0; i < words.size() - 1; i++) {
+            if (words.get(i).equals("-w") || words.get(i).equals("--world")) {
+                worldName = words.get(i + 1);
+                words.subList(i, i + 2).clear();
+                break;
+            }
+        }
+        if (words.isEmpty()) {
+            error(sender, "Name a region, like <aqua>/uwg priority <id> 10 -w <world></aqua>, or an order,"
+                    + " like <aqua>/uwg priority shop>spawn -w <world></aqua>.",
+                Placeholder.unparsed("id", "<id>"), Placeholder.unparsed("world", "<world>"));
+            return;
+        }
         final RegionEditor editor = editorFor(sender, worldName);
         if (editor == null) return;
 
-        if (id.indexOf('>') >= 0) {
-            priorityOrder(sender, editor, id);
+        final String joined = String.join(" ", words);
+        if (joined.indexOf('>') >= 0) {
+            priorityOrder(sender, editor, joined);
             return;
         }
 
+        final String[] parts = words.toArray(new String[0]);
+        final String id = parts[0];
         final ProtectedRegion region = editor.manager().getRegion(id);
         if (region == null) {
             error(sender, "No region named <aqua><id></aqua>.", Placeholder.unparsed("id", id));
             return;
+        }
+        Integer priority = null;
+        if (parts.length == 2) {
+            try {
+                priority = Integer.parseInt(parts[1]);
+            } catch (final NumberFormatException e) {
+                priority = null;
+            }
         }
         if (priority == null) {
             error(sender, "Give a number, like <aqua>/uwg priority <id> 10</aqua>, or an order, like"
@@ -980,7 +1163,7 @@ public final class RegionCommands {
             return;
         }
 
-        final EditResult result = editor.setPriority(region, priority, sender.source());
+        final EditResult result = editor.setPriority(region, priority, sender);
         if (result == EditResult.APPLIED || result == EditResult.UNCHANGED) {
             success(sender, "Set priority of <aqua><id></aqua> to <aqua><priority></aqua>.",
                 Placeholder.unparsed("id", id), Placeholder.unparsed("priority", Integer.toString(priority)));
@@ -995,7 +1178,7 @@ public final class RegionCommands {
      * group never sinks below where it was and the gaps leave room to slot something between two of
      * them later without another reorder.
      */
-    private void priorityOrder(final Source sender, final RegionEditor editor, final String order) {
+    private void priorityOrder(final CommandSender sender, final RegionEditor editor, final String order) {
         final RegionManager regionManager = editor.manager();
         final String[] names = order.split(">");
         final List<ProtectedRegion> chain = new ArrayList<>(names.length);
@@ -1021,7 +1204,7 @@ public final class RegionCommands {
             return;
         }
 
-        if (applyOrder(editor, chain, sender.source())) {
+        if (applyOrder(editor, chain, sender)) {
             success(sender, "Priority order set: <aqua><order></aqua>.",
                 Placeholder.unparsed("order", describe(chain)));
         }
@@ -1066,7 +1249,7 @@ public final class RegionCommands {
     @Command("uworldguard|uwg|worldguard|wg|region|regions|rg priority")
     @CommandDescription("Pick which region wins, without typing names")
     @Permission("uworldguard.region.priority")
-    public void priorityDialog(final Source sender) {
+    public void priorityDialog(final CommandSender sender) {
         final Player player = asPlayer(sender);
         if (player == null) return;
 
@@ -1086,10 +1269,10 @@ public final class RegionCommands {
     @CommandDescription("Set a region's parent, or clear it by naming no parent")
     @Permission("uworldguard.region.setparent")
     public void setParent(
-        final Source sender,
+        final CommandSender sender,
         @Argument(value = "id", suggestions = "region-ids") final String id,
         @Argument(value = "parent", suggestions = "region-ids") final @Nullable String parentId,
-        @org.incendo.cloud.annotations.Flag(value = "world", aliases = "w",
+        @CommandFlag(value = "world", aliases = "w",
             suggestions = "worlds") final @Nullable String worldName
     ) {
         final RegionEditor editor = editorFor(sender, worldName);
@@ -1102,7 +1285,7 @@ public final class RegionCommands {
         }
 
         if (parentId == null) {
-            final EditResult cleared = editor.setParent(region, null, sender.source());
+            final EditResult cleared = editor.setParent(region, null, sender);
             if (cleared == EditResult.APPLIED || cleared == EditResult.UNCHANGED) {
                 success(sender, "Cleared the parent of <aqua><id></aqua>.", Placeholder.unparsed("id", id));
             }
@@ -1115,7 +1298,7 @@ public final class RegionCommands {
             return;
         }
 
-        switch (editor.setParent(region, parent, sender.source())) {
+        switch (editor.setParent(region, parent, sender)) {
             case APPLIED, UNCHANGED -> success(sender, "Set parent of <aqua><id></aqua> to <aqua><parent></aqua>.",
                 Placeholder.unparsed("id", id), Placeholder.unparsed("parent", parentId));
             case INVALID -> error(sender, "That would create a circular parent relationship.");
@@ -1128,9 +1311,9 @@ public final class RegionCommands {
     @CommandDescription("Remove a region's parent")
     @Permission("uworldguard.region.setparent")
     public void removeParent(
-        final Source sender,
+        final CommandSender sender,
         @Argument(value = "id", suggestions = "region-ids") final String id,
-        @org.incendo.cloud.annotations.Flag(value = "world", aliases = "w",
+        @CommandFlag(value = "world", aliases = "w",
             suggestions = "worlds") final @Nullable String worldName
     ) {
         final RegionEditor editor = editorFor(sender, worldName);
@@ -1142,7 +1325,7 @@ public final class RegionCommands {
             return;
         }
 
-        switch (editor.setParent(region, null, sender.source())) {
+        switch (editor.setParent(region, null, sender)) {
             case APPLIED -> success(sender, "Cleared the parent of <aqua><id></aqua>.", Placeholder.unparsed("id", id));
             case UNCHANGED -> error(sender, "Region <aqua><id></aqua> has no parent.", Placeholder.unparsed("id", id));
             default -> {
@@ -1153,7 +1336,7 @@ public final class RegionCommands {
     @Command("uworldguard|uwg|worldguard|wg|region|regions|rg menu")
     @CommandDescription("Open the region menu")
     @Permission("uworldguard.menu")
-    public void menu(final Source sender) {
+    public void menu(final CommandSender sender) {
         final Player player = asPlayer(sender);
         if (player == null) return;
 
@@ -1169,7 +1352,7 @@ public final class RegionCommands {
     @Command("uworldguard|uwg|worldguard|wg|region|regions|rg settings")
     @CommandDescription("Open the settings menu")
     @Permission("uworldguard.settings")
-    public void settings(final Source sender) {
+    public void settings(final CommandSender sender) {
         final Player player = asPlayer(sender);
         if (player == null) return;
 
@@ -1179,17 +1362,17 @@ public final class RegionCommands {
     @Command("uworldguard|uwg|worldguard|wg|region|regions|rg reload")
     @CommandDescription("Reload messages and config")
     @Permission("uworldguard.reload")
-    public void reload(final Source sender) {
+    public void reload(final CommandSender sender) {
         messages.reload();
         plugin.reloadSettings();
-        success(sender, "Reloaded messages, config, movement mode, and autosave interval. "
-            + "<gray>(Storage backend and wand item still need a restart.)");
+        success(sender, "Reloaded messages and config. "
+            + "<gray>(storage, selection.wand-item, updates.check and compatibility still need a restart.)");
     }
 
     @Command("uworldguard|uwg|worldguard|wg|region|regions|rg menu <id>")
     @CommandDescription("Open the flag menu for a region")
     @Permission("uworldguard.menu")
-    public void menu(final Source sender, @Argument(value = "id", suggestions = "region-ids") final String id) {
+    public void menu(final CommandSender sender, @Argument(value = "id", suggestions = "region-ids") final String id) {
         final Player player = asPlayer(sender);
         if (player == null) return;
 
@@ -1213,10 +1396,10 @@ public final class RegionCommands {
     @CommandDescription("Add an owner to a region")
     @Permission("uworldguard.region.members")
     public void addOwner(
-        final Source sender,
+        final CommandSender sender,
         @Argument(value = "id", suggestions = "region-ids") final String id,
-        @Argument(value = "player", suggestions = "players") final String playerName,
-        @org.incendo.cloud.annotations.Flag(value = "world", aliases = "w",
+        @Argument(value = "player", suggestions = "players") @Greedy @FlagYielding final String playerName,
+        @CommandFlag(value = "world", aliases = "w",
             suggestions = "worlds") final @Nullable String worldName
     ) {
         member(sender, worldName, id, playerName, true, true);
@@ -1227,10 +1410,10 @@ public final class RegionCommands {
     @CommandDescription("Remove an owner from a region")
     @Permission("uworldguard.region.members")
     public void removeOwner(
-        final Source sender,
+        final CommandSender sender,
         @Argument(value = "id", suggestions = "region-ids") final String id,
-        @Argument(value = "player", suggestions = "players") final String playerName,
-        @org.incendo.cloud.annotations.Flag(value = "world", aliases = "w",
+        @Argument(value = "player", suggestions = "players") @Greedy @FlagYielding final String playerName,
+        @CommandFlag(value = "world", aliases = "w",
             suggestions = "worlds") final @Nullable String worldName
     ) {
         member(sender, worldName, id, playerName, true, false);
@@ -1241,10 +1424,10 @@ public final class RegionCommands {
     @CommandDescription("Add a member to a region")
     @Permission("uworldguard.region.members")
     public void addMember(
-        final Source sender,
+        final CommandSender sender,
         @Argument(value = "id", suggestions = "region-ids") final String id,
-        @Argument(value = "player", suggestions = "players") final String playerName,
-        @org.incendo.cloud.annotations.Flag(value = "world", aliases = "w",
+        @Argument(value = "player", suggestions = "players") @Greedy @FlagYielding final String playerName,
+        @CommandFlag(value = "world", aliases = "w",
             suggestions = "worlds") final @Nullable String worldName
     ) {
         member(sender, worldName, id, playerName, false, true);
@@ -1255,19 +1438,28 @@ public final class RegionCommands {
     @CommandDescription("Remove a member from a region")
     @Permission("uworldguard.region.members")
     public void removeMember(
-        final Source sender,
+        final CommandSender sender,
         @Argument(value = "id", suggestions = "region-ids") final String id,
-        @Argument(value = "player", suggestions = "players") final String playerName,
-        @org.incendo.cloud.annotations.Flag(value = "world", aliases = "w",
+        @Argument(value = "player", suggestions = "players") @Greedy @FlagYielding final String playerName,
+        @CommandFlag(value = "world", aliases = "w",
             suggestions = "worlds") final @Nullable String worldName
     ) {
         member(sender, worldName, id, playerName, false, false);
     }
 
+    /**
+     * {@code playerName} is a greedy argument, because a single-word one becomes Brigadier's
+     * {@code word}, which refuses the colon in {@code g:staff}. So it is checked for spaces here.
+     */
     private void member(
-        final Source sender, final @Nullable String worldName, final String id, final String playerName,
+        final CommandSender sender, final @Nullable String worldName, final String id, final String rawName,
         final boolean owner, final boolean add
     ) {
+        final String playerName = rawName.trim();
+        if (playerName.isEmpty() || playerName.indexOf(' ') >= 0) {
+            error(sender, "Name one player, or a group as <aqua>g:name</aqua>.");
+            return;
+        }
         final RegionEditor editor = editorFor(sender, worldName);
         if (editor == null) return;
 
@@ -1293,8 +1485,8 @@ public final class RegionCommands {
             }
             final UUID uuid = target.getUniqueId();
             final EditResult result = add
-                ? editor.addPlayer(region, role, uuid, sender.source())
-                : editor.removePlayer(region, role, uuid, sender.source());
+                ? editor.addPlayer(region, role, uuid, sender)
+                : editor.removePlayer(region, role, uuid, sender);
             if (result == EditResult.UNCHANGED && !add) {
                 error(sender, "<aqua><player></aqua> is not one of the " + (owner ? "owners" : "members")
                         + " of <aqua><id></aqua>.",
@@ -1337,7 +1529,7 @@ public final class RegionCommands {
      * the offline-player detour the uuid path needs.
      */
     private void group(
-        final Source sender, final RegionEditor editor, final ProtectedRegion region,
+        final CommandSender sender, final RegionEditor editor, final ProtectedRegion region,
         final String name, final RegionMembershipChangeEvent.Role role, final boolean add
     ) {
         if (name.isBlank()) {
@@ -1346,7 +1538,7 @@ public final class RegionCommands {
         }
 
         final EditResult result = new RegionEditorImpl(editor.world(), editor.manager())
-            .setGroupTrusted(region, role, name, add, sender.source());
+            .setGroupTrusted(region, role, name, add, sender);
         if (result == EditResult.NOT_FOUND) {
             error(sender, "No region named <aqua><id></aqua>.", Placeholder.unparsed("id", region.getId()));
             return;
@@ -1367,8 +1559,8 @@ public final class RegionCommands {
      * answer instead of with the world.
      */
     @Suggestions("region-ids")
-    public List<String> suggestRegionIds(final CommandContext<Source> ctx, final String input) {
-        if (!(ctx.sender().source() instanceof Player player)) return List.of();
+    public List<String> suggestRegionIds(final SuggestionContext ctx, final String input) {
+        if (!(ctx.sender() instanceof Player player)) return List.of();
 
         final RegionManager regionManager = container.get(player.getWorld());
         if (regionManager == null) return List.of();
@@ -1384,8 +1576,41 @@ public final class RegionCommands {
         return ids;
     }
 
+    /**
+     * Completes the region after the last {@code >}, keeping what came before, so
+     * {@code shop>spa} offers {@code shop>spawn}. After {@code -w} it completes the world, again
+     * keeping the line before it, since the greedy argument is completed as a whole. Nothing else
+     * once a space is typed.
+     */
+    @Suggestions("priority-args")
+    public List<String> suggestPriorityArgs(final SuggestionContext ctx, final String input) {
+        final int space = input.lastIndexOf(' ');
+        if (space >= 0) {
+            final String head = input.substring(0, space + 1);
+            final String[] typed = head.trim().split("\\s+");
+            final String previous = typed[typed.length - 1];
+            if (!previous.equals("-w") && !previous.equals("--world")) return List.of();
+            final String partial = input.substring(space + 1).toLowerCase(Locale.ROOT);
+            final List<String> worlds = new ArrayList<>();
+            for (final World world : Bukkit.getWorlds()) {
+                if (world.getName().toLowerCase(Locale.ROOT).startsWith(partial)) {
+                    worlds.add(head + world.getName());
+                }
+            }
+            return worlds;
+        }
+        final int split = input.lastIndexOf('>');
+        final String before = input.substring(0, split + 1);
+        final List<String> ids = suggestRegionIds(ctx, input.substring(split + 1));
+        final List<String> out = new ArrayList<>(ids.size());
+        for (final String id : ids) {
+            out.add(before + id);
+        }
+        return out;
+    }
+
     @Suggestions("flags")
-    public List<String> suggestFlags(final CommandContext<Source> ctx, final String input) {
+    public List<String> suggestFlags(final SuggestionContext ctx, final String input) {
         final String prefix = input.toLowerCase(Locale.ROOT);
         final List<String> names = new ArrayList<>();
         for (final Flag<?> flag : Flags.all()) {
@@ -1397,7 +1622,7 @@ public final class RegionCommands {
     }
 
     @Suggestions("players")
-    public List<String> suggestPlayers(final CommandContext<Source> ctx, final String input) {
+    public List<String> suggestPlayers(final SuggestionContext ctx, final String input) {
         final String prefix = input.toLowerCase(Locale.ROOT);
         final List<String> names = new ArrayList<>();
         for (final Player online : plugin.getServer().getOnlinePlayers()) {
@@ -1414,7 +1639,7 @@ public final class RegionCommands {
      * then, for list flags, completions for the entry being typed after the last comma, then examples.
      */
     @Suggestions("flag-values")
-    public List<String> suggestFlagValues(final CommandContext<Source> ctx, final String input) {
+    public List<String> suggestFlagValues(final SuggestionContext ctx, final String input) {
         final Flag<?> flag = Flags.get(ctx.getOrDefault("flag", ""));
         if (flag == null) return List.of();
 
@@ -1432,6 +1657,8 @@ public final class RegionCommands {
             completeEntry(input, MATERIAL_NAMES, suggestions);
         } else if (flag instanceof EntityTypeSetFlag) {
             completeEntry(input, ENTITY_NAMES, suggestions);
+        } else if (flag instanceof PotionEffectSetFlag) {
+            completeEntry(input, effectNames(), suggestions);
         }
         suggestions.addAll(exampleValues(flag));
         return suggestions;
@@ -1441,8 +1668,8 @@ public final class RegionCommands {
      * {@code flag}'s value on the region named in the command, written the way the command accepts
      * it, or {@code null} when the region does not set it.
      */
-    private @Nullable String currentValue(final CommandContext<Source> ctx, final Flag<?> flag) {
-        if (!(ctx.sender().source() instanceof Player player)) {
+    private @Nullable String currentValue(final SuggestionContext ctx, final Flag<?> flag) {
+        if (!(ctx.sender() instanceof Player player)) {
             return null;
         }
         final RegionManager regionManager = container.get(player.getWorld());
@@ -1461,12 +1688,14 @@ public final class RegionCommands {
 
     /**
      * Completes the entry after the last comma in {@code input} against {@code names}, keeping
-     * everything before it, so {@code DIRT,GRASS_BLOCK,STO} offers {@code DIRT,GRASS_BLOCK,STONE}.
+     * everything before it exactly as typed, so {@code DIRT,GRASS_BLOCK,STO} offers
+     * {@code DIRT,GRASS_BLOCK,STONE} and {@code DIRT, STO} offers {@code DIRT, STONE}.
      */
     private static void completeEntry(final String input, final List<String> names, final List<String> into) {
-        final int comma = input.lastIndexOf(',');
-        final String before = input.substring(0, comma + 1);
-        final String typed = input.substring(comma + 1).trim();
+        int start = input.lastIndexOf(',') + 1;
+        while (start < input.length() && input.charAt(start) == ' ') start++;
+        final String before = input.substring(0, start);
+        final String typed = input.substring(start).trim();
         int added = 0;
         for (final String name : names) {
             if (name.regionMatches(true, 0, typed, 0, typed.length())) {
@@ -1511,6 +1740,25 @@ public final class RegionCommands {
     private static final List<String> MATERIAL_NAMES = materialNames();
     private static final List<String> ENTITY_NAMES = entityNames();
 
+    private static volatile @Nullable List<String> effectNames;
+
+    /**
+     * Built on first use rather than at class load, as the effect registry is data-driven.
+     */
+    private static List<String> effectNames() {
+        List<String> names = effectNames;
+        if (names == null) {
+            final List<String> built = new ArrayList<>();
+            for (final org.bukkit.potion.PotionEffectType type : org.bukkit.Registry.EFFECT) {
+                built.add(PotionEffectSetFlag.name(type));
+            }
+            built.sort(null);
+            names = List.copyOf(built);
+            effectNames = names;
+        }
+        return names;
+    }
+
     private static List<String> materialNames() {
         final List<String> names = new ArrayList<>();
         for (final org.bukkit.Material material : org.bukkit.Material.values()) {
@@ -1549,7 +1797,7 @@ public final class RegionCommands {
     }
 
     @Suggestions("worlds")
-    public List<String> suggestWorlds(final CommandContext<Source> ctx, final String input) {
+    public List<String> suggestWorlds(final SuggestionContext ctx, final String input) {
         final List<String> names = new ArrayList<>();
         for (final World world : Bukkit.getWorlds()) {
             names.add(world.getName());
@@ -1561,7 +1809,7 @@ public final class RegionCommands {
      * The world a command acts on: the one named with {@code -w}, otherwise the one the player is
      * in. The console has no world of its own, so it has to name one.
      */
-    private @Nullable World worldFor(final Source sender, final @Nullable String worldName) {
+    private @Nullable World worldFor(final CommandSender sender, final @Nullable String worldName) {
         if (worldName != null) {
             final World world = Bukkit.getWorld(worldName);
             if (world == null) {
@@ -1569,7 +1817,7 @@ public final class RegionCommands {
             }
             return world;
         }
-        if (sender.source() instanceof Player player) {
+        if (sender instanceof Player player) {
             return player.getWorld();
         }
         error(sender, "Name the world from the console, like <aqua>-w world</aqua> at the end.");
@@ -1580,7 +1828,7 @@ public final class RegionCommands {
      * The editor for {@link #worldFor}'s world, reporting why there is none the same way
      * {@link #managerIn} does.
      */
-    private @Nullable RegionEditor editorFor(final Source sender, final @Nullable String worldName) {
+    private @Nullable RegionEditor editorFor(final CommandSender sender, final @Nullable String worldName) {
         final World world = worldFor(sender, worldName);
         if (world == null) return null;
 
@@ -1588,12 +1836,12 @@ public final class RegionCommands {
         return regionManager == null ? null : new RegionEditorImpl(world, regionManager);
     }
 
-    private @Nullable RegionManager managerFor(final Source sender, final @Nullable String worldName) {
+    private @Nullable RegionManager managerFor(final CommandSender sender, final @Nullable String worldName) {
         final World world = worldFor(sender, worldName);
         return world == null ? null : managerIn(sender, world);
     }
 
-    private @Nullable RegionManager managerIn(final Source sender, final World world) {
+    private @Nullable RegionManager managerIn(final CommandSender sender, final World world) {
         final RegionManager regionManager = container.get(world);
         if (regionManager == null) {
             error(sender, "Regions are not loaded for this world.");
@@ -1601,8 +1849,8 @@ public final class RegionCommands {
         return regionManager;
     }
 
-    private @Nullable Player asPlayer(final Source sender) {
-        if (sender.source() instanceof Player player) return player;
+    private @Nullable Player asPlayer(final CommandSender sender) {
+        if (sender instanceof Player player) return player;
 
         error(sender, "Only players can use this command.");
         return null;
@@ -1614,15 +1862,15 @@ public final class RegionCommands {
      * template would let the sender's own input open tags in the reply. {@code <id>} and friends in
      * the templates below are placeholders filled by {@link Placeholder#unparsed}, never markup.
      */
-    private static void error(final Source sender, final String message, final TagResolver... resolvers) {
-        sender.source().sendMessage(Messages.format("<red>" + message, resolvers));
+    private static void error(final CommandSender sender, final String message, final TagResolver... resolvers) {
+        sender.sendMessage(Messages.format("<red>" + message, resolvers));
     }
 
-    private static void success(final Source sender, final String message, final TagResolver... resolvers) {
-        sender.source().sendMessage(Messages.format("<green>" + message, resolvers));
+    private static void success(final CommandSender sender, final String message, final TagResolver... resolvers) {
+        sender.sendMessage(Messages.format("<green>" + message, resolvers));
     }
 
-    private static void note(final Source sender, final String message, final TagResolver... resolvers) {
-        sender.source().sendMessage(Messages.format("<gray>" + message, resolvers));
+    private static void note(final CommandSender sender, final String message, final TagResolver... resolvers) {
+        sender.sendMessage(Messages.format("<gray>" + message, resolvers));
     }
 }

@@ -317,7 +317,7 @@ public final class FlagMenu {
             return "item list, e.g. DIAMOND_SWORD, BOW";
         }
         if (flag instanceof PotionEffectSetFlag) {
-            return "effects, e.g. SPEED:1, JUMP";
+            return "effects, e.g. SPEED:1, JUMP_BOOST";
         }
         if (flag instanceof EntityTypeSetFlag) {
             return "entity list, e.g. CREEPER, minecraft:zombie";

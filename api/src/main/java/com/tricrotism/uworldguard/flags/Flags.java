@@ -219,14 +219,17 @@ public final class Flags {
     public static final StateFlag ENCHANT = register(FlagCategory.ITEMS, new StateFlag("enchant", true));
     public static final StateFlag BREW = register(FlagCategory.ITEMS, new StateFlag("brew", true));
     public static final StateFlag SMELT = register(FlagCategory.ITEMS, new StateFlag("smelt", true));
+    public static final StateFlag GOAT_HORN = register(FlagCategory.ITEMS, new StateFlag("goat-horn", true));
+    public static final ItemCooldownFlag ITEM_COOLDOWNS = register(FlagCategory.ITEMS, new ItemCooldownFlag("item-cooldowns"));
 
-    // Fine-grained block control. deny-* blacklists materials (even for members); allow-* permits
-    // materials, overriding region build protection.
+    // Fine-grained block control. deny-* blocks the listed materials, even for members. allow-*
+    // permits the listed materials, overriding region build protection.
     public static final MaterialSetFlag ALLOW_BLOCK_PLACE = register(FlagCategory.ITEMS, new MaterialSetFlag("allow-block-place"));
     public static final MaterialSetFlag DENY_BLOCK_PLACE = register(FlagCategory.ITEMS, new MaterialSetFlag("deny-block-place"));
     public static final MaterialSetFlag ALLOW_BLOCK_BREAK = register(FlagCategory.ITEMS, new MaterialSetFlag("allow-block-break"));
     public static final MaterialSetFlag DENY_BLOCK_BREAK = register(FlagCategory.ITEMS, new MaterialSetFlag("deny-block-break"));
     public static final MaterialSetFlag ALLOW_INTERACT = register(FlagCategory.ITEMS, new MaterialSetFlag("allow-interact"));
+    public static final MaterialSetFlag DENY_INTERACT = register(FlagCategory.ITEMS, new MaterialSetFlag("deny-interact"));
 
     // Entry restrictions (values may be a number or, with PlaceholderAPI, a %placeholder%).
     public static final StringFlag ENTRY_MIN_LEVEL = register(FlagCategory.ENTRY, new StringFlag("entry-min-level"));
@@ -248,8 +251,8 @@ public final class Flags {
     public static final StringFlag RESPAWN_LOCATION = register(FlagCategory.ENTRY, new StringFlag("respawn-location"));
     public static final StringFlag JOIN_LOCATION = register(FlagCategory.ENTRY, new StringFlag("join-location"));
 
-    // Command control. blocked-cmds is a deny-list; allowed-cmds, when set, is an exclusive
-    // allow-list — anything not named is refused.
+    // Command control. blocked-cmds refuses the commands it names. allowed-cmds, when set, refuses
+    // every command it does not name.
     public static final StringSetFlag BLOCKED_CMDS = register(FlagCategory.ITEMS, new StringSetFlag("blocked-cmds"));
     public static final StringSetFlag ALLOWED_CMDS = register(FlagCategory.ITEMS, new StringSetFlag("allowed-cmds"));
 

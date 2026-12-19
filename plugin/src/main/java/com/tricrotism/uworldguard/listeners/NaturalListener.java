@@ -3,6 +3,7 @@ package com.tricrotism.uworldguard.listeners;
 import com.tricrotism.uworldguard.config.Bypass;
 import com.tricrotism.uworldguard.config.EventGate;
 import com.tricrotism.uworldguard.flags.Flags;
+import com.tricrotism.uworldguard.flags.State;
 import com.tricrotism.uworldguard.flags.StateFlag;
 import com.tricrotism.uworldguard.region.ApplicableRegionSet;
 import com.tricrotism.uworldguard.region.RegionQuery;
@@ -48,6 +49,10 @@ public final class NaturalListener implements Listener {
 
     private static final Set<Material> CORALS = fadeable("CORAL");
     private static final Set<Material> COPPERS = fadeable("COPPER");
+    /**
+     * Grows like pointed dripstone (26.2). Null on servers without it.
+     */
+    static final @Nullable Material SULFUR_SPIKE = Material.matchMaterial("SULFUR_SPIKE");
     /**
      * The flags each handler below picks from a block's type, so the type is read only where one is set.
      */
@@ -178,12 +183,13 @@ public final class NaturalListener implements Listener {
                 return;
             }
         }
-        final StateFlag flag = switch (event.getNewState().getType()) {
+        final Material formed = event.getNewState().getType();
+        final StateFlag flag = switch (formed) {
             case ICE, FROSTED_ICE, PACKED_ICE, BLUE_ICE -> Flags.ICE_FORM;
             case SNOW, SNOW_BLOCK -> Flags.SNOW_FALL;
             case POINTED_DRIPSTONE, DRIPSTONE_BLOCK -> Flags.ROCK_GROWTH;
             case OBSIDIAN, COBBLESTONE, STONE, BASALT -> Flags.LAVA_HARDEN;
-            default -> null;
+            default -> formed == SULFUR_SPIKE ? Flags.ROCK_GROWTH : null;
         };
         if (flag == null || !query.usesFlag(block.getWorld(), flag)) {
             return;
@@ -199,10 +205,18 @@ public final class NaturalListener implements Listener {
             return;
         }
         final Block block = event.getBlock();
+        final Material type = block.getType();
+        // Brittle ice spreads its cracks and finally breaks through fades with no entity named.
+        if (type == CropTrampleListener.BRITTLE_ICE) {
+            if (query.usesFlag(block.getWorld(), Flags.BLOCK_BREAK)
+                && query.getApplicableRegions(block).queryExplicitState(Flags.BLOCK_BREAK, null) == State.DENY) {
+                event.setCancelled(true);
+            }
+            return;
+        }
         if (!query.usesAnyFlag(block.getWorld(), FADE_FLAGS)) {
             return;
         }
-        final Material type = block.getType();
         StateFlag flag = switch (type) {
             case ICE -> Flags.ICE_MELT;
             case FROSTED_ICE -> Flags.FROSTED_ICE_MELT;
@@ -403,7 +417,8 @@ public final class NaturalListener implements Listener {
         final Material type = event.getNewState().getType();
         final StateFlag flag = switch (type) {
             case POINTED_DRIPSTONE, DRIPSTONE_BLOCK -> Flags.ROCK_GROWTH;
-            default -> isVine(type) ? Flags.VINE_GROWTH : Flags.CROP_GROWTH;
+            default -> type == SULFUR_SPIKE ? Flags.ROCK_GROWTH
+                : isVine(type) ? Flags.VINE_GROWTH : Flags.CROP_GROWTH;
         };
         final Block block = event.getBlock();
         if (query.usesFlag(block.getWorld(), flag) && !query.testState(block, flag)) {

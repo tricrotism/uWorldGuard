@@ -145,7 +145,10 @@ public final class MembersMenu {
         MenuItems.prompt(player, chatInput,
             Messages.format(owner ? "<gray>Type the name of the player to add as an owner."
                 : "<gray>Type the name of the player to add as a member."),
-            null, name ->
+            null, name -> {
+            if (MenuItems.denied(player, MenuItems.MEMBERS)) {
+                return;
+            }
             Bukkit.getAsyncScheduler().runNow(plugin, task -> {
                 final OfflinePlayer target = Bukkit.getOfflinePlayer(name);
                 if (!target.isOnline() && !target.hasPlayedBefore()) {
@@ -169,7 +172,8 @@ public final class MembersMenu {
                     }
                 }
                 player.getScheduler().run(plugin, t -> open(player), null);
-            }), () -> open(player));
+            });
+            }, () -> open(player));
     }
 
     /**

@@ -109,6 +109,23 @@ class BlockTypeReadTest {
     }
 
     @Test
+    void denyInteractRefusesTheListedBlockEvenToAnOwner() {
+        claim.setFlag(Flags.DENY_INTERACT, Flags.DENY_INTERACT.parse("HOPPER"));
+        final PlayerInteractEvent hopper = rightClick(counted(Material.HOPPER));
+        claim.getOwners().addPlayer(hopper.getPlayer().getUniqueId());
+
+        build.onInteract(hopper);
+
+        assertEquals(Event.Result.DENY, hopper.useInteractedBlock(), "the owner cannot open a listed hopper");
+        assertNotEquals(Event.Result.DENY, hopper.useItemInHand(), "placing against it still works");
+
+        final PlayerInteractEvent chest = new PlayerInteractEvent(hopper.getPlayer(), Action.RIGHT_CLICK_BLOCK,
+            new ItemStack(Material.AIR), counted(Material.CHEST), BlockFace.UP, EquipmentSlot.HAND);
+        build.onInteract(chest);
+        assertNotEquals(Event.Result.DENY, chest.useInteractedBlock(), "an unlisted block is untouched");
+    }
+
+    @Test
     void aRefusedStepReadsTheTypeOnce() {
         final PlayerInteractEvent event = new PlayerInteractEvent(server.addPlayer(), Action.PHYSICAL, null,
             counted(Material.STONE_PRESSURE_PLATE), BlockFace.SELF);

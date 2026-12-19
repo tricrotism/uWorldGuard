@@ -215,7 +215,7 @@ class ArenaReportTest {
         global().setFlag(Flags.DISABLE_COMPLETELY, java.util.Set.of(Material.ENDER_PEARL));
         server.getPluginManager().registerEvents(build, plugin);
         server.getPluginManager().registerEvents(
-            new ItemUseListener(container, container.createQuery(), new MessageService(plugin)), plugin);
+            new ItemUseListener(plugin, container, container.createQuery(), new MessageService(plugin)), plugin);
         final Block floor = world.getBlockAt(16, 64, 16);
         floor.setType(Material.STONE);
         final PlayerInteractEvent event = new PlayerInteractEvent(server.addPlayer(), Action.RIGHT_CLICK_BLOCK,

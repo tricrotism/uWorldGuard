@@ -86,7 +86,9 @@ public interface RegionEditor {
 
     /**
      * Narrows which players a flag's value applies to. {@link RegionGroup#ALL} clears the
-     * restriction. A flag the region does not set has nothing to narrow, and returns
+     * restriction, except on {@code entry} and {@code exit}, where it is kept so the value reaches
+     * members too (see {@link ProtectedRegion#setFlagGroup}). A flag the region does not set has
+     * nothing to narrow, and returns
      * {@link EditResult#INVALID}.
      */
     EditResult setFlagGroup(ProtectedRegion region, Flag<?> flag, RegionGroup group, @Nullable CommandSender actor);

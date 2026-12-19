@@ -264,19 +264,42 @@ public abstract class ProtectedRegion implements ChangeTracked, Comparable<Prote
             inherit ? backing.getFlag(engine) : backing.getOwnFlag(engine));
     }
 
+    /**
+     * Sets a flag, or its group qualifier, on the engine region. A WorldGuard flag that uWorldGuard
+     * splits in two, such as {@code block-trampling}, is written to every counterpart, as the importer
+     * does.
+     *
+     * @param flag the flag or region group flag
+     * @param val  the value, or {@code null} to clear it
+     */
+    @SuppressWarnings("unchecked")
     public <T extends Flag<V>, V> void setFlag(final T flag, final V val) {
         if (flag instanceof RegionGroupFlag groupFlag) {
             final com.tricrotism.uworldguard.flags.Flag<?> owner = groupFlag.uwgOwner();
             if (owner != null) {
-                backing.setFlagGroup(owner, com.tricrotism.uworldguard.wgcompat.FlagBridge.toEngineGroup(val));
+                final com.tricrotism.uworldguard.flags.RegionGroup group =
+                    com.tricrotism.uworldguard.wgcompat.FlagBridge.toEngineGroup(val);
+                backing.setFlagGroup(owner, group);
+                final String name = groupFlag.getName();
+                if (name.endsWith("-group")) {
+                    for (final com.tricrotism.uworldguard.flags.Flag<?> companion
+                        : com.tricrotism.uworldguard.flags.WgFlagNames.companions(
+                            name.substring(0, name.length() - "-group".length()))) {
+                        backing.setFlagGroup(companion, group);
+                    }
+                }
                 touched();
             }
         } else {
             final com.tricrotism.uworldguard.flags.Flag<Object> engine =
                 com.tricrotism.uworldguard.wgcompat.FlagBridge.engineFlag(flag);
             if (engine != null) {
-                backing.setFlag(engine,
-                    com.tricrotism.uworldguard.wgcompat.FlagBridge.toEngineValue(flag, val));
+                final Object value = com.tricrotism.uworldguard.wgcompat.FlagBridge.toEngineValue(flag, val);
+                backing.setFlag(engine, value);
+                for (final com.tricrotism.uworldguard.flags.Flag<?> companion
+                    : com.tricrotism.uworldguard.flags.WgFlagNames.companions(flag.getName())) {
+                    backing.setFlag((com.tricrotism.uworldguard.flags.Flag<Object>) companion, value);
+                }
                 touched();
             }
         }

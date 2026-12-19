@@ -42,6 +42,7 @@ public final class Settings {
     private boolean membershipGrantsTrust = true;
     private boolean safezoneIsolation = true;
     private boolean stopGhostClimb = true;
+    private boolean infiniteEffects = false;
 
     private boolean sqlEnabled = false;
     private String sqlUrl = "jdbc:sqlite:plugins/uWorldGuard/regions.db";
@@ -77,6 +78,7 @@ public final class Settings {
         Membership.set(membershipGrantsTrust);
         safezoneIsolation = config.getBoolean("regions.safezone-isolation", safezoneIsolation);
         stopGhostClimb = config.getBoolean("regions.stop-ghost-climb", stopGhostClimb);
+        infiniteEffects = config.getBoolean("regions.infinite-effects", infiniteEffects);
 
         sqlEnabled = config.getBoolean("storage.sql.enabled", sqlEnabled);
         sqlUrl = config.getString("storage.sql.url", sqlUrl);
@@ -100,6 +102,10 @@ public final class Settings {
 
     public boolean stopGhostClimb() {
         return stopGhostClimb;
+    }
+
+    public boolean infiniteEffects() {
+        return infiniteEffects;
     }
 
     public boolean updateCheck() {

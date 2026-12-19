@@ -26,6 +26,7 @@ import java.util.function.Consumer;
     static final String MEMBERS = "uworldguard.region.members";
     static final String PRIORITY = "uworldguard.region.priority";
     static final String TELEPORT = "uworldguard.region.teleport";
+    static final String SETTINGS = "uworldguard.settings";
 
     /**
      * How long a destructive button stays armed after its first click.

@@ -89,7 +89,7 @@ public final class WorkbenchListener implements Listener {
         }
         event.setCancelled(true);
         if (event.getHand() == EquipmentSlot.HAND) {
-            messages.sendDeny(player, denied);
+            messages.sendRegionDeny(player, denied, set);
         }
     }
 
@@ -103,12 +103,13 @@ public final class WorkbenchListener implements Listener {
         }
         final StateFlag flag = event.getInventory().getSize() > 5
             ? Flags.PERMIT_WORKBENCHES : Flags.INVENTORY_CRAFT;
-        if (!query.getApplicableRegions(player).testState(flag, player.getUniqueId())) {
+        final ApplicableRegionSet set = query.getApplicableRegions(player);
+        if (!set.testState(flag, player.getUniqueId())) {
             if (Bypass.has(player)) {
                 return;
             }
             event.setCancelled(true);
-            messages.sendDeny(player, flag);
+            messages.sendRegionDeny(player, flag, set);
         }
     }
 }

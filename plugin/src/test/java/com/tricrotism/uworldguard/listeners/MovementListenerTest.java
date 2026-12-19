@@ -3,6 +3,8 @@ package com.tricrotism.uworldguard.listeners;
 import com.tricrotism.uworldguard.config.Bypass;
 import com.tricrotism.uworldguard.config.Settings;
 import com.tricrotism.uworldguard.flags.Flags;
+import com.tricrotism.uworldguard.flags.RegionGroup;
+import com.tricrotism.uworldguard.flags.State;
 import com.tricrotism.uworldguard.region.ProtectedCuboidRegion;
 import com.tricrotism.uworldguard.region.RegionContainerImpl;
 import com.tricrotism.uworldguard.region.RegionManager;
@@ -292,6 +294,72 @@ class MovementListenerTest {
         final PlayerMoveEvent spare = new PlayerMoveEvent(player, from, to);
         movement.onMove(spare);
         assertFalse(spare.isCancelled(), "two players in the world cannot fill five");
+    }
+
+    @Test
+    void respawningOutOfAnExitDenyRegionInTaskModeIsNotSentBack() throws Exception {
+        Files.writeString(new File(plugin.getDataFolder(), "messages.yml").toPath(),
+            "cooldown-seconds: 0\nmessages:\n  exit-denied: \"<red>You may not leave.\"\n",
+            StandardCharsets.UTF_8);
+        spawn().setFlag(Flags.EXIT, State.DENY);
+        world.setSpawnLocation(100, 64, 100);
+        final YamlConfiguration config = new YamlConfiguration();
+        config.set("movement.mode", "TASK");
+        final Settings settings = new Settings();
+        settings.load(config);
+        final MovementListener movement = listener(settings);
+        server.getPluginManager().registerEvents(movement, plugin);
+        player.setLocation(new Location(world, 10.5, 64, 10.5));
+        movement.start();
+        server.getScheduler().performTicks(settings.movementTaskTicks());
+
+        player.respawn();
+        server.getScheduler().performTicks(40);
+
+        assertNull(player.nextComponentMessage(), "the respawn is not judged as walking out");
+        assertEquals(100, player.getLocation().getBlockX(), "the player stays at the respawn point");
+    }
+
+    private ProtectedCuboidRegion townWithVault(final PlayerMock townMember, final PlayerMock vaultMember) {
+        final ProtectedCuboidRegion town = new ProtectedCuboidRegion("town",
+            BlockVector3.at(0, 0, 0), BlockVector3.at(64, 255, 64));
+        town.getMembers().addPlayer(townMember.getUniqueId());
+        manager.addRegion(town);
+        final ProtectedCuboidRegion vault = new ProtectedCuboidRegion("vault",
+            BlockVector3.at(0, 0, 0), BlockVector3.at(16, 255, 16));
+        vault.setPriority(10);
+        vault.setFlag(Flags.ENTRY, State.DENY);
+        vault.getMembers().addPlayer(vaultMember.getUniqueId());
+        manager.addRegion(vault);
+        return vault;
+    }
+
+    private boolean refused(final MovementListener movement, final PlayerMock mover) {
+        final PlayerMoveEvent move = new PlayerMoveEvent(mover,
+            new Location(world, 40.5, 64, 40.5), new Location(world, 8.5, 64, 8.5));
+        movement.onMove(move);
+        return move.isCancelled();
+    }
+
+    @Test
+    void entryDenyExemptsOnlyMembersOfTheRegionThatDenies() {
+        final PlayerMock alice = server.addPlayer("Alice");
+        final PlayerMock bob = server.addPlayer("Bob");
+        townWithVault(bob, alice);
+        final MovementListener movement = listener(new Settings());
+
+        assertTrue(refused(movement, bob), "membership of the town does not open the vault");
+        assertFalse(refused(movement, alice), "a vault member is let in");
+    }
+
+    @Test
+    void entryDenyForAllRefusesMembersToo() {
+        final PlayerMock alice = server.addPlayer("Alice");
+        final PlayerMock bob = server.addPlayer("Bob");
+        townWithVault(bob, alice).setFlagGroup(Flags.ENTRY, RegionGroup.ALL);
+        final MovementListener movement = listener(new Settings());
+
+        assertTrue(refused(movement, alice), "-g all applies to the vault's own members");
     }
 
     @Test

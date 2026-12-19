@@ -4,10 +4,11 @@ import com.tricrotism.uworldguard.config.EventGate;
 import com.tricrotism.uworldguard.flags.Flags;
 import com.tricrotism.uworldguard.flags.State;
 import com.tricrotism.uworldguard.region.ApplicableRegionSet;
-import com.tricrotism.uworldguard.region.RegionQuery;
-import org.bukkit.World;
+import com.tricrotism.uworldguard.region.RegionContainerImpl;
+import com.tricrotism.uworldguard.region.RegionManager;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
+import org.bukkit.block.data.Directional;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
@@ -22,8 +23,9 @@ import java.util.List;
  * push blocks in, or pull blocks out, entirely bypassing block-place / block-break — the classic
  * border grief.
  *
- * <p>Both the piston itself and every block it moves are checked: on extend against the position each
- * block is pushed into, on retract against the position each block is pulled from. Coordinates are
+ * <p>Both the piston itself and every block it moves are checked, at the position each block leaves
+ * and the one it lands in, on extend and on retract alike, so a sticky piston cannot pull a block
+ * into a claim it stands beside (an L-shaped or height-limited claim). Coordinates are
  * offset arithmetically rather than via {@code getRelative}, which would allocate a {@link Block} per
  * moved block.
  *
@@ -43,10 +45,10 @@ import java.util.List;
 @NullMarked
 public final class PistonListener implements Listener {
 
-    private final RegionQuery query;
+    private final RegionContainerImpl container;
 
-    public PistonListener(final RegionQuery query) {
-        this.query = query;
+    public PistonListener(final RegionContainerImpl container) {
+        this.container = container;
     }
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
@@ -66,7 +68,11 @@ public final class PistonListener implements Listener {
         if (EventGate.disabled(event)) {
             return;
         }
-        if (denied(event.getBlock(), event.getBlocks(), 0, 0, 0)) {
+        // Pulled blocks travel toward the piston, whatever direction the event reports.
+        final Block piston = event.getBlock();
+        final BlockFace toward = piston.getBlockData() instanceof Directional directional
+            ? directional.getFacing().getOppositeFace() : event.getDirection();
+        if (denied(piston, event.getBlocks(), toward.getModX(), toward.getModY(), toward.getModZ())) {
             event.setCancelled(true);
         }
     }
@@ -74,9 +80,12 @@ public final class PistonListener implements Listener {
     private boolean denied(
         final Block piston, final List<Block> moved, final int dx, final int dy, final int dz
     ) {
-        final World world = piston.getWorld();
-        final boolean flagged = query.usesFlag(world, Flags.PISTONS);
-        final ApplicableRegionSet atPiston = query.getApplicableRegions(piston);
+        final RegionManager manager = container.get(piston.getWorld());
+        if (manager == null) {
+            return false;
+        }
+        final boolean flagged = manager.anyRegionUses(Flags.PISTONS);
+        final ApplicableRegionSet atPiston = manager.getApplicableRegions(piston.getX(), piston.getY(), piston.getZ());
         if (flagged && !atPiston.testState(Flags.PISTONS)) {
             return true;
         }
@@ -89,14 +98,14 @@ public final class PistonListener implements Listener {
             final int y = block.getY();
             final int z = block.getZ();
             if ((x != lastX || y != lastY || z != lastZ)
-                && !allowed(query.getApplicableRegions(world, x, y, z), atPiston, flagged)) {
+                && !allowed(manager.getApplicableRegions(x, y, z), atPiston, flagged)) {
                 return true;
             }
             if ((dx | dy | dz) != 0) {
                 lastX = x + dx;
                 lastY = y + dy;
                 lastZ = z + dz;
-                if (!allowed(query.getApplicableRegions(world, lastX, lastY, lastZ), atPiston, flagged)) {
+                if (!allowed(manager.getApplicableRegions(lastX, lastY, lastZ), atPiston, flagged)) {
                     return true;
                 }
             }

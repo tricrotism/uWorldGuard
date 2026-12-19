@@ -12,6 +12,10 @@ import java.util.UUID;
 /**
  * Internal (storage backends): answers a {@link RegionManager}'s spatial lookups in place of its chunk
  * cache, and is told about every region the manager gains or loses. Plugins should not implement this.
+ *
+ * <p>{@link #put} and {@link #remove} run holding the manager's monitor, so edits reach the index in
+ * the order they were made. They must not call into the backend or wait on any lock a thread may hold
+ * while it calls back into the manager, or the two can deadlock.
  */
 @NullMarked
 public interface SpatialIndex {

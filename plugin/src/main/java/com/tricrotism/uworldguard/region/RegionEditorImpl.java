@@ -88,7 +88,7 @@ public final class RegionEditorImpl implements RegionEditor {
         final ProtectedRegion region, final Flag<T> flag, final @Nullable T value,
         final @Nullable CommandSender actor
     ) {
-        return setFlag(region, flag, value, directGroup(region, flag), actor);
+        return setFlagWithGroup(region, flag, value, region.getFlagGroups().get(flag), actor);
     }
 
     @Override
@@ -96,27 +96,50 @@ public final class RegionEditorImpl implements RegionEditor {
         final ProtectedRegion region, final Flag<T> flag, final @Nullable T value, final RegionGroup group,
         final @Nullable CommandSender actor
     ) {
+        return setFlagWithGroup(region, flag, value, group, actor);
+    }
+
+    /**
+     * Sets a value and its qualifier as one edit. Works on the stored qualifier, where {@code null}
+     * means none, so an explicit {@code ALL} on {@code entry} or {@code exit} is told apart from no
+     * qualifier at all.
+     */
+    private <T> EditResult setFlagWithGroup(
+        final ProtectedRegion region, final Flag<T> flag, final @Nullable T value,
+        final @Nullable RegionGroup group, final @Nullable CommandSender actor
+    ) {
         if (!owns(region)) {
             return EditResult.NOT_FOUND;
         }
         final Object current = region.getFlags().get(flag);
-        final RegionGroup currentGroup = directGroup(region, flag);
-        final RegionGroup nextGroup = value == null ? RegionGroup.ALL : group;
-        if (Objects.equals(current, value) && currentGroup == nextGroup) {
+        final RegionGroup storedGroup = region.getFlagGroups().get(flag);
+        final RegionGroup nextGroup = value == null ? null : stored(flag, group);
+        if (Objects.equals(current, value) && storedGroup == nextGroup) {
             return EditResult.UNCHANGED;
         }
         if (RegionEdits.vetoed(new RegionFlagChangeEvent(
-            world, region, flag, current, value, currentGroup, nextGroup, actor))) {
+            world, region, flag, current, value, orAll(storedGroup), orAll(nextGroup), actor))) {
             return EditResult.CANCELLED;
         }
         // Note: we wanna read this again, since a listener may have edited the region during the event
         if (!Objects.equals(region.getFlags().get(flag), value)) {
             region.setFlag(flag, value);
         }
-        if (directGroup(region, flag) != nextGroup) {
+        if (region.getFlagGroups().get(flag) != nextGroup) {
             region.setFlagGroup(flag, nextGroup);
         }
         return EditResult.APPLIED;
+    }
+
+    /**
+     * The qualifier as {@link ProtectedRegion#setFlagGroup} would store it.
+     */
+    private static @Nullable RegionGroup stored(final Flag<?> flag, final @Nullable RegionGroup group) {
+        return group == RegionGroup.ALL && !ProtectedRegion.keepsExplicitAll(flag) ? null : group;
+    }
+
+    private static RegionGroup orAll(final @Nullable RegionGroup group) {
+        return group == null ? RegionGroup.ALL : group;
     }
 
     @Override
@@ -131,14 +154,16 @@ public final class RegionEditorImpl implements RegionEditor {
         if (value == null) {
             return EditResult.INVALID;
         }
-        final RegionGroup current = directGroup(region, flag);
-        if (current == group) {
+        final RegionGroup current = region.getFlagGroups().get(flag);
+        final RegionGroup next = stored(flag, group);
+        if (current == next) {
             return EditResult.UNCHANGED;
         }
-        if (RegionEdits.vetoed(new RegionFlagChangeEvent(world, region, flag, value, value, current, group, actor))) {
+        if (RegionEdits.vetoed(new RegionFlagChangeEvent(
+            world, region, flag, value, value, orAll(current), orAll(next), actor))) {
             return EditResult.CANCELLED;
         }
-        region.setFlagGroup(flag, group);
+        region.setFlagGroup(flag, next);
         return EditResult.APPLIED;
     }
 
@@ -275,11 +300,6 @@ public final class RegionEditorImpl implements RegionEditor {
      */
     private boolean owns(final ProtectedRegion region) {
         return manager.getRegion(region.getId()) == region;
-    }
-
-    private static RegionGroup directGroup(final ProtectedRegion region, final Flag<?> flag) {
-        final RegionGroup group = region.getFlagGroups().get(flag);
-        return group == null ? RegionGroup.ALL : group;
     }
 
     /**

@@ -8,6 +8,9 @@ import com.tricrotism.uworldguard.region.RegionManager;
 import com.tricrotism.uworldguard.region.RegionQuery;
 import com.tricrotism.uworldguard.wgcompat.SessionDispatch;
 import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
+import org.bukkit.Location;
+import org.bukkit.NamespacedKey;
+import org.bukkit.Registry;
 import org.bukkit.WeatherType;
 import org.bukkit.attribute.Attribute;
 import org.bukkit.attribute.AttributeInstance;
@@ -17,6 +20,7 @@ import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.Plugin;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
@@ -53,6 +57,8 @@ public final class PlayerTickService implements Listener {
     public static final String NOTIFY_PERMISSION = "uworldguard.notify";
     private static final int TICKS_PER_SECOND = 20;
     private static final int REAPPLY_TICKS = 300;
+    private static final long[] TICK_FLAGS = Flags.mask(Flags.HEAL_AMOUNT, Flags.FEED_AMOUNT, Flags.TIME_LOCK,
+        Flags.WEATHER_LOCK, Flags.GIVE_EFFECTS, Flags.BLOCKED_EFFECTS);
     /**
      * Seconds between refreshes of an unchanged effect set. Comfortably inside {@link #REAPPLY_TICKS}
      * so an effect never lapses, and far enough apart that a player standing in an effect region is
@@ -63,9 +69,17 @@ public final class PlayerTickService implements Listener {
     /**
      * What this service last gave {@code player}: the flag value it came from, so an unchanged set is
      * recognized by identity, the types it applied, so walking out strips exactly those, and the
-     * effects it built, which the periodic refresh re-sends as they are.
+     * effects it built, which the periodic refresh re-sends as they are, and whether they were built
+     * with an infinite duration.
      */
-    private record Granted(Set<PotionEffect> source, Set<PotionEffectType> types, List<PotionEffect> applied) {}
+    private record Granted(Set<PotionEffect> source, Set<PotionEffectType> types, List<PotionEffect> applied,
+                           boolean infinite) {}
+
+    /**
+     * Source of a grant read back from a player's data. No flag value is ever this object, so the
+     * next tick always rebuilds from what the region grants now.
+     */
+    private static final Set<PotionEffect> ADOPTED = Collections.unmodifiableSet(new HashSet<>(0));
 
     /**
      * The time and weather overrides last pushed to a player, as the raw flag values. Held so the
@@ -104,6 +118,8 @@ public final class PlayerTickService implements Listener {
     private volatile Watch[] watches = new Watch[0];
     private final Set<UUID> regionStaff;
     private volatile @Nullable Poll poll;
+    private volatile boolean infiniteEffects;
+    private final NamespacedKey infiniteKey;
 
     public PlayerTickService(
         final Plugin plugin,
@@ -115,6 +131,7 @@ public final class PlayerTickService implements Listener {
         this.container = container;
         this.query = query;
         this.chunks = chunks;
+        this.infiniteKey = new NamespacedKey(plugin, "infinite-effects");
         this.regionStaff = watch(NOTIFY_PERMISSION,
             () -> container.anyRegionUses(Flags.NOTIFY_ENTER) || container.anyRegionUses(Flags.NOTIFY_LEAVE));
     }
@@ -133,6 +150,14 @@ public final class PlayerTickService implements Listener {
         grown[current.length] = new Watch(permission, active, holders);
         watches = grown;
         return Collections.unmodifiableSet(holders);
+    }
+
+    /**
+     * Whether give-effects are applied with an infinite duration instead of a timed one that is
+     * refreshed. Players already holding effects are switched over on their next tick.
+     */
+    public void infiniteEffects(final boolean infinite) {
+        this.infiniteEffects = infinite;
     }
 
     /**
@@ -169,6 +194,9 @@ public final class PlayerTickService implements Listener {
         final AtomicLong seconds = current == null ? new AtomicLong() : current.seconds();
         final ScheduledTask scheduled = player.getScheduler().runAtFixedRate(plugin, _ -> {
             final long now = elapsed.addAndGet(period);
+            if (now == period) {
+                adopt(player, uuid);
+            }
             if (moves != null && now % moves.ticks() == 0L) {
                 moves.run().accept(player, (now / moves.ticks()) % moves.sweepEvery() == 0L);
             }
@@ -244,15 +272,31 @@ public final class PlayerTickService implements Listener {
     }
 
     /**
-     * Cancels every tick. Paper drops a plugin's tasks on disable anyway, but holding the handles
-     * means the service can be stopped without one — and matches the movement poll and the autosave,
-     * which hold theirs so a reload can retune them.
+     * Cancels every tick and undoes what the ticks applied. Paper drops a plugin's tasks on disable
+     * anyway, but holding the handles means the service can be stopped without one, and matches the
+     * movement poll and the autosave, which hold theirs so a reload can retune them.
+     *
+     * <p>Infinite effects are stripped and the record of them is removed from the player's data, and
+     * time and weather locks are reset. Both happen inline, only for players the calling thread owns.
+     * On Paper that is everyone. On Folia the disable thread owns no player, so nothing is removed
+     * here: the infinite effects stay recorded in the player's data and {@link #adopt} strips them
+     * when that player's tick next starts, at their next join or the next enable. No hop can do it
+     * sooner, since the plugin counts as disabled during {@code onDisable} and Folia's entity
+     * scheduler then throws from {@code run} and skips what {@code execute} queued, retired callback
+     * included.
      */
     public void stop() {
         for (final Tick running : tasks.values()) {
             running.task().cancel();
         }
         tasks.clear();
+        for (final Map.Entry<UUID, Granted> held : granted.entrySet()) {
+            final Player player = plugin.getServer().getPlayer(held.getKey());
+            if (held.getValue().infinite() && player != null && plugin.getServer().isOwnedByCurrentRegion(player)) {
+                strip(player, held.getValue());
+                player.getPersistentDataContainer().remove(infiniteKey);
+            }
+        }
         granted.clear();
         for (final UUID locked : skyLocks.keySet()) {
             final Player player = plugin.getServer().getPlayer(locked);
@@ -278,7 +322,11 @@ public final class PlayerTickService implements Listener {
     public void onQuit(final PlayerQuitEvent event) {
         final UUID uuid = event.getPlayer().getUniqueId();
         stopTick(uuid);
-        granted.remove(uuid);
+        final Granted held = granted.remove(uuid);
+        if (held != null && held.infinite()) {
+            strip(event.getPlayer(), held);
+            event.getPlayer().getPersistentDataContainer().remove(infiniteKey);
+        }
         skyLocks.remove(uuid);
         for (final Watch watch : watches) {
             watch.holders().remove(uuid);
@@ -301,13 +349,13 @@ public final class PlayerTickService implements Listener {
         }
         final UUID id = player.getUniqueId();
         final RegionManager world = container.get(player.getWorld());
-        if (world != null && !skyLocks.containsKey(id) && !granted.containsKey(id)
-            && !world.anyRegionUses(Flags.HEAL_AMOUNT) && !world.anyRegionUses(Flags.FEED_AMOUNT)
-            && !world.anyRegionUses(Flags.TIME_LOCK) && !world.anyRegionUses(Flags.WEATHER_LOCK)
-            && !world.anyRegionUses(Flags.GIVE_EFFECTS) && !world.anyRegionUses(Flags.BLOCKED_EFFECTS)) {
+        if (world != null && !world.anyRegionUsesAny(TICK_FLAGS)
+            && !skyLocks.containsKey(id) && !granted.containsKey(id)) {
             return;
         }
-        final ApplicableRegionSet regions = query.getApplicableRegions(player);
+        final ApplicableRegionSet regions = world == null ? query.getApplicableRegions(player)
+            : world.getApplicableRegions(Location.locToBlock(player.getX()),
+                Location.locToBlock(player.getY()), Location.locToBlock(player.getZ()));
         if (regions.worldUses(Flags.HEAL_AMOUNT) && due(tick, regions.queryValue(Flags.HEAL_DELAY, id))) {
             heal(player, regions);
         }
@@ -338,6 +386,9 @@ public final class PlayerTickService implements Listener {
      * does not change the sky for the whole server. Each half is touched only when its value changed,
      * and resets the moment its flag stops applying, so a half this service never set (weather another
      * plugin gave the player, say) is left alone.
+     *
+     * <p>Player weather is only clear or downfall, so a thunder lock ({@code thunder_storm}, the
+     * WorldEdit id WorldGuard stores) shows as rain, as it does under WorldGuard.
      */
     private void lockSky(final Player player, final ApplicableRegionSet regions) {
         final UUID id = player.getUniqueId();
@@ -356,7 +407,7 @@ public final class PlayerTickService implements Listener {
             } else {
                 final Long ticks = parseTime(time);
                 if (ticks != null) {
-                    player.setPlayerTime(ticks, false);
+                    player.setPlayerTime(ticks, isRelative(time));
                 }
             }
         }
@@ -367,7 +418,7 @@ public final class PlayerTickService implements Listener {
             } else {
                 final WeatherType type = switch (weather.trim().toLowerCase(Locale.ROOT)) {
                     case "clear", "sun", "sunny" -> WeatherType.CLEAR;
-                    case "downfall", "rain", "storm", "thunder" -> WeatherType.DOWNFALL;
+                    case "downfall", "rain", "storm", "thunder", "thunder_storm", "thunderstorm" -> WeatherType.DOWNFALL;
                     default -> null;
                 };
                 if (type != null) {
@@ -381,6 +432,16 @@ public final class PlayerTickService implements Listener {
         } else {
             skyLocks.put(id, new SkyLock(time, weather));
         }
+    }
+
+    /**
+     * Whether a {@code time-lock} value is an offset from the world's time rather than a fixed time.
+     * WorldGuard reads a leading {@code +} or {@code -} that way, so the player's sky keeps moving
+     * with the world's, shifted by the offset.
+     */
+    private static boolean isRelative(final String raw) {
+        final String trimmed = raw.trim();
+        return !trimmed.isEmpty() && (trimmed.charAt(0) == '+' || trimmed.charAt(0) == '-');
     }
 
     private static @Nullable Long parseTime(final String raw) {
@@ -467,30 +528,48 @@ public final class PlayerTickService implements Listener {
      * the same object for as long as nobody edits it, so a change of region, amplifier or effect list
      * is caught by identity on the very next second and applied at once — the cadence only governs
      * the refresh of something already granted, which the client has for {@link #REAPPLY_TICKS}.
+     *
+     * <p>With infinite effects on, a held effect is never re-sent. On the same cadence an effect the
+     * player no longer has, lost to death, milk, a totem or {@code /effect clear}, is given back. The
+     * types granted are also written to the
+     * player's data, saved in the same file as the effects themselves, so a crash or a disable that
+     * could not reach the player is undone by {@link #adopt} when their tick next starts.
      */
     private void effects(final Player player, final ApplicableRegionSet regions, final long tick) {
         final UUID id = player.getUniqueId();
         final Set<PotionEffect> give = regions.queryValue(Flags.GIVE_EFFECTS, id);
         final Granted previous = granted.get(id);
+        final boolean infinite = infiniteEffects;
         if (give == null || give.isEmpty()) {
             if (previous != null) {
                 granted.remove(id);
-                for (final PotionEffectType type : previous.types()) {
-                    player.removePotionEffect(type);
+                strip(player, previous);
+                if (previous.infinite()) {
+                    player.getPersistentDataContainer().remove(infiniteKey);
                 }
             }
-        } else if (previous != null && previous.source() == give) {
+        } else if (previous != null && previous.source() == give && previous.infinite() == infinite) {
             if (tick % REAPPLY_SECONDS == 0L) {
                 for (final PotionEffect effect : previous.applied()) {
-                    player.addPotionEffect(effect);
+                    if (!infinite || !player.hasPotionEffect(effect.getType())) {
+                        player.addPotionEffect(effect);
+                    }
                 }
             }
         } else {
+            final int duration = infinite ? PotionEffect.INFINITE_DURATION : REAPPLY_TICKS;
             final Set<PotionEffectType> current = new HashSet<>(Math.max(4, give.size() * 2));
             final List<PotionEffect> applied = new ArrayList<>(give.size());
             for (final PotionEffect effect : give) {
+                if (previous != null && previous.infinite() && previous.types().contains(effect.getType())) {
+                    // vanilla never lets a weaker or shorter effect replace an infinite one
+                    final PotionEffect held = player.getPotionEffect(effect.getType());
+                    if (held != null && (!infinite || held.getAmplifier() != effect.getAmplifier())) {
+                        player.removePotionEffect(effect.getType());
+                    }
+                }
                 final PotionEffect refreshed = new PotionEffect(
-                    effect.getType(), REAPPLY_TICKS, effect.getAmplifier(), true, false, false);
+                    effect.getType(), duration, effect.getAmplifier(), true, false, false);
                 player.addPotionEffect(refreshed);
                 applied.add(refreshed);
                 current.add(effect.getType());
@@ -502,7 +581,16 @@ public final class PlayerTickService implements Listener {
                     }
                 }
             }
-            granted.put(id, new Granted(give, current, applied));
+            granted.put(id, new Granted(give, current, applied, infinite));
+            if (infinite) {
+                final List<String> keys = new ArrayList<>(current.size());
+                for (final PotionEffectType type : current) {
+                    keys.add(type.getKey().asString());
+                }
+                player.getPersistentDataContainer().set(infiniteKey, PersistentDataType.LIST.strings(), keys);
+            } else if (previous != null && previous.infinite()) {
+                player.getPersistentDataContainer().remove(infiniteKey);
+            }
         }
 
         final Set<PotionEffect> blocked = regions.queryValue(Flags.BLOCKED_EFFECTS, id);
@@ -512,6 +600,36 @@ public final class PlayerTickService implements Listener {
                     player.removePotionEffect(effect.getType());
                 }
             }
+        }
+    }
+
+    /**
+     * Picks up infinite effects an earlier session or plugin instance granted {@code player} and never
+     * got to remove. They are tracked as if granted this session, so the next tick keeps the ones the
+     * player's region still gives and strips the rest.
+     */
+    private void adopt(final Player player, final UUID uuid) {
+        if (granted.containsKey(uuid)) {
+            return;
+        }
+        final List<String> keys = player.getPersistentDataContainer().get(infiniteKey, PersistentDataType.LIST.strings());
+        if (keys == null) {
+            return;
+        }
+        final Set<PotionEffectType> types = new HashSet<>(Math.max(4, keys.size() * 2));
+        for (final String key : keys) {
+            final NamespacedKey parsed = NamespacedKey.fromString(key);
+            final PotionEffectType type = parsed == null ? null : Registry.EFFECT.get(parsed);
+            if (type != null) {
+                types.add(type);
+            }
+        }
+        granted.putIfAbsent(uuid, new Granted(ADOPTED, types, List.of(), true));
+    }
+
+    private static void strip(final Player player, final Granted held) {
+        for (final PotionEffectType type : held.types()) {
+            player.removePotionEffect(type);
         }
     }
 

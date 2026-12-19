@@ -23,12 +23,18 @@ public final class RegionEdits {
     public static final String CONSOLE_FLAG_NODE = "uworldguard.region.flag.console";
 
     /**
-     * Whether {@code sender} may set {@code flag} at all. The console-command flags run their value
-     * as the console, so the general flag node is not enough for them. Checked by the command and the
-     * menu, the two surfaces a player edits flags from.
+     * Whether {@code sender} may set {@code flag} at all. The four command flags run their value as
+     * the console or as whoever crosses the border, staff included, so the general flag node is not
+     * enough for them and they need {@link #CONSOLE_FLAG_NODE}. Checked by the command and the menu,
+     * the two surfaces a player edits flags from.
+     *
+     * @param sender who is editing, told why when refused
+     * @param flag   the flag being set or cleared
+     * @return true when the edit may go ahead
      */
     public static boolean mayEditFlag(final CommandSender sender, final Flag<?> flag) {
         if (flag != Flags.CONSOLE_COMMAND_ON_ENTRY && flag != Flags.CONSOLE_COMMAND_ON_EXIT
+            && flag != Flags.COMMAND_ON_ENTRY && flag != Flags.COMMAND_ON_EXIT
             || sender.hasPermission(CONSOLE_FLAG_NODE)) {
             return true;
         }

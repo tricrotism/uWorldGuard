@@ -21,6 +21,7 @@ import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
+import java.lang.ref.WeakReference;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -61,7 +62,12 @@ public final class UniverseRegionStore implements RegionStore, RegionLifecycleLi
     private final Path migratedFile;
     private final Set<String> migrated;
     private final Map<String, RegionManager> managers = new ConcurrentHashMap<>();
-    private final ThreadLocal<Collector> collectors = ThreadLocal.withInitial(Collector::new);
+    /**
+     * Each region thread's {@link Collector}, held weakly. A thread-local value outlives the store
+     * on every thread that ever queried, so a strong {@code Collector} pinned this plugin's
+     * classloader across a reload. A collected one is rebuilt on the next lookup.
+     */
+    private final ThreadLocal<WeakReference<Collector>> collectors = new ThreadLocal<>();
     private final Map<String, Deque<RegionDefinition>> inFlight = new ConcurrentHashMap<>();
     private final Set<String> unsaved = ConcurrentHashMap.newKeySet();
     /**
@@ -646,6 +652,13 @@ public final class UniverseRegionStore implements RegionStore, RegionLifecycleLi
      * Until a queued edit is sent, every lookup merges the queued regions in and resolves flags from
      * our own copy, so a region defined and not yet pushed is never unprotected. Regions uSpigot
      * cannot hold (non-ASCII ids) are kept in a side list checked on every lookup for the same reason.
+     *
+     * <p>Lock order: this index's monitor, then the manager's monitor, then {@link #unindexableLock}.
+     * {@link #sendBatch} holds this monitor across {@code putAll} and {@code removeAll}, and uSpigot
+     * may call our listeners from inside them, which apply external edits through the manager's
+     * monitor. {@link #put} and {@link #remove} run under the manager's monitor, so they touch only
+     * concurrent maps and the leaf {@code unindexableLock}, and a queued edit never flushes inline
+     * while its caller holds the manager's monitor.
      */
     private final class WorldIndex implements SpatialIndex {
 
@@ -700,6 +713,7 @@ public final class UniverseRegionStore implements RegionStore, RegionLifecycleLi
         private final String world;
         private final RegionManager manager;
         private volatile ProtectedRegion[] unindexable;
+        private final Object unindexableLock = new Object();
         /**
          * Lower-case ids of stored regions that are not cuboids. While empty, point lookups use uSpigot's
          * point query, whose containment provably matches ours.
@@ -844,7 +858,9 @@ public final class UniverseRegionStore implements RegionStore, RegionLifecycleLi
 
         /**
          * Queues a registry edit and makes sure a flush is scheduled for the next tick. A plugin that
-         * is disabling can no longer schedule, so the edit is sent straight away instead.
+         * is disabling can no longer schedule, so the edit is sent straight away instead, unless the
+         * caller holds the manager's monitor. Then it stays queued for the shutdown save, whose flush
+         * sends it, and an edit made after that save is lost from every store alike.
          */
         void queue(final String id, final @Nullable ProtectedRegion region) {
             pending.put(id.toLowerCase(Locale.ROOT), new Pending(region));
@@ -859,7 +875,11 @@ public final class UniverseRegionStore implements RegionStore, RegionLifecycleLi
             try {
                 Bukkit.getGlobalRegionScheduler().run(plugin, _ -> flushTick());
             } catch (final org.bukkit.plugin.IllegalPluginAccessException disabling) {
-                flush();
+                if (Thread.holdsLock(manager)) {
+                    flushQueued.set(false);
+                } else {
+                    flush();
+                }
             }
         }
 
@@ -973,17 +993,19 @@ public final class UniverseRegionStore implements RegionStore, RegionLifecycleLi
             }
         }
 
-        private synchronized void setUnindexable(final ProtectedRegion region, final boolean present) {
-            final List<ProtectedRegion> next = new ArrayList<>(unindexable.length + 1);
-            for (final ProtectedRegion r : unindexable) {
-                if (!r.getId().equalsIgnoreCase(region.getId())) {
-                    next.add(r);
+        private void setUnindexable(final ProtectedRegion region, final boolean present) {
+            synchronized (unindexableLock) {
+                final List<ProtectedRegion> next = new ArrayList<>(unindexable.length + 1);
+                for (final ProtectedRegion r : unindexable) {
+                    if (!r.getId().equalsIgnoreCase(region.getId())) {
+                        next.add(r);
+                    }
                 }
+                if (present) {
+                    next.add(region);
+                }
+                unindexable = next.toArray(NONE);
             }
-            if (present) {
-                next.add(region);
-            }
-            unindexable = next.toArray(NONE);
         }
 
         /**
@@ -993,7 +1015,7 @@ public final class UniverseRegionStore implements RegionStore, RegionLifecycleLi
         @Override
         public List<ProtectedRegion> candidatesAt(final int x, final int y, final int z) {
             final PendingView queued = pendingView();
-            final Collector collector = collectors.get();
+            final Collector collector = collector();
             collector.index = this;
             collector.x = x;
             collector.y = y;
@@ -1178,6 +1200,16 @@ public final class UniverseRegionStore implements RegionStore, RegionLifecycleLi
      * non-cuboid whose uSpigot shape disagrees with ours on this block, keeps flag resolution on our
      * side. Cuboids are skipped because both shapes are the same bounds.
      */
+    private Collector collector() {
+        final WeakReference<Collector> ref = collectors.get();
+        Collector collector = ref == null ? null : ref.get();
+        if (collector == null) {
+            collector = new Collector();
+            collectors.set(new WeakReference<>(collector));
+        }
+        return collector;
+    }
+
     private static final class Collector implements RegionVisitor {
 
         private @Nullable WorldIndex index;

@@ -41,11 +41,6 @@ dependencies {
 
     implementation(libs.bstats.bukkit)
 
-    // Cloud — downloaded at boot by the PluginLoader (UWorldGuardLoader), not shaded.
-    compileOnly(libs.cloud.paper)
-    compileOnly(libs.cloud.annotations)
-    annotationProcessor(libs.cloud.annotations)
-
     // PacketEvents — provided by the server plugin at runtime. Required: InvUI's menus run on it.
     compileOnly(libs.packetevents.spigot)
 
@@ -73,9 +68,6 @@ dependencies {
     testImplementation(libs.junit.jupiter)
     testImplementation(libs.mockbukkit)
     testImplementation("io.papermc.paper:paper-api:${libs.versions.paper.api.get()}")
-    // Cloud is downloaded by the plugin loader on a server, so the command tests bring their own.
-    testImplementation(libs.cloud.paper)
-    testImplementation(libs.cloud.annotations)
     testRuntimeOnly(libs.junit.platform.launcher)
 }
 

@@ -3,7 +3,7 @@
 World Guard... but out of this world.
 
 Region protection for Paper and Folia. Claim an area, decide what's allowed inside it, and the
-plugin enforces it. Over 165 flags, a GUI for people who don't like commands, and an API for
+plugin enforces it. Over 180 flags, a GUI for people who don't like commands, and an API for
 people who do.
 
 > **Need help?** Join our support Discord: https://tricrotism.com/support
@@ -13,7 +13,8 @@ people who do.
 | **Minecraft** | 1.21.11+                 |
 | **Server**    | Paper (Folia-compatible) |
 | **Java**      | 25 or newer              |
-| **Version**   | 1.1.2                    |
+| **Needs**     | PacketEvents             |
+| **Version**   | 1.2.3                    |
 
 ---
 
@@ -21,11 +22,12 @@ people who do.
 
 ### Installing
 
-1. Drop `uWorldGuard-1.1.2.jar` into your `plugins/` folder.
-2. Restart the server. **Not** `/reload` — this plugin loads at startup.
-3. On first start it downloads a few libraries it needs. That's normal and only happens once.
+1. Drop `uWorldGuard-1.2.3.jar` and [PacketEvents](https://modrinth.com/plugin/packetevents) into your `plugins/`
+   folder. On 26.4, use PacketEvents 2.15 or newer.
+2. Restart the server. **Not** `/reload`, because this plugin loads at startup.
+3. On first start it downloads the SQLite driver. That's normal and only happens once.
 
-That's it. Nothing else is required — no database to set up, no other plugins to install.
+That's it. There's no database to set up.
 
 > **Java 25 is required.** If the server won't start and the log mentions `UnsupportedClassVersionError`,
 > your Java is too old. Nothing else will fix it.
@@ -65,7 +67,7 @@ To change what's allowed, open the menu instead of memorising flag names:
 ```
 
 > If you have **WorldEdit** installed, uWorldGuard uses your WorldEdit selection instead and the
-> wooden axe wand is ignored. Both work — you don't have to choose.
+> wooden axe wand is ignored. You don't have to choose.
 
 ### How regions actually decide things
 
@@ -74,11 +76,11 @@ Three ideas, and everything else follows from them:
 **Owners and members.** Owners can do everything in the region and manage it. Members can build.
 Everyone else is an outsider. Outsiders are the ones flags usually restrict.
 
-**Flags.** Each flag is one rule — `pvp`, `mob-spawning`, `chest-access`. Set it and the plugin
-enforces it. Unset flags fall back to normal server behaviour.
+**Flags.** Each flag is one rule, such as `pvp`, `mob-spawning` or `chest-access`. Set it and the
+plugin enforces it. Unset flags fall back to normal server behaviour.
 
 **Priority.** Regions overlap. The one with the **highest priority** wins.
-A `pvp deny` shop inside a `pvp allow` arena works — give the shop a higher priority:
+A `pvp deny` shop inside a `pvp allow` arena works if you give the shop a higher priority:
 
 ```
 /wg priority shop 10
@@ -90,9 +92,14 @@ A `pvp deny` shop inside a `pvp allow` arena works — give the shop a higher pr
 /wg parent shop mall
 ```
 
+**Overlaps and building.** Where claims overlap at the same priority, a player must be a member of every one of them
+to build, as in WorldGuard. A parent defers to its child, so membership of the child is enough. Outside every claim,
+a `__global__` region with owners or members lets only them build. An explicit `build` flag on `__global__` still
+decides.
+
 ### Bypassing your own rules
 
-Bypassing takes **both** halves — the node *and* the command:
+Bypassing takes **both** halves, the node *and* the command:
 
 1. Hold `uworldguard.bypass`. It is **off by default, including for operators**.
 2. Run `/wg bypass` to arm it.
@@ -105,7 +112,7 @@ until you say otherwise.
 /wg bypass
 ```
 
-Bypass never survives a session — it turns itself off when you log out, and revoking the node takes
+Bypass never survives a session. It turns itself off when you log out, and revoking the node takes
 effect immediately even if the player is already armed.
 
 ### Commands
@@ -118,7 +125,7 @@ like.
 
 | Command                                                      | What it does                                                                |
 |--------------------------------------------------------------|-----------------------------------------------------------------------------|
-| `/wg`                                                        | Start here — sections, and the three commands worth knowing first           |
+| `/wg`                                                        | Start here: sections, and the three commands worth knowing first            |
 | `/wg help <section>`                                         | The commands in one section (`regions`, `flags`, `people`, …) or `all`      |
 | `/wg define <id>`                                            | Create a region from your selection, a polygon if the selection is one      |
 | `/wg define <id> cylinder <radiusX> <radiusZ> <minY> <maxY>` | Create a cylinder where you're standing                                     |
@@ -129,12 +136,14 @@ like.
 | `/wg remove <id>`                                            | Delete a region                                                             |
 | `/wg list [page]`                                            | List regions in this world                                                  |
 | `/wg here`                                                   | What region am I standing in?                                               |
-| `/wg info <id>`                                              | Show a region's owners, members, flags, priority                            |
+| `/wg info [id] [-w world]`                                   | Show a region's owners, members, flags, priority (default: where you stand) |
+| `/wg flags [id] [-w world]`                                  | List a region's flags, click one to edit it (default: where you stand)      |
+| `/wg teleport <id>`                                          | Go to a region: its `teleport` flag, or above its centre                    |
 | `/wg flag <id> <flag> [value]`                               | Set a flag (leave value blank to clear it, `-g` to limit who it applies to) |
 | `/wg priority <id> <priority>`                               | Set which region wins when they overlap                                     |
-| `/wg priority <a>><b>`                                       | Order regions instead of guessing numbers — `shop>spawn` means shop wins    |
+| `/wg priority <a>><b>`                                       | Order regions instead of guessing numbers: `shop>spawn` means shop wins     |
 | `/wg priority`                                               | Same thing as a dialog: pick a region, above or below, and what to beat     |
-| `/wg parent <id> [parent]`                                   | Inherit flags from another region — name no parent to stop inheriting       |
+| `/wg parent <id> [parent]`                                   | Inherit flags from another region. Name no parent to stop inheriting        |
 | `/wg owner <add\|remove> <id> <player>`                      | Manage owners                                                               |
 | `/wg member <add\|remove> <id> <player>`                     | Manage members                                                              |
 | `/wg menu [id]`                                              | Open the region browser, or one region's flag editor                        |
@@ -148,10 +157,13 @@ like.
 | `/wg blacklist remove <scope> <number>`                      | Remove an entry                                                             |
 | `/wg blacklist whitelist <scope> <true\|false>`              | Turn whitelist mode on or off                                               |
 
-The spellings this replaced still work and always will, they are just kept out of the help so the list stays short:
+Older spellings still work and always will. They are only left out of the help to keep the list short:
 `define-cylinder`, `define-sphere`, `define-polygon` and their `redefine-` twins,
-`addowner`, `removeowner`, `addmember`, `removemember`, `setparent` and `removeparent`. If you have those in a command
-block or a wiki page, nothing needs changing.
+`addowner`, `removeowner`, `addmember`, `removemember`, `setparent`, `removeparent` and `unsetparent`. The short forms
+`/wg i` (for `info`) and `/wg tp` (for `teleport`) work too. If you have any of these in a command block or a wiki page,
+nothing needs changing.
+
+Flags such as `-w <world>` go after the other arguments: `/wg flag spawn pvp deny -w world_nether`.
 
 ### Permissions
 
@@ -162,8 +174,10 @@ block or a wiki page, nothing needs changing.
 | `uworldguard.region.remove`    | `remove`                                          |
 | `uworldguard.region.select`    | `select`                                          |
 | `uworldguard.region.list`      | `list`                                            |
-| `uworldguard.region.info`      | `info`, `here`                                    |
+| `uworldguard.region.teleport`  | `teleport`                                        |
+| `uworldguard.region.info`      | `info`, `flags`, `here`                           |
 | `uworldguard.region.flag`      | `flag`                                            |
+| `uworldguard.region.flag.console` | Setting `command-on-entry`, `command-on-exit` and the two `console-command-on-*` flags |
 | `uworldguard.region.priority`  | `priority`                                        |
 | `uworldguard.region.setparent` | `parent`                                          |
 | `uworldguard.region.members`   | Owner and member commands                         |
@@ -174,7 +188,7 @@ block or a wiki page, nothing needs changing.
 | `uworldguard.blacklist`        | `blacklist` commands                              |
 | `uworldguard.blacklist.notify` | See blacklist `notify` announcements              |
 | `uworldguard.debug`            | `debug`                                           |
-| `uworldguard.bypass`           | Ignore region protection — **default: off**       |
+| `uworldguard.bypass`           | Ignore region protection. **Default: off**        |
 
 Every node except `uworldguard.bypass` defaults to operators. Commands you lack permission for
 don't appear in tab-completion.
@@ -199,6 +213,10 @@ Value types you'll see:
 | Text    | any string (MiniMessage where it's a message) | `/wg flag spawn greeting "<green>Welcome!"`              |
 | List    | comma-separated                               | `/wg flag spawn deny-item-drops DIAMOND,NETHERITE_INGOT` |
 
+Material, entity and potion-effect lists refuse the whole value if one entry can't be read, so a typo is never stored
+as a shorter list. Values already saved still load, and the log names any entry it had to drop. Decimal flags refuse
+`NaN` and `Infinity`.
+
 State flags also take a **group** with `-g`, limiting who the rule applies to:
 
 ```
@@ -208,16 +226,41 @@ State flags also take a **group** with `-g`, limiting who the rule applies to:
 Groups: `all` · `members` · `owners` · `nonmembers` · `nonowners` · `none`.
 WorldGuard's spellings work too, so `non-members` and `non_members` are both accepted.
 
+`entry` and `exit` follow WorldGuard's default: a value with no group applies only to players who are not members of
+that region. Being a member of some other region at the same spot does not exempt anyone. To include members, set
+`-g all` explicitly.
+
 <details>
-<summary><b>Protection</b> — who can touch what (42 flags)</summary>
+<summary><b>Protection</b>: who can touch what (44 flags)</summary>
 
 `build` · `block-break` · `block-place` · `break-placed-only` · `interact` · `use` · `chest-access` · `pvp` ·
 `damage-animals` · `fall-damage` · `ride` · `sleep` · `tnt` · `lighter` · `end-crystal-place` ·
-`end-crystal-interact` · `worldedit` · `pistons` · `passthrough` · `entity-item-frame-destroy` ·
-`entity-painting-destroy` · `entity-armor-stand-destroy` · `vehicle-place` · `vehicle-destroy` · `potion-splash` ·
+`end-crystal-interact` · `worldedit` · `pistons` · `nonplayer-protection-domains` · `passthrough` ·
+`entity-item-frame-destroy` · `entity-painting-destroy` · `entity-armor-stand-destroy` · `item-frame-rotation` ·
+`vehicle-place` · `vehicle-destroy` · `potion-splash` ·
 `firework-damage` · `use-anvil` · `respawn-anchors` · `use-dripleaf` · `sign-edit` · `tnt-prime` ·
 `armor-stand-manipulate` · `mannequin-manipulate` · `vault-use` · `bucket-entity` ·
 `bucket-fill` · `bucket-empty` · `shear` · `leash` · `name-entity` · `flower-pot` · `lectern`
+
+`chest-access` covers containers, jukeboxes, chiseled bookshelves, shelves and decorated pots. It also covers storage
+entities such as chest minecarts, chest boats and donkeys with chests, opened with either hand. A chest placed outside
+a claim cannot join a claimed chest into a double chest. A brush cannot be aimed from outside at suspicious sand or
+gravel inside a claim.
+
+`interact` also covers locking or unlocking a baby animal's age with a golden dandelion (26.1) and swapping the item a
+sulfur cube holds (26.2). Sitting on a cushion (26.3) needs `ride` as well as `entry`.
+
+`item-frame-rotation` stops non-members putting items in frames or turning them. `nonplayer-protection-domains` is a
+list of names. Regions that share a name let pistons, hoppers, dispensers, copper golems, growth and mobs act across
+the border between them.
+
+Sticky pistons cannot pull blocks into a claim. A dispenser outside a claim cannot shear or bottle a beehive inside it.
+
+`tnt` covers TNT minecarts as well as primed TNT, for block damage and for damage to players and entities. The
+victim's spot decides. A stranger's wind charge cannot push animals or armour stands inside a claim unless
+`wind-charge` allows it there. The flag judges wind charge bursts only, not the same player's TNT. Carts and boats get
+no knockback event from Paper, so a burst can still move them. Harmful splash and lingering potions follow
+`damage-animals` when they hit animals.
 
 `sign-edit` matters because signs are editable after placement since 1.20. `vault-use` and
 `mannequin-manipulate` cover the trial-chamber vault (1.21) and the mannequin (26.x).
@@ -236,9 +279,9 @@ chunk, so this survives restarts, and a block an arena reset put back counts as 
 </details>
 
 <details>
-<summary><b>Entry &amp; exit</b> — who gets in, and what happens when they do (15 flags)</summary>
+<summary><b>Entry &amp; exit</b>: who gets in, and what happens when they do (16 flags)</summary>
 
-`entry` · `exit` · `entry-min-level` · `entry-max-level` · `player-count-limit` ·
+`entry` · `exit` · `entry-min-level` · `entry-max-level` · `player-count-limit` · `teleport` ·
 `teleport-on-entry` · `teleport-on-exit` · `command-on-entry` · `command-on-exit` ·
 `console-command-on-entry` · `console-command-on-exit` · `respawn-location` · `join-location` ·
 `exit-override` · `exit-via-teleport`
@@ -248,13 +291,19 @@ straight out of a region you can't walk out of. `exit-override` is the escape ha
 someone leave anyway, so a mis-set `exit` doesn't trap people.
 
 `player-count-limit` caps how many players may be inside at once. Everyone standing in the region
-counts towards the number, but members, owners and anyone with bypass are never turned away — so a
+counts towards the number, but members, owners and anyone with bypass are never turned away. So a
 region full of its own members is closed to outsiders while its members still come and go. It is
-checked when someone crosses in, on foot or riding; nobody already inside is ever pushed out by it.
+checked when someone crosses in, on foot or riding. Nobody already inside is ever pushed out by it.
 
-`command-on-*` runs as the player; `console-command-on-*` runs as the server.
+`teleport` is where `/wg teleport <id>` sends a player. Without it they land above the region's centre.
+
+`command-on-*` runs as the player, and `console-command-on-*` runs as the server. Setting any of the four needs
+`uworldguard.region.flag.console` on top of `uworldguard.region.flag`. `%player%` is the player's name, and with
+PlaceholderAPI installed other `%placeholders%` work too. Spaces are stripped from each placeholder's value, so a value
+cannot add arguments to the command.
+
 `entry-min-level` / `entry-max-level` accept a number, or a PlaceholderAPI `%placeholder%` if you
-have PAPI installed — useful for gating on a level from another plugin.
+have PlaceholderAPI installed, which lets you gate entry on a level from another plugin.
 </details>
 
 <details>
@@ -265,11 +314,13 @@ have PAPI installed — useful for gating on a level from another plugin.
 `ravager-grief` · `snowman-trails` · `breeze-charge-explosion` · `lightning` · `mob-drops` ·
 `exp-drops` · `raid` · `entity-transform` · `breed` · `tame` · `door-break` · `copper-golem`
 
-`raid` stops raids starting — usually the one flag a spawn town wants. `copper-golem` gates
-building one (26.x); player-built golems are outside `mob-spawning` by design.
+`raid` stops raids starting, usually the one flag a spawn town wants. `copper-golem` gates
+building one (26.x). Player-built golems are outside `mob-spawning` by design.
+
+`exp-drops` covers XP from mobs, ores and other blocks, furnaces, XP bottles, fishing and breeding.
 
 `mob-spawning` is a blanket toggle over *natural* spawns. `deny-spawn` is a list of entity types
-that may never appear, whatever put them there — spawn egg, spawner, or another plugin:
+that may never appear, whatever put them there (spawn egg, spawner or another plugin):
 `/wg flag spawn deny-spawn CREEPER,minecraft:phantom`.
 
 `allow-entity-damage` is a list of entity types anyone may hit, even where they can't build and
@@ -285,19 +336,22 @@ denies it.
 </details>
 
 <details>
-<summary><b>Environment</b> — fire, fluids, growth, decay (26 flags)</summary>
+<summary><b>Environment</b>: fire, fluids, growth, decay (28 flags)</summary>
 
-`fire-spread` · `lava-fire` · `lava-flow` · `water-flow` · `snow-fall` · `snow-melt` · `ice-form` ·
-`ice-melt` · `leaf-decay` · `crop-growth` · `vine-growth` · `crop-trample` · `frostwalker` ·
+`fire-spread` · `lava-fire` · `lava-flow` · `water-flow` · `lava-harden` · `snow-fall` · `snow-melt` · `ice-form` ·
+`ice-melt` · `leaf-decay` · `crop-growth` · `vine-growth` · `crop-trample` · `egg-trample` · `frostwalker` ·
 `frosted-ice-melt` · `grass-growth` · `mycelium-spread` · `mushroom-growth` · `sculk-growth` ·
 `rock-growth` · `coral-fade` · `copper-fade` · `moisture-change` · `soil-dry` · `tree-growth` ·
 `sponge-absorb` · `chunk-unload`
 
-`tree-growth` is the one growth that reaches well past the block it started on — a sapling planted
-just outside can otherwise push its canopy straight through the border.
+`tree-growth` is the one growth that reaches well past the block it started on. Without it, a
+sapling planted just outside can push its canopy straight through the border.
 
-`moisture-change` freezes farmland hydration in both directions; `soil-dry` stops only the drying
-half, which is the one that reverts farmland to dirt and breaks the crop above it.
+`moisture-change` freezes farmland hydration in both directions. `soil-dry` stops only the drying
+half, which is the one that turns farmland back to dirt and breaks the crop above it.
+
+`lava-harden` stops lava turning into obsidian, cobblestone, stone or basalt. `egg-trample` stops turtle and sniffer
+eggs being trampled, the way `crop-trample` protects farmland. `rock-growth` covers dripstone and sulfur spikes (26.2).
 </details>
 
 <details>
@@ -306,33 +360,34 @@ half, which is the one that reverts farmland to dirt and breaks the crop above i
 `enderpearl` · `chorus-fruit-teleport` · `glide` · `nether-portals` · `chambered-enderpearl` ·
 `portal-create`
 
-`nether-portals` governs travelling through a portal; `portal-create` governs lighting a new one.
+`nether-portals` governs travelling through a portal. `portal-create` governs lighting a new one.
 </details>
 
 <details>
-<summary><b>Messages &amp; sound</b> (14 flags)</summary>
+<summary><b>Messages &amp; sound</b> (15 flags)</summary>
 
 `greeting` · `farewell` · `greeting-title` · `farewell-title` · `chat-prefix` · `chat-suffix` ·
 `deny-message` · `entry-deny-message` · `exit-deny-message` · `play-sounds` · `notify-enter` ·
-`notify-leave` · `send-chat` · `receive-chat`
+`notify-leave` · `send-chat` · `receive-chat` · `teleport-message`
 
 `notify-enter` / `notify-leave` announce crossings to staff holding `uworldguard.notify`. The flag
-decides which regions announce; the wording lives in `messages.yml` under the same two names, where
-`<player>` and `<region>` are filled in — reword it, recolour it, or set it to `false` to silence
+decides which regions announce. The wording lives in `messages.yml` under the same two names, where
+`<player>` and `<region>` are filled in. Reword it, recolour it, or set it to `false` to silence
 the announcements without unsetting the flags.
-`send-chat` stops people talking inside a region; `receive-chat` stops them hearing it.
 
-`deny-message` replaces the configured refusal text for build and interact denials inside the
-region; `%what%` in it expands to what was refused. `greeting-title` / `farewell-title` split on a
-literal `
-` into title and subtitle.
+`send-chat` stops people talking inside a region. `receive-chat` stops them hearing it.
 
-All message flags are [MiniMessage](https://docs.advntr.dev/minimessage/) — `<red>`, `<bold>`,
-gradients, the lot. `chat-prefix` / `chat-suffix` wrap what a player says while they're inside.
+`deny-message` replaces the configured refusal text inside the region. It covers build and interact denials, and also
+commands, item use, vehicles, end crystals, workbenches and entity interactions. `%what%` in it expands to what was
+refused. `teleport-message` replaces the "Teleported to" line after `/wg teleport`. Set it empty to say nothing.
+`greeting-title` / `farewell-title` split on a literal `\n` into title and subtitle.
+
+All message flags are [MiniMessage](https://docs.advntr.dev/minimessage/): `<red>`, `<bold>`, gradients, the lot.
+`chat-prefix` / `chat-suffix` wrap what a player says while they're inside.
 </details>
 
 <details>
-<summary><b>Player state</b> — applied continuously while inside (24 flags)</summary>
+<summary><b>Player state</b>: applied continuously while inside (24 flags)</summary>
 
 `invincible` · `godmode` · `heal-amount` · `heal-min-health` · `heal-max-health` · `game-mode` ·
 `give-effects` · `blocked-effects` · `hide-players` · `walk-speed` · `fly-speed` · `fly` ·
@@ -340,27 +395,55 @@ gradients, the lot. `chat-prefix` / `chat-suffix` wrap what a player says while 
 `natural-hunger-drain` · `heal-delay` · `feed-delay` · `feed-amount` · `min-food` · `max-food` ·
 `time-lock` · `weather-lock`
 
-`time-lock` takes `day`/`night`/`noon`/`midnight` or a raw tick count; `weather-lock` takes `clear`
-or `downfall`. Both are client-side, so one player in an eternal-night arena doesn't change the sky
-for everyone else.
+`time-lock` takes `day`/`night`/`noon`/`midnight` or a raw tick count. A value starting with `+` or `-`, such as
+`+6000`, is an offset that keeps following the world clock. `weather-lock` takes `clear` or `downfall`. It also takes
+`thunder_storm`, which shows as rain, since player weather has only clear and downfall. Both are client-side, so one
+player in an eternal-night arena doesn't change the sky for everyone else.
+
+`give-effects` normally last 15 seconds and refresh while the player stays inside. With `regions.infinite-effects:
+true` in `config.yml` they are infinite instead. An effect lost to death, milk, a totem or `/effect clear` comes back
+within 10 seconds. The effects go when the player leaves or logs out. On Paper they are also removed when the
+plugin stops. On Folia and Canvas the plugin cannot reach players as it stops, so they are removed at the player's next
+join with uWorldGuard installed. Remove the plugin and they stay.
+
+`disable-collision` puts players in a no-collision team. Tab and nametag plugins, such as TAB or LuckPerms nametags,
+move players into teams of their own, so uWorldGuard puts them back every 2 seconds while anyone is affected.
 </details>
 
 <details>
-<summary><b>Items &amp; commands</b> (24 flags)</summary>
+<summary><b>Items &amp; commands</b> (27 flags)</summary>
 
 `disable-completely` · `disable-throw` · `wind-charge` · `villager-trade` · `permit-workbenches` ·
 `inventory-craft` · `item-drop` · `item-pickup` · `deny-item-drops` · `deny-item-pickup` ·
 `item-durability` · `allow-block-place` · `deny-block-place` · `allow-block-break` ·
-`deny-block-break` · `allow-interact` · `blocked-cmds` · `allowed-cmds` · `crafter` · `hopper-transfer` ·
-`dispense` · `enchant` · `brew` · `smelt`
+`deny-block-break` · `allow-interact` · `deny-interact` · `blocked-cmds` · `allowed-cmds` · `crafter` · `hopper-transfer` ·
+`dispense` · `enchant` · `brew` · `smelt` · `goat-horn` · `item-cooldowns`
 
 `hopper-transfer` is judged at the destination, so it stops a hopper chain reaching under the
-border to drain a region's chests. `crafter` covers the 1.21 auto-crafting block.
+border to drain a region's chests. Hoppers judge both halves of a double chest. Copper golems follow the same rule,
+judged from where they were built rather than where they stand, so a golem built outside a claim cannot take from or
+fill a chest inside it even after walking in. A golem from before this rule counts as built where it was first seen
+sorting. `crafter` covers the 1.21 auto-crafting block.
 
-`item-drop` / `item-pickup` are blanket allow/deny; `deny-item-drops` / `deny-item-pickup` name
-specific materials instead.
+`item-drop` / `item-pickup` are blanket allow/deny. `deny-item-drops` / `deny-item-pickup` name
+specific materials instead. The pickup flags cover arrows and tridents too.
 
-The `allow-*` / `deny-*` block lists are the fine-grained escape hatch: `deny-block-break` blocks
+`disable-throw true` stops players throwing eggs, snowballs, ender pearls, XP bottles and ice balls (26.4).
+
+`goat-horn deny` stops players in the region sounding goat horns, in either hand. A horn blown outside the region can
+still be heard inside, since vanilla plays it up to 256 blocks away.
+
+`item-cooldowns` gives items a use cooldown, in seconds, with decimals allowed up to 3600:
+
+```
+/rg flag moshpit item-cooldowns iron_spear:3,diamond_spear:3
+```
+
+Players see the vanilla cooldown overlay. Right-click items start the cooldown after a use. For spears, a jab starts
+it. During the cooldown only the Lunge push is held back, and the jab still hits. Holding back the push needs
+PacketEvents.
+
+The `allow-*` / `deny-*` block lists are the fine-grained override: `deny-block-break` blocks
 those materials **even for members**, and `allow-block-break` permits them **even for outsiders**.
 Handy for a survival spawn where anyone may harvest crops but nobody may break stone.
 
@@ -372,15 +455,27 @@ wall sign is `OAK_WALL_SIGN` and a potted flower is `POTTED_POPPY`.
 /wg flag spawn allow-interact FURNACE,SMITHING_TABLE,CRAFTING_TABLE
 ```
 
-`blocked-cmds` is a deny-list. `allowed-cmds`, if you set it, is exclusive — anything not on the
-list is refused.
+`deny-interact` is the opposite: nobody may right-click the listed blocks, members and owners
+included, whatever any other flag allows. It also stops items that would change the listed block, such as spawn eggs,
+ender eyes, shovels and flint and steel. Blocks can still be placed against them while sneaking, so a hopper chain can
+still be built. Players with bypass on are exempt.
+
+```
+/wg flag __global__ deny-interact HOPPER
+```
+
+`blocked-cmds` refuses the commands it lists. `allowed-cmds`, if you set it, refuses every command not on
+its list. An entry with several words matches whole words, so `warp pvp` matches `/warp pvp` and
+`/warp pvp now` but not `/warp pvpx`. Case and namespaced forms such as `/essentials:warp` are ignored.
 </details>
 
 ### Configuration
 
-`config.yml` ships with comments explaining every option. The four that matter:
+`config.yml` ships with comments explaining every option. `/wg reload` applies all of it, `safezone-isolation` and
+`stop-ghost-climb` included, except `storage`, `selection.wand-item`, `updates.check` and `compatibility`, which need a
+restart. The main settings:
 
-**Storage.** YAML by default — one file per world, no setup. Switch to SQL if you'd rather:
+**Storage.** YAML by default, one file per world, with no setup. Switch to SQL if you'd rather:
 
 ```yaml
 storage:
@@ -394,8 +489,8 @@ storage:
 If the database can't be opened at startup, uWorldGuard disables itself instead of running unprotected on empty YAML
 files.
 
-On UniverseSpigot, uWorldGuard detects the server and keeps regions in its built-in region service:
-that service's files store them and its index answers lookups. Each world migrates automatically from the storage
+On UniverseSpigot, uWorldGuard detects the server and keeps regions in its built-in region service.
+That service's files store them and its index answers lookups. Each world migrates automatically from the storage
 configured above the first time it loads there, and `universe-migrated.txt` lists the worlds that have moved. The
 configured storage keeps a full copy afterwards, since every save writes both, so moving back to Paper loses nothing. If
 the server's region service isn't available, uWorldGuard uses the configured storage as normal.
@@ -412,11 +507,11 @@ movement:
 
 | Mode              | Cost scales with          | Trade-off                                                                                                                         |
 |-------------------|---------------------------|-----------------------------------------------------------------------------------------------------------------------------------|
-| `EVENT` (default) | how much players move     | Exact — a denied entry is cancelled before the player moves                                                                       |
+| `EVENT` (default) | how much players move     | Exact: a denied entry is cancelled before the player moves                                                                        |
 | `TASK`            | player count and interval | Cheaper and predictable, but a denied crossing rubber-bands the player back afterwards, and effects can lag by up to one interval |
 
-`TASK` also sweeps roughly once a second for anyone standing inside a region that refuses them —
-which catches logging in inside a no-entry region, or a region being created around someone.
+`TASK` also sweeps roughly once a second for anyone standing inside a region that refuses them.
+That catches logging in inside a no-entry region, or a region being created around someone.
 Neither is a crossing, so neither mode would otherwise notice.
 
 **Turning owners and members off.** If your server decides everything with flags and never uses the trust lists, stop
@@ -458,7 +553,7 @@ interaction:
         - ENCHANTING_TABLE
 ```
 
-Anything left off the list keeps behaving as it did — deny `interact` with the list above and trapdoors are protected
+Anything left off the list keeps behaving as it did. Deny `interact` with the list above and trapdoors are protected
 while note blocks, anvils and enchanting tables still work. Only the blanket check is skipped: flags naming a specific
 block (`chest-access`, `use-anvil`, `permit-workbenches`,
 `lectern`, `sign-edit`) still apply, so whitelisting a note block doesn't open every chest.
@@ -473,7 +568,7 @@ worlds:
                 - LEVER
 ```
 
-The two add up — a block is exempt if either list names it. There's no way to take a globally whitelisted block back for
+The two add up: a block is exempt if either list names it. There's no way to take a globally whitelisted block back for
 one world, so if only some worlds should allow it, put it in their lists rather than the global one. Apply changes with
 `/wg reload`.
 
@@ -546,47 +641,61 @@ messages:
     no-permission-block-break: false          # silence just this one
 ```
 
-The two levels disable independently — a per-flag `false` silences only that flag, while disabling
+The two levels disable independently. A per-flag `false` silences only that flag, while disabling
 `no-permission` silences everything that has no override of its own. `cooldown-seconds` stops the
 same message repeating at a player who's spam-clicking.
 
 Flags that can send a denial: `block-break`, `block-place`, `break-placed-only`, `interact`, `chest-access`,
 `end-crystal-place`, `end-crystal-interact`, `villager-trade`, `permit-workbenches`,
-`inventory-craft`, `disable-completely`, `disable-throw`, `deny-item-drops`, `blocked-cmds`.
+`inventory-craft`, `disable-completely`, `disable-throw`, `deny-item-drops`, `blocked-cmds`, `goat-horn`,
+`item-frame-rotation`.
 
 > Editing a message through `/wg settings` rewrites `messages.yml` and **drops the comments** in it.
-> Your values are safe; the explanatory comments aren't.
+> Your values are kept, but the explanatory comments are lost.
 
 ### Optional integrations
 
-All optional — install them or don't, nothing breaks either way.
+All optional. Install them or don't, nothing breaks either way.
 
 | Plugin             | What it adds                                                                                                                           |
 |--------------------|----------------------------------------------------------------------------------------------------------------------------------------|
-| **WorldEdit**      | Use WorldEdit selections instead of the built-in wand; required for `define-polygon`; activates the WorldGuard API compatibility layer |
-| **PlaceholderAPI** | `%placeholders%` in message flags and in `entry-min-level` / `entry-max-level`                                                         |
-| **PacketEvents**   | Makes `disable-collision` work for players another plugin has put on a per-player scoreboard                                           |
+| **WorldEdit**      | Use WorldEdit selections instead of the built-in wand. Required for polygon regions. Activates the WorldGuard API compatibility layer   |
+| **PlaceholderAPI** | `%placeholders%` in message flags, command flags and `entry-min-level` / `entry-max-level`                                             |
 
-**What PacketEvents changes.** One thing, and only for a niche case. uWorldGuard's no-collision team lives on the *main*
-scoreboard, which is what the server itself reads — so collision is correctly disabled server-side for everyone, with or
-without PacketEvents. But collision is also predicted on every client, and a player another plugin has moved to a
-per-player scoreboard never receives that team. With PacketEvents, the team is sent to those clients directly.
+### What PacketEvents is used for
+
+PacketEvents is required, not optional. The menus run on it, and it holds back the spear Lunge push during an
+`item-cooldowns` cooldown. It also carries `disable-collision` where the server alone can't.
+
+On Paper that is only a niche case. uWorldGuard's no-collision team lives on the *main*
+scoreboard, which is what the server itself reads, so collision is disabled server-side for everyone. But collision is
+also predicted on every client, and a player another plugin has moved to a per-player scoreboard never receives that
+team. PacketEvents sends the team to those clients directly.
 
 It goes to every such client, not just the affected player: each client predicts collision for *its own* player, so a
 bystander who does not know you are uncollidable keeps pushing themselves off you and rubber-bands against a server that
 disagrees.
 
-Known limitation: if another plugin moves a player onto a per-player scoreboard *while* they are already inside a
-`disable-collision` region, their client is not re-sent the team until they leave and re-enter — there is no event to
-notice the switch.
+Tab and nametag plugins (TAB, LuckPerms nametags) move players into their own teams on the main scoreboard, and a
+player can be in only one team per scoreboard. While anyone is collision-disabled, uWorldGuard checks every 2 seconds
+and puts those players back, re-sending the packet team with them.
+
+**On Folia and Canvas**, the server refuses teams on the main scoreboard, so there is no server-side team at all.
+`disable-collision` then works only through PacketEvents: every client is sent the team, and players who join while
+someone is collision-free get it within 2 seconds. A tab plugin that blocks other plugins' team packets (TAB's
+`anti-override`) stops it, so use that plugin's own collision setting instead.
+
+Known limitations: if another plugin moves a player onto a per-player scoreboard *while* they are already inside a
+`disable-collision` region, their client is not re-sent the team until they leave and re-enter. There is no event to
+notice the switch. When uWorldGuard is disabled, every client is sent the packet team's removal, on Folia too.
 
 ### WorldGuard compatibility
 
 uWorldGuard can stand in for WorldGuard: plugins built against the WorldGuard 7 API (mcMMO, shop plugins, quest
 plugins, …) link against a bundled compatibility layer that answers with uWorldGuard's regions and flags.
 
-- **Requirements:** WorldEdit (or FAWE) must be installed — the WorldGuard API is built on WorldEdit types. Without it
-  the layer stays off and uWorldGuard runs normally.
+- **Requirements:** WorldEdit (or FAWE) must be installed, because the WorldGuard API is built on WorldEdit types.
+  Without it the layer stays off and uWorldGuard runs normally.
 - **Remove `WorldGuard.jar`.** uWorldGuard *provides* the plugin name "WorldGuard"; the real plugin and the
   compatibility layer cannot coexist. uWorldGuard detects the conflict and keeps the layer off with a loud log message.
 - Plugins that `depend`/`softdepend` on WorldGuard load and order correctly;
@@ -612,14 +721,23 @@ plugins, …) link against a bundled compatibility layer that answers with uWorl
   which it blocks in a `pvp: deny` region and WorldGuard does not, so an override reaches that too rather than applying
   to half the attack.
 - **Session handlers** registered through `SessionManager.registerHandler` are driven by uWorldGuard's own movement
-  tracker: `testMoveTo` and `onCrossBoundary` fire on every region crossing — walking, swimming, gliding, riding,
-  mounting, teleporting and respawning each report their own `MoveType` — with `tick` once a second and `initialize`/
-  `uninitialize` on join and quit. One deviation: the tick is once a second rather than every server tick.
+  tracker. `testMoveTo` and `onCrossBoundary` fire on every region crossing, with walking, swimming, gliding, riding,
+  mounting, teleporting and respawning each reporting their own `MoveType`. `tick` runs once a second, and
+  `initialize`/`uninitialize` on join and quit. A change of world always counts as a crossing, even between two worlds with no
+  regions. `Session.getHandler` also finds WorldGuard's built-in handlers (`GodMode`, `WaterBreathing`,
+  `InvincibilityFlag` and the rest). uWorldGuard applies those flags itself, so the built-ins only hold what a plugin
+  sets on them. One deviation: the tick is once a second rather than every server tick.
+- **Behaving like WorldGuard:** `RegionManager.removeRegion(id)` removes the region's children too.
+  `queryAllValues` stops below the highest priority that set a value. `hasBypass` is false for a player whose session
+  has bypass turned off. Setting `block-trampling` sets both `crop-trample` and `egg-trample`.
+- **Importing** with `/wg migrate worldguard` (`uworldguard.admin.migrate`) warns when a world's `__global__` has
+  members or owners, since building outside every region is then limited to them. An imported `spawn` flag with no
+  group gets the `members` group, as WorldGuard implies.
 - **Group flags** (`group.<name>` domains) resolve from the `group.<name>` permission node, which is what Vault-backed
   permissions plugins publish. Offline players never match.
 - `/uwg compat` shows whether the layer is active, what API surface plugins have used, and which calls hit unimplemented
-  stubs — check it first when a plugin misbehaves.
-- This is **not** EngineHub's WorldGuard. Do not report issues with it to EngineHub — report them to uWorldGuard.
+  stubs. Check it first when a plugin misbehaves.
+- This is **not** EngineHub's WorldGuard. Report issues with it to uWorldGuard, not to EngineHub.
 
 ---
 
@@ -637,12 +755,12 @@ The API module is published to your local Maven repo:
 repositories { mavenLocal() }
 
 dependencies {
-    compileOnly("com.tricrotism:uworldguard-api:1.1.2")
+    compileOnly("com.tricrotism:uworldguard-api:1.2.3")
 }
 ```
 
-`compileOnly` is correct — the API classes ship **inside** the uWorldGuard jar and are loaded from
-its classloader at runtime. Don't shade them.
+`compileOnly` is correct. The API classes ship **inside** the uWorldGuard jar and are loaded from
+its classloader at runtime, so don't shade them.
 
 Declare the dependency so load order is guaranteed:
 
@@ -667,11 +785,11 @@ boolean canBuild = query.testBuild(location, player);
 // Is a state flag allowed here? (respects group qualifiers when you pass the player)
 boolean pvp = query.testState(location, Flags.PVP, player);
 
-// Read a typed flag value — null when unset
+// Read a typed flag value, null when unset
 String greeting = query.queryValue(location, Flags.GREETING);
 ```
 
-`UWorldGuardApi.isAvailable()` tells you whether the plugin is enabled; `regionContainer()` and
+`UWorldGuardApi.isAvailable()` tells you whether the plugin is enabled. `regionContainer()` and
 `createQuery()` throw `IllegalStateException` if it isn't. The container is also registered with
 Bukkit's services manager if you prefer that lookup:
 
@@ -683,14 +801,12 @@ For repeated checks at one spot, resolve the set once instead of calling `query`
 
 ```java
 ApplicableRegionSet set = query.getApplicableRegions(block);
-if(!set.
-
-testState(Flags.BLOCK_BREAK, player.getUniqueId())){
-        // denied
-        }
+if (!set.testState(Flags.BLOCK_BREAK, player.getUniqueId())) {
+    // denied
+}
 ```
 
-`RegionQuery` overloads accept `Location`, `Block`, `Entity`, or raw `(World, x, y, z)` — prefer the
+`RegionQuery` overloads accept `Location`, `Block`, `Entity`, or raw `(World, x, y, z)`. Prefer the
 raw form in hot paths to skip constructing a `Location`.
 
 ### Editing regions
@@ -699,28 +815,18 @@ Edit through a `RegionEditor`, not by calling setters on regions directly:
 
 ```java
 RegionEditor editor = UWorldGuardApi.editor(world); // null while the world's regions are loading
-if(editor ==null)return;
+if (editor == null) return;
 
 ProtectedRegion claim = new ProtectedCuboidRegion("claim-" + player.getName(), min, max);
-switch(editor.
+switch (editor.create(claim, player)) {
+    case APPLIED -> editor.addPlayer(claim, RegionMembershipChangeEvent.Role.OWNER, player.getUniqueId(), player);
+    case ALREADY_EXISTS -> player.sendMessage("You already have a claim.");
+    case CANCELLED -> {} // another plugin refused, and has already told the player why
+    default -> {}
+}
 
-create(claim, player)){
-        case APPLIED ->editor.
-
-addPlayer(claim, RegionMembershipChangeEvent.Role.OWNER, player.getUniqueId(),player);
-        case ALREADY_EXISTS ->player.
-
-sendMessage("You already have a claim.");
-    case CANCELLED ->{} // another plugin refused, and has already told the player why
-default ->{}
-        }
-
-        editor.
-
-setFlag(claim, Flags.PVP, State.DENY, player);
-editor.
-
-setFlag(claim, Flags.CHEST_ACCESS, State.DENY, RegionGroup.NON_MEMBERS, player); // value and group as one edit
+editor.setFlag(claim, Flags.PVP, State.DENY, player);
+editor.setFlag(claim, Flags.CHEST_ACCESS, State.DENY, RegionGroup.NON_MEMBERS, player); // value and group as one edit
 ```
 
 The editor is what uWorldGuard's own commands and menus use, so an edit from your plugin behaves exactly like one an
@@ -752,9 +858,9 @@ world, so call it when a claim is made, not on movement.
 ### Respecting bypass
 
 ```java
-if(UWorldGuardApi.hasBypass(player)){
-        return; // staff with /uwg bypass on: let them through, as uWorldGuard does
-        }
+if (UWorldGuardApi.hasBypass(player)) {
+    return; // staff with /uwg bypass on: let them through, as uWorldGuard does
+}
 ```
 
 True when the player has bypass switched on *and* still holds `uworldguard.bypass`. If your plugin enforces protection
@@ -767,7 +873,6 @@ A world loaded into a running server has its regions read in the background, and
 `RegionsLoadedEvent` instead of `WorldLoadEvent`, and drop them on `RegionsUnloadedEvent`:
 
 ```java
-
 @EventHandler
 public void onRegionsLoaded(RegionsLoadedEvent event) {
     cache.put(event.getWorld().getUID(), buildIndex(event.getManager()));
@@ -787,7 +892,6 @@ Worlds present at startup load while uWorldGuard enables, before your plugin doe
 Rather than diffing region sets on `PlayerMoveEvent` yourself, listen for the crossing:
 
 ```java
-
 @EventHandler
 public void onEnter(RegionEnterEvent event) {
     Player player = event.getPlayer();
@@ -821,7 +925,6 @@ intercepting commands or reaching in with reflection:
 | `RegionMembershipChangeEvent` | an owner or member is added or removed         | `getRole()`, `getPlayer()` or `getGroup()`, `isAdding()` |
 
 ```java
-
 @EventHandler
 public void onFlag(RegionFlagChangeEvent event) {
     if (event.getFlag() == Flags.PVP && !event.getActor().hasPermission("mine.pvp")) {
@@ -877,7 +980,7 @@ dependency, so restart for that upgrade if a plugin uses the API without declari
 
 Flag types available: `StateFlag` (allow/deny + group), `BooleanFlag`, `IntegerFlag`, `DoubleFlag`,
 `StringFlag`, `StringSetFlag`, `MaterialSetFlag`, `PotionEffectSetFlag`. Subclass `Flag<T>` for
-anything else — you implement `parse`, `marshal` and `unmarshal`.
+anything else, implementing `parse`, `marshal` and `unmarshal`.
 
 Each registered flag gets a dense `getIndex()`, stable for the JVM's lifetime, so you can key a bitset on it rather than
 hashing. A flag re-registered after its plugin reloads gets its old index back.
@@ -894,18 +997,18 @@ the shapes UniverseSpigot has:
 
 Parts and holes are ordinary regions used for their shape only, and can nest. All of these extend
 `ProtectedRegion`. Get a world's `RegionManager` from
-`RegionContainer.get(world)` — it returns `null` if that world's regions aren't loaded, so check.
+`RegionContainer.get(world)`. It returns `null` if that world's regions aren't loaded, so check.
 
 ### Threading
 
 **This plugin is Folia-compatible, which constrains how you call it.**
 
-- Region queries are thread-safe and allocation-light; call them from any thread.
-- Anything you *do* with the answer — moving a player, changing a block, opening an inventory —
+- Region queries are thread-safe and allocation-light. Call them from any thread.
+- Anything you *do* with the answer (moving a player, changing a block, opening an inventory)
   belongs on the region thread that owns that location, via `RegionScheduler` or the entity's own
   `EntityScheduler`.
 - There is no single main thread. `Bukkit.getScheduler()` and `BukkitRunnable` are broken under
-  Folia; don't reach for them.
+  Folia, so don't reach for them.
 
 ### Building
 
@@ -913,20 +1016,24 @@ Parts and holes are ordinary regions used for their shape only, and can nest. Al
 ./gradlew shadowJar
 ```
 
-Output: `plugin/build/libs/uWorldGuard-<version>.jar`. Requires JDK 25.
+Output: `plugin/build/libs/uWorldGuard-<version>.jar`. Requires JDK 25. The InvUI fork comes from GitHub Packages,
+which needs a token to read, so put `gpr.username` and `gpr.password` (a token with `read:packages`) in
+`~/.gradle/gradle.properties` first.
 
 ```bash
 ./gradlew runServer     # test server on the target Minecraft version
 ```
 
 The project is two modules: `api/` (public, no NMS, published as `uworldguard-api`) and `plugin/`
-(implementation). Cloud, InvUI, Caffeine and the SQLite driver are **not** shaded — they're
-downloaded at boot by `UWorldGuardLoader`. Only bStats is shaded, relocated out of the way.
+(implementation). The SQLite driver is **not** shaded, it is downloaded at boot by `UWorldGuardLoader`.
+bStats and InvUI are shaded and relocated out of the way. Commands use a small built-in library
+(`plugin/.../commands/framework`) that registers them through Paper's Brigadier API, so there is no
+command framework to download.
 
-> **InvUI is version-coupled.** It's the one dependency tied to a specific Minecraft release, so a
-> given uWorldGuard build targets one Minecraft version. Bumping Minecraft means bumping
-> `invui` in `gradle/libs.versions.toml`, the coordinate in `UWorldGuardLoader`, the Paper
-> dev bundle, and `api-version` in `paper-plugin.yml` together.
+> **One jar, every supported version.** The build compiles against the 1.21.11 API and runs on
+> 1.21.11 and 26.x. InvUI is the PacketEvents fork (`invui` in `gradle/libs.versions.toml`), which
+> reaches the client through PacketEvents rather than server internals, so unlike stock InvUI it does
+> not tie a build to one Minecraft release.
 
 ---
 
@@ -941,4 +1048,5 @@ the `com.sk89q.worldguard.*` classes bundled in the jar are an independent, clea
 [`wg-compat/`](wg-compat/) of the uWorldGuard repository, and the license texts ship inside the jar at
 `META-INF/licenses/wg-compat/`. The remainder of uWorldGuard keeps its existing license. WorldGuard is a project of the
 EngineHub team; uWorldGuard is not affiliated with or endorsed by EngineHub or sk89q, and "WorldGuard" is used only to
-describe compatibility. uWorldGuard reports its own version (1.x), not a WorldGuard 7.x version.
+describe compatibility. So that plugins written for WorldGuard 7 will hook into it, uWorldGuard tells other plugins it
+is version 7.0.18 by default (see `compatibility.report-version` above). Its own version is 1.x.

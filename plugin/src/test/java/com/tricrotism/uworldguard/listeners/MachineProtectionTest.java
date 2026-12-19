@@ -12,10 +12,12 @@ import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
+import org.bukkit.block.DoubleChest;
 import org.bukkit.block.data.Directional;
 import org.bukkit.event.block.BlockDispenseEvent;
 import org.bukkit.event.inventory.InventoryMoveItemEvent;
 import org.bukkit.event.inventory.InventoryType;
+import org.bukkit.inventory.DoubleChestInventory;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.util.Vector;
@@ -196,6 +198,73 @@ class MachineProtectionTest {
         final BlockDispenseEvent event = new BlockDispenseEvent(block, new ItemStack(item), new Vector());
         listener.onDispense(event);
         return !event.isCancelled();
+    }
+
+    @Test
+    void aDispenserOutsideCannotHarvestABeehiveInside() {
+        claim("plot", 0, 255);
+
+        assertFalse(dispense(-1, 16, BlockFace.EAST, Material.SHEARS));
+        assertFalse(dispense(-1, 17, BlockFace.EAST, Material.GLASS_BOTTLE));
+    }
+
+    /**
+     * A double chest whose left half sits outside the claim and right half inside. Its own location
+     * is the left half, so judging that alone let a hopper outside drain the half inside.
+     */
+    private static final class DoubleChestMock extends InventoryMock implements DoubleChestInventory {
+        private final Inventory left;
+        private final Inventory right;
+
+        DoubleChestMock(final Inventory left, final Inventory right) {
+            super(null, 54, InventoryType.CHEST);
+            this.left = left;
+            this.right = right;
+        }
+
+        @Override
+        public Inventory getLeftSide() {
+            return left;
+        }
+
+        @Override
+        public Inventory getRightSide() {
+            return right;
+        }
+
+        @Override
+        public DoubleChest getHolder() {
+            return null;
+        }
+
+        @Override
+        public Location getLocation() {
+            return left.getLocation();
+        }
+    }
+
+    @Test
+    void aHopperOutsideCannotDrainTheClaimedHalfOfADoubleChest() {
+        claim("vault", 0, 255);
+        final Inventory chest = new DoubleChestMock(inventoryAt(-1, 64, 5), inventoryAt(0, 64, 5));
+        final Inventory hopper = inventoryAt(-1, 63, 5);
+        final InventoryMoveItemEvent event = new InventoryMoveItemEvent(chest, new ItemStack(Material.DIAMOND), hopper, false);
+
+        listener.onHopperTransfer(event);
+
+        assertTrue(event.isCancelled(), "the right half lies inside the claim");
+    }
+
+    @Test
+    void aHopperOutsideMayDrainADoubleChestOutside() {
+        claim("vault", 0, 255);
+        final Inventory chest = new DoubleChestMock(inventoryAt(-3, 64, 5), inventoryAt(-2, 64, 5));
+        final InventoryMoveItemEvent event = new InventoryMoveItemEvent(
+            chest, new ItemStack(Material.DIAMOND), inventoryAt(-3, 63, 5), false);
+
+        listener.onHopperTransfer(event);
+
+        assertFalse(event.isCancelled());
     }
 
     @Test

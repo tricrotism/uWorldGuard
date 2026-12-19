@@ -135,13 +135,27 @@ public final class RegionManager {
      * <p>Adding the instance already held only marks the world for saving and hands it to the storage
      * index again, which is how an owner or member edit reaches the index. Its bounds are fixed and its
      * flags were counted as they were set, so the flag index, shared sets and chunk cache stand.
+     *
+     * @param region the region to add
+     * @throws IllegalArgumentException if {@code region}'s parent chain runs through a child of the
+     *     region it replaces, so re-pointing that child at {@code region} would close a cycle. Nothing
+     *     is changed in that case.
      */
     public void addRegion(final ProtectedRegion region) {
         final ProtectedRegion replaced;
         synchronized (this) {
-            region.uwgOwnedBy(this);
             final String id = region.getId();
             final String key = id.toLowerCase(Locale.ROOT);
+            final ProtectedRegion current = regions.get(key);
+            if (current != null && current != region && current.uwgHasChildren()) {
+                for (ProtectedRegion p = region.getParent(); p != null && p != current; p = p.getParent()) {
+                    if (p.getParent() == current) {
+                        throw new IllegalArgumentException("Circular parent relationship: '" + p.getId()
+                            + "' is a child of the region '" + id + "' replaces and a parent of the new one");
+                    }
+                }
+            }
+            region.uwgOwnedBy(this);
             replaced = regions.put(key, region);
             trackCase(id, key, region);
             if (region instanceof GlobalProtectedRegion g) {
@@ -166,8 +180,8 @@ public final class RegionManager {
             if (replaced != region) {
                 recount(replaced, region);
             }
+            indexPut(region);
         }
-        indexPut(region);
         if (replaced != region) {
             geometryChanged(replaced, region);
         }
@@ -212,8 +226,8 @@ public final class RegionManager {
             }
             dirty.set(true);
             recount(null, region);
+            indexPut(region);
         }
-        indexPut(region);
         geometryChanged(null, region);
         return null;
     }
@@ -265,12 +279,19 @@ public final class RegionManager {
             retire(replaced);
             dirty.set(true);
             recount(replaced, replacement);
+            indexPut(replacement);
         }
-        indexPut(replacement);
         geometryChanged(replaced, replacement);
         return replaced;
     }
 
+    /**
+     * Remove the region holding {@code id}. Its children lose their parent, and the removed region is
+     * detached as a replaced one is (see {@code retire}), its own parent link included.
+     *
+     * @param id the region id, in any case
+     * @return the removed region, or {@code null} if the id was not in use
+     */
     public @Nullable ProtectedRegion removeRegion(final String id) {
         final ProtectedRegion removed;
         synchronized (this) {
@@ -278,8 +299,7 @@ public final class RegionManager {
             if (removed == null) {
                 return null;
             }
-            removed.uwgOwnedBy(null);
-            mixedCaseIds.remove(removed.getId(), removed);
+            retire(removed);
             if (removed == global) {
                 global = null;
             }
@@ -293,10 +313,10 @@ public final class RegionManager {
             }
             dirty.set(true);
             recount(removed, null);
-        }
-        final SpatialIndex index = spatialIndex;
-        if (index != null) {
-            index.remove(removed);
+            final SpatialIndex index = spatialIndex;
+            if (index != null) {
+                index.remove(removed);
+            }
         }
         geometryChanged(removed, null);
         return removed;
@@ -524,22 +544,31 @@ public final class RegionManager {
      * {@code region}'s priority or parent changed. Owners and members have no way back to their
      * region, so those edits reach an index at the next add or save instead. Shared sets go stale, as
      * both change how flags resolve. No flag was set or cleared, so the flag index stands.
+     *
+     * <p>The index hears of it under this manager's monitor, as it hears of adds and removals, so
+     * edits of one id reach it in the order they were made and a region removed meanwhile is not
+     * put back.
      */
-    void regionEdited(final ProtectedRegion region) {
+    synchronized void regionEdited(final ProtectedRegion region) {
         dirty.set(true);
         flagsKept();
-        indexPut(region);
+        if (region.uwgOwner() == this) {
+            indexPut(region);
+        }
     }
 
     /**
      * {@code region} gained ({@code +1}), lost ({@code -1}) or kept ({@code 0}) the flag at
      * {@code index}, and gained, lost or kept a group qualifier. One count moves rather than every
-     * region being walked again.
+     * region being walked again. Called holding this manager's monitor together with the table edit
+     * it reports, so a rebuild sees both or neither.
      */
     void flagEdited(final ProtectedRegion region, final int index, final int flagChange, final int groupChange) {
         dirty.set(true);
         countEdit(region, index, flagChange, groupChange);
-        indexPut(region);
+        if (region.uwgOwner() == this) {
+            indexPut(region);
+        }
     }
 
     private synchronized void countEdit(final ProtectedRegion region, final int index, final int flagChange, final int groupChange) {

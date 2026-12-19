@@ -95,20 +95,21 @@ Don't flag: events/commands with many parameters (API signatures), duplicate str
 - Pass `plugin` into every scheduler call; don't reach for a static instance unless one already exists.
 - Register listeners/tasks with handles you can clean up in `onDisable()`.
 
-## Commands — Cloud
+## Commands: `commands/framework`
 
-Use the **Cloud command framework** (`org.incendo.cloud`, Paper module) — annotation-driven, not `Commands.create()` / Brigadier trees by hand, and not the legacy `getCommand(...)` / `plugin.yml` `commands:` block. Build one `PaperCommandManager` (async-completions, register it once at enable) and parse annotated handlers.
+Commands are annotated methods. uWorldGuard's own small command library (`com.tricrotism.uworldguard.commands.framework`, modelled on Cloud's annotations) builds them into one Brigadier tree and registers it through Paper's `LifecycleEvents.COMMANDS`. Don't hand-build Brigadier trees, don't use the legacy `getCommand(...)` / `plugin.yml` `commands:` block, and don't bring Cloud back: Cloud 2.0.1 cannot start on 26.4.
 
 ```java
-@Command("region claim <name>")
-@Permission("uworldguard.region.claim")
-public void claim(Player sender, @Argument("name") String name) { ... }
+@Command("uworldguard|uwg|worldguard|wg|region|regions|rg define <id>")
+@Permission("uworldguard.region.define")
+public void define(CommandSender sender, @Argument("id") String id) { ... }
 ```
 
-- One `@Permission` node per command — Cloud removes it from suggestions for unauthorized callers and it's auditable. Gate with `@Permission`, **not** `isOp()` in the body.
-- Multiple `@Command` annotations on one method = aliases.
-- Register the manager and parse annotations once; don't rebuild per command.
-- Caption/exception handling goes through Cloud's handlers, not ad-hoc `try/catch` in each method.
+- The first parameter is the `CommandSender`. `@Argument` binds a `String`, `int` or `boolean`, and an optional `[name]` arrives as `null`. `@CommandFlag` binds a `String` value flag or a `boolean` presence flag typed after the arguments. `@Greedy` takes the rest of the line, `@FlagYielding` the rest up to the command's own flags.
+- One `@Permission` node per command. It hides the command from senders without it and is checked again when the command runs. Gate with `@Permission`, **not** `isOp()` in the body.
+- Multiple `@Command` annotations on one method = aliases. `@Suggestions("name")` methods take `(SuggestionContext, String)` and return `List<String>`.
+- `CommandTree.of` runs once at enable and throws on annotation mistakes (an argument missing from its route, two commands ending at the same place, ambiguous arguments). Fix the annotations, don't catch it.
+- The library covers only what uWorldGuard's commands use. When a command needs more, add it to the library rather than parsing by hand in the handler.
 
 ## Messages — Adventure + MiniMessage
 
@@ -170,7 +171,7 @@ Non-trivial changes: blank line, then 1–2 short paragraphs — **Problem** (co
 | `merge()` / `computeIfAbsent`                           | `getOrDefault + 1 + put`, `containsKey` + `put` |
 | Hoist invariants above hot loops                        | Re-resolving services/config per iteration      |
 | `x >> 4` for block→chunk                                | `block.getChunk().getX()`                       |
-| Cloud `@Command` / `@Permission` annotations            | `plugin.yml` `commands:` / `getCommand(...)`    |
+| `commands/framework` `@Command` / `@Permission`         | `plugin.yml` `commands:` / `getCommand(...)`    |
 | `@Permission(...)` to gate commands                     | `isOp()` inside a command handler               |
 | PacketEvents wrappers; hand off to Folia scheduler      | Bukkit API inside a packet listener (I/O thread)|
 | PacketEvents for packet work                            | hand-rolled NMS / ProtocolLib                   |

@@ -30,17 +30,28 @@ import java.util.UUID;
 /**
  * {@code regions.safezone-isolation}: a player standing where {@code pvp} is denied to them cannot
  * build in, use, hurt or shoot into a region that explicitly allows {@code pvp}, so a safezone is not
- * a protected spot to fight from. Only registered when the setting is on.
+ * a protected spot to fight from. Always registered so {@code /uwg reload} can switch it, and every
+ * handler returns first thing while the setting is off.
  */
 @NullMarked
 public final class SafezoneListener implements Listener {
 
     private final RegionQuery query;
     private final MessageService messages;
+    private volatile boolean enabled = true;
 
     public SafezoneListener(final RegionQuery query, final MessageService messages) {
         this.query = query;
         this.messages = messages;
+    }
+
+    /**
+     * Turns the isolation on or off, read by every handler.
+     *
+     * @param enabled the {@code regions.safezone-isolation} setting
+     */
+    public void enabled(final boolean enabled) {
+        this.enabled = enabled;
     }
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
@@ -115,7 +126,7 @@ public final class SafezoneListener implements Listener {
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onDamage(final EntityDamageByEntityEvent event) {
         final Entity victim = event.getEntity();
-        if (victim instanceof Player || !query.usesFlag(victim.getWorld(), Flags.PVP)
+        if (!enabled || victim instanceof Player || !query.usesFlag(victim.getWorld(), Flags.PVP)
             || EventGate.disabled(event)) {
             return;
         }
@@ -135,7 +146,7 @@ public final class SafezoneListener implements Listener {
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onProjectileHit(final ProjectileHitEvent event) {
         final Projectile projectile = event.getEntity();
-        if (!(projectile.getShooter() instanceof Player shooter)
+        if (!enabled || !(projectile.getShooter() instanceof Player shooter)
             || projectile instanceof EnderPearl || projectile instanceof Trident
             || !query.usesFlag(projectile.getWorld(), Flags.PVP) || EventGate.disabled(event)) {
             return;
@@ -151,7 +162,7 @@ public final class SafezoneListener implements Listener {
     }
 
     private <E extends Event & Cancellable> void refuse(final E event, final Player player, final Entity target, final boolean explain) {
-        if (query.usesFlag(target.getWorld(), Flags.PVP) && !EventGate.disabled(event)
+        if (enabled && query.usesFlag(target.getWorld(), Flags.PVP) && !EventGate.disabled(event)
             && isolated(player, query.getApplicableRegions(target))) {
             event.setCancelled(true);
             if (explain) {
@@ -161,7 +172,7 @@ public final class SafezoneListener implements Listener {
     }
 
     private <E extends Event & Cancellable> void refuse(final E event, final Player player, final Block block) {
-        if (query.usesFlag(block.getWorld(), Flags.PVP) && !EventGate.disabled(event)
+        if (enabled && query.usesFlag(block.getWorld(), Flags.PVP) && !EventGate.disabled(event)
             && isolated(player, query.getApplicableRegions(block))) {
             event.setCancelled(true);
             messages.sendDeny(player, Flags.PVP);

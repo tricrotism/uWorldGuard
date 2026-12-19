@@ -97,6 +97,12 @@ public final class FlagQueryAlgorithms {
         return flag.getDefault();
     }
 
+    /**
+     * Values from the highest priority that set one, skipping parents of regions already walked,
+     * then the global region, then the flag default.
+     *
+     * @return the values found, or a list of the default when none is set
+     */
     public static <V> Collection<V> queryAllValues(
         final List<ProtectedRegion> regions,
         final ProtectedRegion global,
@@ -104,14 +110,32 @@ public final class FlagQueryAlgorithms {
         final Flag<V> flag
     ) {
         final List<V> values = new ArrayList<>(4);
+        List<com.tricrotism.uworldguard.region.ProtectedRegion> ignoredParents = null;
+        boolean found = false;
+        int minimum = 0;
         for (int i = 0, n = regions.size(); i < n; i++) {
             final ProtectedRegion region = regions.get(i);
-            if (!appliesTo(region, flag, association)) {
+            if (found && region.getPriority() < minimum) {
+                break;
+            }
+            final com.tricrotism.uworldguard.region.ProtectedRegion engine = region.uwgBacking();
+            if (ignoredParents != null && ignoredParents.contains(engine)) {
                 continue;
             }
-            final V value = region.uwgInheritedFlag(flag);
-            if (value != null) {
-                values.add(value);
+            if (appliesTo(region, flag, association)) {
+                final V value = region.uwgInheritedFlag(flag);
+                if (value != null) {
+                    values.add(value);
+                    found = true;
+                    minimum = region.getPriority();
+                }
+            }
+            for (com.tricrotism.uworldguard.region.ProtectedRegion parent = engine.getParent();
+                 parent != null; parent = parent.getParent()) {
+                if (ignoredParents == null) {
+                    ignoredParents = new ArrayList<>(2);
+                }
+                ignoredParents.add(parent);
             }
         }
         if (values.isEmpty() && global != null && appliesTo(global, flag, association)) {
@@ -119,6 +143,10 @@ public final class FlagQueryAlgorithms {
             if (value != null) {
                 values.add(value);
             }
+        }
+        if (values.isEmpty()) {
+            final V fallback = flag.getDefault();
+            return fallback != null ? List.of(fallback) : List.of();
         }
         return values;
     }

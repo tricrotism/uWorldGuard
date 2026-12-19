@@ -114,4 +114,30 @@ class TimeLockTest {
         assertEquals(6000L, player.getPlayerTime());
         assertEquals(WeatherType.CLEAR, player.getPlayerWeather(), "the weather lock did not change");
     }
+
+    @Test
+    void aThunderLockRains() {
+        locked.setFlag(Flags.WEATHER_LOCK, "thunder_storm");
+        server.getScheduler().performTicks(20);
+
+        assertEquals(WeatherType.DOWNFALL, player.getPlayerWeather(), "the WorldEdit thunder id is a storm");
+    }
+
+    @Test
+    void aSignedTimeLockIsAnOffsetFromTheWorldClock() {
+        locked.setFlag(Flags.TIME_LOCK, "+6000");
+        server.getScheduler().performTicks(20);
+        assertTrue(player.isPlayerTimeRelative(), "a leading plus follows the world clock");
+        assertEquals(6000L, player.getPlayerTime());
+
+        locked.setFlag(Flags.TIME_LOCK, "-1000");
+        server.getScheduler().performTicks(20);
+        assertTrue(player.isPlayerTimeRelative(), "a leading minus follows the world clock");
+        assertEquals(-1000L, player.getPlayerTime());
+
+        locked.setFlag(Flags.TIME_LOCK, "noon");
+        server.getScheduler().performTicks(20);
+        assertFalse(player.isPlayerTimeRelative(), "a named time is still frozen");
+        assertEquals(6000L, player.getPlayerTime());
+    }
 }

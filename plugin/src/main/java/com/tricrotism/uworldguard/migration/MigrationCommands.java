@@ -1,6 +1,10 @@
 package com.tricrotism.uworldguard.migration;
 
 import com.tricrotism.uworldguard.UWorldGuard;
+import com.tricrotism.uworldguard.commands.framework.Command;
+import com.tricrotism.uworldguard.commands.framework.CommandDescription;
+import com.tricrotism.uworldguard.commands.framework.CommandFlag;
+import com.tricrotism.uworldguard.commands.framework.Permission;
 import com.tricrotism.uworldguard.region.FlagGroupSupport;
 import com.tricrotism.uworldguard.region.RegionContainerImpl;
 import com.tricrotism.uworldguard.region.RegionManager;
@@ -12,11 +16,7 @@ import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 import net.kyori.adventure.text.minimessage.tag.resolver.TagResolver;
 import org.bukkit.Bukkit;
 import org.bukkit.World;
-import org.incendo.cloud.annotations.Command;
-import org.incendo.cloud.annotations.CommandDescription;
-import org.incendo.cloud.annotations.Flag;
-import org.incendo.cloud.annotations.Permission;
-import org.incendo.cloud.paper.util.sender.Source;
+import org.bukkit.command.CommandSender;
 import org.jspecify.annotations.NullMarked;
 
 import java.util.*;
@@ -24,8 +24,8 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
- * Admin command that imports regions from an existing WorldGuard installation. Parsed by the
- * same Cloud annotation parser as the region commands (see {@code RegionCommands#register}).
+ * Admin command that imports regions from an existing WorldGuard installation. Built into the same
+ * command tree as the region commands (see {@code RegionCommands#register}).
  */
 @NullMarked
 public final class MigrationCommands {
@@ -50,7 +50,7 @@ public final class MigrationCommands {
     @Command("uworldguard|uwg|worldguard|wg|region|regions|rg migrate worldguard")
     @CommandDescription("Import regions from an existing WorldGuard installation")
     @Permission("uworldguard.admin.migrate")
-    public void migrate(final Source sender, @Flag(value = "overwrite", aliases = "o") final boolean overwrite) {
+    public void migrate(final CommandSender sender, @CommandFlag(value = "overwrite", aliases = "o") final boolean overwrite) {
         final Map<String, RegionManager> targets = new LinkedHashMap<>();
         for (final World world : Bukkit.getWorlds()) {
             final RegionManager manager = container.get(world);
@@ -62,7 +62,7 @@ public final class MigrationCommands {
         plugin.getServer().getAsyncScheduler().runNow(plugin, task -> run(sender, targets, overwrite));
     }
 
-    private void run(final Source sender, final Map<String, RegionManager> targets, final boolean overwrite) {
+    private void run(final CommandSender sender, final Map<String, RegionManager> targets, final boolean overwrite) {
         int totalImported = 0;
         int totalConflicts = 0;
         int worldsWithData = 0;
@@ -183,15 +183,15 @@ public final class MigrationCommands {
         return Component.join(JoinConfiguration.separator(Component.text(", ", NamedTextColor.GRAY)), items);
     }
 
-    private static void error(final Source sender, final String message, final TagResolver... resolvers) {
-        sender.source().sendMessage(Messages.format("<red>" + message, resolvers));
+    private static void error(final CommandSender sender, final String message, final TagResolver... resolvers) {
+        sender.sendMessage(Messages.format("<red>" + message, resolvers));
     }
 
-    private static void success(final Source sender, final String message) {
-        sender.source().sendMessage(Messages.format("<green>" + message));
+    private static void success(final CommandSender sender, final String message) {
+        sender.sendMessage(Messages.format("<green>" + message));
     }
 
-    private static void note(final Source sender, final String message, final TagResolver... resolvers) {
-        sender.source().sendMessage(Messages.format("<gray>" + message, resolvers));
+    private static void note(final CommandSender sender, final String message, final TagResolver... resolvers) {
+        sender.sendMessage(Messages.format("<gray>" + message, resolvers));
     }
 }

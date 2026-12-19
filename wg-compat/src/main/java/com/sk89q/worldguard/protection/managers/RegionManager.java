@@ -219,13 +219,13 @@ public final class RegionManager {
     }
 
     public Set<ProtectedRegion> removeRegion(final String id) {
-        return removeRegion(id, RemovalStrategy.UNSET_PARENT_IN_CHILDREN);
+        return removeRegion(id, RemovalStrategy.REMOVE_CHILDREN);
     }
 
     public Set<ProtectedRegion> removeRegion(final String id, final RemovalStrategy strategy) {
         final com.tricrotism.uworldguard.region.ProtectedRegion target = backing.getRegion(id);
         if (target == null) {
-            return null;
+            return new LinkedHashSet<>(0);
         }
 
         final List<com.tricrotism.uworldguard.region.ProtectedRegion> doomed = new ArrayList<>(1);

@@ -310,12 +310,49 @@ public abstract class ProtectedRegion {
     }
 
     public final <T> void setFlag(final Flag<T> flag, final @Nullable T value) {
-        final Object previous = put(false, flag, value);
-        final RegionManager manager = owner;
-        if (manager != null) {
-            manager.flagEdited(this, flag.getIndex(), presenceChange(previous != null, value != null), 0);
+        putCounted(false, flag, value);
+    }
+
+    /**
+     * {@link #put} with the owning manager's flag counts moved in the same step. The table edit and
+     * the count run under the manager's monitor, which is the one a flag index rebuild holds, so a
+     * rebuild counts the region either before both or after both. Counting a flag the rebuild never
+     * saw would otherwise take another region's use of it to zero.
+     *
+     * <p>A region nobody owns is edited under its own monitor only, and {@link #uwgOwnedBy} takes
+     * the same monitor, so an add that races the edit either sees the new value or makes it retry here.
+     *
+     * @return what the table held for {@code flag}
+     */
+    private @Nullable Object putCounted(final boolean groups, final Flag<?> flag, final @Nullable Object value) {
+        for (;;) {
+            final RegionManager manager = owner;
+            if (manager == null) {
+                final Object previous = put(groups, flag, value, null);
+                if (previous != MOVED) {
+                    return previous;
+                }
+                continue;
+            }
+            synchronized (manager) {
+                final Object previous = put(groups, flag, value, manager);
+                if (previous != MOVED) {
+                    final int change = presenceChange(previous != null, value != null);
+                    if (groups) {
+                        manager.flagEdited(this, -1, 0, change);
+                    } else {
+                        manager.flagEdited(this, flag.getIndex(), change, 0);
+                    }
+                    return previous;
+                }
+            }
         }
     }
+
+    /**
+     * What {@link #put} returns when the region changed hands before it could edit.
+     */
+    private static final Object MOVED = new Object();
 
     private static int presenceChange(final boolean before, final boolean after) {
         return before == after ? 0 : after ? 1 : -1;
@@ -338,8 +375,16 @@ public abstract class ProtectedRegion {
     /**
      * Sets {@code flag} to {@code value} in the flag table, or in the group table when {@code groups},
      * and returns what it held. {@code null} removes it. A flag already there keeps its key.
+     *
+     * @param expected the manager the caller believes owns this region, {@code null} for none
+     * @return what the table held, or {@link #MOVED} without editing when the owner is not {@code expected}
      */
-    private synchronized @Nullable Object put(final boolean groups, final Flag<?> flag, final @Nullable Object value) {
+    private synchronized @Nullable Object put(
+        final boolean groups, final Flag<?> flag, final @Nullable Object value, final @Nullable RegionManager expected
+    ) {
+        if (owner != expected) {
+            return MOVED;
+        }
         final Object[] table = groups ? flagGroups : flags;
         int at = -1;
         for (int i = 0; i < table.length; i += 2) {
@@ -376,7 +421,7 @@ public abstract class ProtectedRegion {
     /**
      * Internal: records which manager holds this region. Plugins should not call this.
      */
-    final void uwgOwnedBy(final @Nullable RegionManager manager) {
+    final synchronized void uwgOwnedBy(final @Nullable RegionManager manager) {
         this.owner = manager;
     }
 
@@ -450,15 +495,28 @@ public abstract class ProtectedRegion {
     }
 
     /**
-     * Restrict a flag to a subset of players. {@code null} or {@link RegionGroup#ALL} clears it.
+     * Restrict a flag to a subset of players. {@code null} clears it, and so does
+     * {@link RegionGroup#ALL} for every flag except {@code entry} and {@code exit}. Those two leave
+     * members out when unqualified, as in WorldGuard, so an explicit {@code ALL} is kept for them to
+     * mean members too.
+     *
+     * @param flag  the flag to qualify
+     * @param group the players its value applies to, or {@code null} to clear
      */
     public final void setFlagGroup(final Flag<?> flag, final @Nullable RegionGroup group) {
-        final boolean qualified = group != null && group != RegionGroup.ALL;
-        final Object previous = put(true, flag, qualified ? group : null);
-        final RegionManager manager = owner;
-        if (manager != null) {
-            manager.flagEdited(this, -1, 0, presenceChange(previous != null, qualified));
-        }
+        final boolean qualified = group != null && (group != RegionGroup.ALL || keepsExplicitAll(flag));
+        putCounted(true, flag, qualified ? group : null);
+    }
+
+    /**
+     * Whether {@code ALL} is stored as a qualifier for {@code flag} rather than clearing it.
+     *
+     * @param flag the flag being qualified
+     * @return true for the flags whose unqualified value does not apply to everyone
+     */
+    public static boolean keepsExplicitAll(final Flag<?> flag) {
+        return flag == com.tricrotism.uworldguard.flags.Flags.ENTRY
+            || flag == com.tricrotism.uworldguard.flags.Flags.EXIT;
     }
 
     /**
@@ -586,19 +644,13 @@ public abstract class ProtectedRegion {
     public final void copyStateFrom(final ProtectedRegion other) {
         // a redefine copies before its replacement is owned, so only a direct call on a held region
         // reports the keys it gained, which the flag counts need
-        final RegionManager manager = owner;
         final Object[] copiedFlags = other.flags;
         for (int i = 0; i < copiedFlags.length; i += 2) {
-            final Flag<?> flag = (Flag<?>) copiedFlags[i];
-            if (put(false, flag, copiedFlags[i + 1]) == null && manager != null) {
-                manager.flagEdited(this, flag.getIndex(), 1, 0);
-            }
+            putCounted(false, (Flag<?>) copiedFlags[i], copiedFlags[i + 1]);
         }
         final Object[] copiedGroups = other.flagGroups;
         for (int i = 0; i < copiedGroups.length; i += 2) {
-            if (put(true, (Flag<?>) copiedGroups[i], copiedGroups[i + 1]) == null && manager != null) {
-                manager.flagEdited(this, -1, 0, 1);
-            }
+            putCounted(true, (Flag<?>) copiedGroups[i], copiedGroups[i + 1]);
         }
         for (final Map.Entry<String, Object> entry : other.getUnresolvedFlags().entrySet()) {
             putUnresolvedFlag(entry.getKey(), entry.getValue());

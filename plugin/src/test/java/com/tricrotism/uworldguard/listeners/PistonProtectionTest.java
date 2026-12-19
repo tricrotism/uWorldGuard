@@ -10,7 +10,9 @@ import com.tricrotism.uworldguard.util.BlockVector3;
 import org.bukkit.Material;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
+import org.bukkit.block.data.Directional;
 import org.bukkit.event.block.BlockPistonExtendEvent;
+import org.bukkit.event.block.BlockPistonRetractEvent;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -51,7 +53,7 @@ class PistonProtectionTest {
         world = server.addSimpleWorld("world");
         container = new RegionContainerImpl(MockBukkit.createMockPlugin("uWorldGuard"), NO_STORE);
         container.loadAll();
-        listener = new PistonListener(container.createQuery());
+        listener = new PistonListener(container);
 
         redstoneRoom = claim("redstone-room", 0, 15);
         farm = claim("farm", 16, 31);
@@ -149,6 +151,46 @@ class PistonProtectionTest {
         redstoneRoom.setFlag(Flags.NONPLAYER_PROTECTION_DOMAINS, Set.of("pumpkins"));
 
         assertFalse(push());
+    }
+
+    /**
+     * A sticky piston at x=39 facing east, outside every region, pulls a block from x=41 (also
+     * outside) into x=40, which a one-block wall claim covers.
+     */
+    @Test
+    void aRetractCannotPullABlockIntoAClaim() {
+        final RegionManager manager = container.get(world);
+        assertNotNull(manager);
+        manager.addRegion(new ProtectedCuboidRegion("wall",
+            BlockVector3.at(40, 0, 0), BlockVector3.at(40, 255, 31)));
+        final Block piston = world.getBlockAt(39, 64, 10);
+        piston.setType(Material.STICKY_PISTON);
+        final Directional data = (Directional) piston.getBlockData();
+        data.setFacing(BlockFace.EAST);
+        piston.setBlockData(data);
+        final Block pulled = world.getBlockAt(41, 64, 10);
+        pulled.setType(Material.STONE);
+
+        final BlockPistonRetractEvent event =
+            new BlockPistonRetractEvent(piston, List.of(pulled), BlockFace.WEST);
+        listener.onRetract(event);
+
+        assertTrue(event.isCancelled(), "the pulled block would land inside the wall");
+    }
+
+    @Test
+    void aRetractOutsideEveryClaimStillWorks() {
+        final Block piston = world.getBlockAt(100, 64, 10);
+        piston.setType(Material.STICKY_PISTON);
+        final Directional data = (Directional) piston.getBlockData();
+        data.setFacing(BlockFace.EAST);
+        piston.setBlockData(data);
+
+        final BlockPistonRetractEvent event = new BlockPistonRetractEvent(
+            piston, List.of(world.getBlockAt(102, 64, 10)), BlockFace.WEST);
+        listener.onRetract(event);
+
+        assertFalse(event.isCancelled());
     }
 
     @Test

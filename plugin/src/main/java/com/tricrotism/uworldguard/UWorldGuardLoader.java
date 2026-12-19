@@ -18,10 +18,6 @@ public class UWorldGuardLoader implements PluginLoader {
             "central", "default", MavenLibraryResolver.MAVEN_CENTRAL_DEFAULT_MIRROR).build());
 
         resolver.addDependency(new Dependency(
-            new DefaultArtifact("org.incendo:cloud-paper:2.0.1"), null));
-        resolver.addDependency(new Dependency(
-            new DefaultArtifact("org.incendo:cloud-annotations:2.0.0"), null));
-        resolver.addDependency(new Dependency(
             new DefaultArtifact("org.xerial:sqlite-jdbc:3.47.1.0"), null));
 
         classpathBuilder.addLibrary(resolver);

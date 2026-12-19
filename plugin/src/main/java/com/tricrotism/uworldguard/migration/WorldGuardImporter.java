@@ -124,6 +124,11 @@ public final class WorldGuardImporter {
             readDomain(sec.getConfigurationSection("owners"), region.getOwners(), id, "owner", warnings);
             readDomain(sec.getConfigurationSection("members"), region.getMembers(), id, "member", warnings);
             readFlags(sec.getConfigurationSection("flags"), region, worldName, unmapped, groupQualifiers, warnings);
+            if (region instanceof GlobalProtectedRegion
+                && (!region.getMembers().isEmpty() || !region.getOwners().isEmpty())) {
+                warnings.add("region '" + region.getId() + "' has members or owners, so building outside"
+                    + " every region in " + worldName + " is limited to them, as in WorldGuard");
+            }
             manager.addRegion(region);
             imported++;
 
@@ -267,7 +272,8 @@ public final class WorldGuardImporter {
      *
      * <p>Where uWorldGuard splits a WorldGuard flag in two, the stored value goes to both halves.
      * {@code block-trampling} becomes {@code crop-trample} and {@code egg-trample}, so the imported
-     * region protects everything the original did.
+     * region protects everything the original did. A {@code spawn} with no group of its own gets
+     * WorldGuard's implied {@code members} group.
      */
     private static void readFlags(
         final @Nullable ConfigurationSection sec, final ProtectedRegion region, final String worldName,
@@ -302,8 +308,18 @@ public final class WorldGuardImporter {
             for (final Flag<?> companion : WgFlagNames.companions(key)) {
                 applyFlag(region, companion, sec.get(key), worldName, warnings);
             }
+            if (MEMBER_DEFAULT.contains(key) && !sec.contains(key + "-group")
+                && region.getFlag(flag) != null && region.getExplicitFlagGroup(flag) == null) {
+                region.setFlagGroup(flag, RegionGroup.MEMBERS);
+            }
         }
     }
+
+    /**
+     * WorldGuard flags whose unqualified value applies to members only. uWorldGuard's counterpart
+     * applies to everyone unless told otherwise, so the import writes the group WorldGuard implied.
+     */
+    private static final Set<String> MEMBER_DEFAULT = Set.of("spawn");
 
     /**
      * Resolves a WorldGuard flag name to ours, directly then through {@link WgFlagNames}.
