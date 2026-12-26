@@ -319,7 +319,7 @@ building one (26.x). Player-built golems are outside `mob-spawning` by design.
 
 `exp-drops` covers XP from mobs, ores and other blocks, furnaces, XP bottles, fishing and breeding.
 
-`mob-spawning` is a blanket toggle over *natural* spawns. `deny-spawn` is a list of entity types
+`mob-spawning` is a blanket toggle over *natural* spawns, including the endermite from a pearl and the chick from a thrown egg. `deny-spawn` is a list of entity types
 that may never appear, whatever put them there (spawn egg, spawner or another plugin):
 `/wg flag spawn deny-spawn CREEPER,minecraft:phantom`.
 
