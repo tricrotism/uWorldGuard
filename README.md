@@ -115,6 +115,10 @@ until you say otherwise.
 Bypass never survives a session. It turns itself off when you log out, and revoking the node takes
 effect immediately even if the player is already armed.
 
+To skip the command, also grant `uworldguard.bypass.auto`. Bypass is then armed each time the player joins, and
+the `bypass-auto` message in `messages.yml` tells them so. `/wg bypass` still turns it off for the rest of the session.
+The node is **off by default, including for operators**, and does nothing without `uworldguard.bypass`.
+
 ### Commands
 
 Every command works as `/uworldguard`, `/uwg`, `/worldguard`, `/wg`, `/region`, `/regions`, or `/rg`. Use whichever you
@@ -189,9 +193,10 @@ Flags such as `-w <world>` go after the other arguments: `/wg flag spawn pvp den
 | `uworldguard.blacklist.notify` | See blacklist `notify` announcements              |
 | `uworldguard.debug`            | `debug`                                           |
 | `uworldguard.bypass`           | Ignore region protection. **Default: off**        |
+| `uworldguard.bypass.auto`      | Turn bypass on when you join. **Default: off**    |
 
-Every node except `uworldguard.bypass` defaults to operators. Commands you lack permission for
-don't appear in tab-completion.
+Every node except `uworldguard.bypass` and `uworldguard.bypass.auto` defaults to operators. Commands
+you lack permission for don't appear in tab-completion.
 
 `/wg debug` is for working out why something was refused. While it is on, each refusal tells you which flag did it and
 why: the region that set it to deny (naming the parent when the value is inherited), or that the flag is unset and you

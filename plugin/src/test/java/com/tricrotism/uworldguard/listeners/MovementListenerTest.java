@@ -14,13 +14,16 @@ import com.tricrotism.uworldguard.text.ChatTags;
 import com.tricrotism.uworldguard.text.MessageService;
 import com.tricrotism.uworldguard.util.BlockVector3;
 import io.papermc.paper.event.entity.EntityMoveEvent;
+import net.kyori.adventure.text.Component;
 import org.bukkit.Location;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Boat;
 import org.bukkit.entity.Pig;
+import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerMoveEvent;
+import org.bukkit.permissions.PermissionAttachment;
 import org.bukkit.plugin.RegisteredListener;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -200,6 +203,42 @@ class MovementListenerTest {
             movement.refresh(player);
             server.getScheduler().performTicks(1);
             assertFalse(player.getAllowFlight(), "disarming it takes flight away again in place");
+        } finally {
+            Bypass.clear(player.getUniqueId());
+        }
+    }
+
+    @Test
+    void joiningWithTheAutoNodeArmsBypass() {
+        player.addAttachment(plugin, Bypass.NODE, true);
+        player.addAttachment(plugin, Bypass.AUTO_NODE, true);
+        register();
+
+        try {
+            server.getPluginManager().callEvent(new PlayerJoinEvent(player, Component.empty()));
+            assertTrue(Bypass.has(player));
+
+            assertFalse(Bypass.toggle(player), "the command still turns an automatic bypass off");
+            assertFalse(Bypass.has(player));
+        } finally {
+            Bypass.clear(player.getUniqueId());
+        }
+    }
+
+    @Test
+    void joiningWithOnlyOneOfTheNodesLeavesBypassOff() {
+        final PermissionAttachment held = player.addAttachment(plugin, Bypass.NODE, true);
+        register();
+
+        try {
+            server.getPluginManager().callEvent(new PlayerJoinEvent(player, Component.empty()));
+            assertFalse(Bypass.has(player), "without the auto node, bypass waits for the command");
+
+            held.setPermission(Bypass.NODE, false);
+            held.setPermission(Bypass.AUTO_NODE, true);
+            server.getPluginManager().callEvent(new PlayerJoinEvent(player, Component.empty()));
+            held.setPermission(Bypass.NODE, true);
+            assertFalse(Bypass.has(player), "the auto node alone arms nothing to be unlocked later");
         } finally {
             Bypass.clear(player.getUniqueId());
         }
