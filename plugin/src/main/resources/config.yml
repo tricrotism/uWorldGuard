@@ -151,6 +151,10 @@ regions:
     # false: give-effects last 15 seconds and are refreshed while the player stays inside, so they
     #        wear off on their own if anything goes wrong.
     infinite-effects: false
+    # true:  a player whose bypass is armed at login by uworldguard.bypass.auto stays where they
+    #        logged out, even in a region with join-location.
+    # false: join-location moves them like everyone else.
+    bypass-join-location: false
 
 # Version uWorldGuard reports to other plugins. Some plugins (BetonQuest, PvPManager, ...) only hook
 # into WorldGuard 7+, so by default uWorldGuard reports the WorldGuard version it emulates.

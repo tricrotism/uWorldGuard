@@ -105,6 +105,7 @@ public final class MovementListener implements Listener {
      * Polls between containment sweeps, chosen so a sweep lands roughly once a second.
      */
     private volatile int sweepEvery;
+    private volatile boolean bypassJoinLocation;
     private final PlayerTickService ticks;
 
     public MovementListener(
@@ -120,6 +121,7 @@ public final class MovementListener implements Listener {
         this.chatTags = chatTags;
         this.restores = restores;
         this.ticks = ticks;
+        this.bypassJoinLocation = settings.bypassJoinLocation();
         readSettings(settings);
     }
 
@@ -304,8 +306,11 @@ public final class MovementListener implements Listener {
      * mode are dropped: in EVENT mode they go stale immediately, and on the way back into TASK mode a
      * stale position would be judged as a crossing the player never made. A reload that keeps the
      * mode and interval leaves the running polls and their positions alone.
+     *
+     * <p>{@code regions.bypass-join-location} is picked up on every reload.
      */
     public void applySettings(final Settings settings) {
+        bypassJoinLocation = settings.bypassJoinLocation();
         if ((settings.movementMode() == Settings.MovementMode.TASK) == taskMode
             && settings.movementTaskTicks() == taskTicks) {
             return;
@@ -1327,6 +1332,9 @@ public final class MovementListener implements Listener {
      * On login, teleports the player out if they log in where the join-location flag is set, and
      * hides the newcomer from anyone currently inside a hide-players region so the late join does not
      * leak into their view. Both run on the relevant player's own scheduler for Folia safety.
+     *
+     * <p>With {@code regions.bypass-join-location} on, a player whose bypass was armed at login is not
+     * teleported.
      */
     @EventHandler
     public void onJoin(final PlayerJoinEvent event) {
@@ -1345,6 +1353,9 @@ public final class MovementListener implements Listener {
             }
         }
 
+        if (bypassJoinLocation && Bypass.has(joiner)) {
+            return;
+        }
         final String raw = query.queryValue(joiner, Flags.JOIN_LOCATION);
         if (raw != null && !raw.isBlank()) {
             final Location target = Locations.parse(messages.expand(joiner, raw));

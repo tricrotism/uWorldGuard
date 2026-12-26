@@ -119,6 +119,9 @@ To skip the command every time you join, also grant `uworldguard.bypass.auto`. I
 login and tells you it did. `/wg bypass` still turns it off for that session. Like `uworldguard.bypass`,
 it is off by default, including for operators, so it has to be granted explicitly.
 
+`join-location` still moves these players when they log in. Set `regions.bypass-join-location: true` in
+`config.yml` to leave them where they logged out.
+
 ### Commands
 
 Every command works as `/uworldguard`, `/uwg`, `/worldguard`, `/wg`, `/region`, `/regions`, or `/rg`. Use whichever you

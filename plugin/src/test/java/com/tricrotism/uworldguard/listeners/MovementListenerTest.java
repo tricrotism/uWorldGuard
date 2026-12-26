@@ -13,6 +13,7 @@ import com.tricrotism.uworldguard.storage.RegionStore;
 import com.tricrotism.uworldguard.text.ChatTags;
 import com.tricrotism.uworldguard.text.MessageService;
 import com.tricrotism.uworldguard.util.BlockVector3;
+import io.papermc.paper.entity.TeleportFlag;
 import io.papermc.paper.event.entity.EntityMoveEvent;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Location;
@@ -23,6 +24,8 @@ import org.bukkit.entity.Boat;
 import org.bukkit.entity.Pig;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerMoveEvent;
+import org.bukkit.event.player.PlayerTeleportEvent;
+import org.bukkit.permissions.PermissionAttachment;
 import org.bukkit.plugin.RegisteredListener;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -36,6 +39,8 @@ import org.mockbukkit.mockbukkit.world.WorldMock;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -209,6 +214,59 @@ class MovementListenerTest {
     void bypassAloneDoesNotArmAtLogin() {
         assertFalse(bypassAfterJoin(Bypass.NODE));
         assertNull(player.nextComponentMessage());
+    }
+
+    /**
+     * MockBukkit has no {@code teleportAsync}, and a test that reaches it is skipped, not failed.
+     */
+    private static final class AsyncTeleportPlayer extends PlayerMock {
+
+        private AsyncTeleportPlayer(final ServerMock server) {
+            super(server, "joiner", UUID.randomUUID());
+        }
+
+        @Override
+        public CompletableFuture<Boolean> teleportAsync(
+            final Location target, final PlayerTeleportEvent.TeleportCause cause, final TeleportFlag... flags
+        ) {
+            setLocation(target);
+            return CompletableFuture.completedFuture(true);
+        }
+    }
+
+    private double xAfterJoiningInAJoinLocationRegion(final MovementListener movement, final PlayerMock joiner) {
+        joiner.setLocation(new Location(world, 10.5, 64, 10.5));
+        final PlayerJoinEvent join = new PlayerJoinEvent(joiner, Component.empty());
+        try {
+            movement.onJoinAutoBypass(join);
+            movement.onJoin(join);
+            server.getScheduler().performTicks(2);
+            return joiner.getLocation().getX();
+        } finally {
+            Bypass.clear(joiner.getUniqueId());
+        }
+    }
+
+    @Test
+    void joinLocationSkipsAutoBypassOnlyWhenTheSettingIsOn() {
+        spawn().setFlag(Flags.JOIN_LOCATION, "world,200.5,64,200.5");
+        final MovementListener movement = listener(new Settings());
+        final YamlConfiguration config = new YamlConfiguration();
+        config.set("regions.bypass-join-location", true);
+        final Settings skipping = new Settings();
+        skipping.load(config);
+
+        final PlayerMock joiner = new AsyncTeleportPlayer(server);
+        server.addPlayer(joiner);
+        joiner.addAttachment(plugin, Bypass.NODE, true);
+        final PermissionAttachment auto = joiner.addAttachment(plugin, Bypass.AUTO_NODE, true);
+        assertEquals(200.5, xAfterJoiningInAJoinLocationRegion(movement, joiner), "off by default");
+
+        movement.applySettings(skipping);
+        assertEquals(10.5, xAfterJoiningInAJoinLocationRegion(movement, joiner), "a reload turns it on");
+
+        auto.setPermission(Bypass.AUTO_NODE, false);
+        assertEquals(200.5, xAfterJoiningInAJoinLocationRegion(movement, joiner), "nobody else is skipped");
     }
 
     @Test
