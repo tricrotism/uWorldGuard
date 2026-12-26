@@ -15,9 +15,11 @@ import java.util.concurrent.ConcurrentHashMap;
  * quietly stops protecting against whoever happens to hold the node — you are an ordinary player until
  * you say otherwise, and the state is visible because you had to ask for it.
  *
- * <p>Armed state is deliberately not persisted: {@link #clear} drops it on quit, so a session always
- * begins with protection applying. Losing the node while armed also takes effect immediately, since
- * the permission is re-checked on every call rather than captured at toggle time.
+ * <p>Armed state is deliberately not persisted: {@link #clear} drops it on quit, so a session begins
+ * with protection applying. The one exception is {@value #AUTO_NODE}, which must be granted on its
+ * own, defaults to nobody, and arms the bypass at login with a message saying so. Losing the node
+ * while armed also takes effect immediately, since the permission is re-checked on every call rather
+ * than captured at toggle time.
  *
  * <p>Static like {@link EventGate}, and for the same reason: it is consulted from three dozen places
  * across every listener, and threading a service through each of their constructors to carry one
@@ -28,6 +30,11 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class Bypass {
 
     public static final String NODE = "uworldguard.bypass";
+
+    /**
+     * Arms the bypass at login for a player who also holds {@link #NODE}.
+     */
+    public static final String AUTO_NODE = "uworldguard.bypass.auto";
 
     /**
      * Holders who have armed their bypass. Absence means "off", so the default is that protection
@@ -53,6 +60,19 @@ public final class Bypass {
             return false;
         }
         armed.add(uuid);
+        return true;
+    }
+
+    /**
+     * Arms the bypass of a player holding both {@link #NODE} and {@link #AUTO_NODE}, for login.
+     *
+     * @return {@code true} when it armed
+     */
+    public static boolean armOnJoin(final Player player) {
+        if (!player.hasPermission(AUTO_NODE) || !player.hasPermission(NODE)) {
+            return false;
+        }
+        armed.add(player.getUniqueId());
         return true;
     }
 

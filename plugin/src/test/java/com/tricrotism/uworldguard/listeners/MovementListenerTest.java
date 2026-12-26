@@ -14,12 +14,14 @@ import com.tricrotism.uworldguard.text.ChatTags;
 import com.tricrotism.uworldguard.text.MessageService;
 import com.tricrotism.uworldguard.util.BlockVector3;
 import io.papermc.paper.event.entity.EntityMoveEvent;
+import net.kyori.adventure.text.Component;
 import org.bukkit.Location;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Boat;
 import org.bukkit.entity.Pig;
+import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerMoveEvent;
 import org.bukkit.plugin.RegisteredListener;
 import org.junit.jupiter.api.AfterEach;
@@ -177,6 +179,36 @@ class MovementListenerTest {
         } finally {
             Bypass.clear(player.getUniqueId());
         }
+    }
+
+    private boolean bypassAfterJoin(final String... nodes) {
+        for (final String node : nodes) {
+            player.addAttachment(plugin, node, true);
+        }
+        try {
+            listener(new Settings()).onJoinAutoBypass(new PlayerJoinEvent(player, Component.empty()));
+            return Bypass.has(player);
+        } finally {
+            Bypass.clear(player.getUniqueId());
+        }
+    }
+
+    @Test
+    void autoBypassArmsAtLoginAndSaysSo() {
+        assertTrue(bypassAfterJoin(Bypass.NODE, Bypass.AUTO_NODE));
+        assertNotNull(player.nextComponentMessage(), "the player is told bypass is on");
+    }
+
+    @Test
+    void autoBypassAloneDoesNotArm() {
+        assertFalse(bypassAfterJoin(Bypass.AUTO_NODE));
+        assertNull(player.nextComponentMessage());
+    }
+
+    @Test
+    void bypassAloneDoesNotArmAtLogin() {
+        assertFalse(bypassAfterJoin(Bypass.NODE));
+        assertNull(player.nextComponentMessage());
     }
 
     @Test
