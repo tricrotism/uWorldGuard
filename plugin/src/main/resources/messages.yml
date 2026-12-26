@@ -21,6 +21,8 @@ messages:
     exit-denied: "<red>You cannot leave this area."
     # player-count-limit refused entry. <count> is how many are inside, <limit> the cap.
     region-full: "<red>This area is full (<count>/<limit>)."
+    # Sent on join to players whose bypass was turned on by uworldguard.bypass.auto.
+    bypass-auto: "<green>Bypass on, region protections no longer apply to you. Run <aqua>/uwg bypass</aqua> to turn it off."
     # Sent to staff with uworldguard.notify for regions using notify-enter / notify-leave.
     notify-enter: "<gray>[<aqua>uWG</aqua>] <white><player></white> entered <aqua><region>"
     notify-leave: "<gray>[<aqua>uWG</aqua>] <white><player></white> left <aqua><region>"

@@ -15,9 +15,13 @@ import java.util.concurrent.ConcurrentHashMap;
  * quietly stops protecting against whoever happens to hold the node — you are an ordinary player until
  * you say otherwise, and the state is visible because you had to ask for it.
  *
+ * <p>{@code uworldguard.bypass.auto} asks once and for all: a player holding it alongside
+ * {@code uworldguard.bypass} is armed on join, and told so.
+ *
  * <p>Armed state is deliberately not persisted: {@link #clear} drops it on quit, so a session always
- * begins with protection applying. Losing the node while armed also takes effect immediately, since
- * the permission is re-checked on every call rather than captured at toggle time.
+ * begins with protection applying unless {@link #armOnJoin} arms it. Losing the node while armed also
+ * takes effect immediately, since the permission is re-checked on every call rather than captured at
+ * toggle time.
  *
  * <p>Static like {@link EventGate}, and for the same reason: it is consulted from three dozen places
  * across every listener, and threading a service through each of their constructors to carry one
@@ -28,6 +32,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class Bypass {
 
     public static final String NODE = "uworldguard.bypass";
+    public static final String AUTO_NODE = "uworldguard.bypass.auto";
 
     /**
      * Holders who have armed their bypass. Absence means "off", so the default is that protection
@@ -54,6 +59,14 @@ public final class Bypass {
         }
         armed.add(uuid);
         return true;
+    }
+
+    /**
+     * Arms the bypass of a joining player who holds both nodes, and returns whether it did. The auto
+     * node alone arms nothing, so being granted {@link #NODE} later cannot switch bypass on unasked.
+     */
+    public static boolean armOnJoin(final Player player) {
+        return player.hasPermission(AUTO_NODE) && player.hasPermission(NODE) && armed.add(player.getUniqueId());
     }
 
     /**

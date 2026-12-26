@@ -1314,11 +1314,16 @@ public final class MovementListener implements Listener {
      * On login, teleports the player out if they log in where the join-location flag is set, and
      * hides the newcomer from anyone currently inside a hide-players region so the late join does not
      * leak into their view. Both run on the relevant player's own scheduler for Folia safety.
+     *
+     * <p>Automatic bypass is armed first, so everything after it already sees the player as bypassing.
      */
     @EventHandler
     public void onJoin(final PlayerJoinEvent event) {
         final Player joiner = event.getPlayer();
 
+        if (Bypass.armOnJoin(joiner)) {
+            messages.send(joiner, "bypass-auto");
+        }
         replayPendingRestore(joiner);
         if (SessionDispatch.ACTIVE) {
             SessionDispatch.initialize(joiner);
