@@ -222,6 +222,17 @@ class CrossBorderDamageTest {
     }
 
     @Test
+    void aThrownEggsChickRespectsMobSpawning() {
+        safe.setFlag(Flags.MOB_SPAWNING, State.DENY);
+        final CreatureSpawnEvent chick = new CreatureSpawnEvent(
+            place(new ChickenMock(server, UUID.randomUUID()), SAFE), CreatureSpawnEvent.SpawnReason.EGG);
+
+        entities.onSpawn(chick);
+
+        assertTrue(chick.isCancelled(), "a thrown egg landing in the region does not hatch a chick");
+    }
+
+    @Test
     void aSkeletonsArrowRespectsMobDamage() {
         safe.setFlag(Flags.MOB_DAMAGE, State.DENY);
         final ArrowMock arrow = place(new ArrowMock(server, UUID.randomUUID()), ARENA);

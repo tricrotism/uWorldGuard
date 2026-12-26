@@ -909,7 +909,7 @@ public final class EntityListener implements Listener {
     private static boolean isNaturalSpawn(final CreatureSpawnEvent.SpawnReason reason) {
         return switch (reason) {
             case NATURAL, SPAWNER, TRIAL_SPAWNER, REINFORCEMENTS, PATROL, RAID, JOCKEY, MOUNT,
-                 VILLAGE_INVASION, TRAP, ENDER_PEARL -> true;
+                 VILLAGE_INVASION, TRAP, ENDER_PEARL, EGG -> true;
             default -> false;
         };
     }
