@@ -904,7 +904,8 @@ public final class EntityListener implements Listener {
 
     /**
      * Spawns {@code mob-spawning} governs: mobs the world brings in, not ones a player places or
-     * breeds. A pearl's endermite counts, since nobody chose to spawn it.
+     * breeds. A pearl's endermite and a thrown egg's chick count, since both are side effects of a
+     * thrown item.
      */
     private static boolean isNaturalSpawn(final CreatureSpawnEvent.SpawnReason reason) {
         return switch (reason) {
