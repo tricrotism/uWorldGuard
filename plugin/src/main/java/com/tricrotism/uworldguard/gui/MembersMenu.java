@@ -130,7 +130,7 @@ public final class MembersMenu {
                         ? "<!i><gray>Owners can build and manage the region"
                         : "<!i><gray>Members can build in the region"),
                     Messages.format("<!i><dark_gray>Click, then type a player name")))
-            .addClickHandler((item, click) -> promptAdd(click.player(), owner))
+            .addClickHandler(MenuItems.once((item, click) -> promptAdd(click.player(), owner)))
             .build();
     }
 

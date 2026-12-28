@@ -80,7 +80,7 @@ public final class SettingsMenu {
                                         ? "<disabled>" : value)),
                             Messages.format("<!i><dark_gray>Click to edit (chat)"));
                 })
-                .addClickHandler((item, click) -> promptMessage(click.player(), key))
+                .addClickHandler(MenuItems.once((item, click) -> promptMessage(click.player(), key)))
                 .build());
         }
         return items;
@@ -110,7 +110,7 @@ public final class SettingsMenu {
                     Messages.format("<!i><gray>Seconds: <white><seconds>",
                         Placeholder.unparsed("seconds", Long.toString(messages.cooldownSeconds()))),
                     Messages.format("<!i><dark_gray>Click to edit (chat)")))
-            .addClickHandler((item, click) -> promptCooldown(click.player()))
+            .addClickHandler(MenuItems.once((item, click) -> promptCooldown(click.player())))
             .build();
     }
 
