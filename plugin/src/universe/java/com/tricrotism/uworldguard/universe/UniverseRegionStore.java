@@ -439,6 +439,7 @@ public final class UniverseRegionStore implements RegionStore, RegionLifecycleLi
 
     @Override
     public void unload(final String worldName) {
+        legacy.unload(worldName);
         managers.remove(worldName);
         final WorldIndex index = indexes.remove(worldName);
         if (index != null) {
@@ -448,6 +449,11 @@ public final class UniverseRegionStore implements RegionStore, RegionLifecycleLi
         inFlight.keySet().removeIf(key -> key.startsWith(prefix));
         lastSaved.keySet().removeIf(key -> key.startsWith(prefix));
         unsavableIds.removeIf(key -> key.startsWith(prefix));
+    }
+
+    @Override
+    public void startupDone() {
+        legacy.startupDone();
     }
 
     @Override

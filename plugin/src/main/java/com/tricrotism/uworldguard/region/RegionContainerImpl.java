@@ -124,7 +124,10 @@ public final class RegionContainerImpl implements RegionContainer {
      * {@link #load}, which loads in place too until the server's first tick.
      */
     public void loadAll() {
-        plugin.getServer().getGlobalRegionScheduler().run(plugin, _ -> starting = false);
+        plugin.getServer().getGlobalRegionScheduler().run(plugin, _ -> {
+            starting = false;
+            plugin.getServer().getAsyncScheduler().runNow(plugin, _ -> store.startupDone());
+        });
         for (final World world : Bukkit.getWorlds()) {
             final RegionManager manager = new RegionManager();
             final String name = world.getName();
