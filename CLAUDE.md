@@ -23,7 +23,7 @@ Bias toward caution over speed. Use judgment on trivial tasks.
 
 Test servers and builds are the expensive part of working here. Run every check the change needs, but don't pay twice for the same answer.
 
-- **Scope tests while iterating** (`./gradlew :plugin:test --tests '*MovementListenerTest'`), then run `./gradlew build` once at the end.
+- **Scope tests while iterating** (`./gradlew :plugin:test --tests '*MovementListenerTest'`), then run `./gradlew build` once at the end. Both print a `Tests: … run, … failed, … skipped` line, so don't parse the result files.
 - **Let Gradle reuse work.** No `clean`, `--rerun-tasks` or `--no-build-cache` unless you suspect the cache. Results are shared between worktrees.
 - **At most two Gradle builds at once.**
 - **Send independent lookups together.** Reads, searches and git queries that don't depend on each other go in one turn.
