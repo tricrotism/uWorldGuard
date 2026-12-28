@@ -1,11 +1,11 @@
 plugins {
     id("java-library")
-    alias(libs.plugins.paperweight.userdev)
     alias(libs.plugins.vanniktech.publish)
 }
 
 repositories {
     mavenCentral()
+    maven("https://repo.papermc.io/repository/maven-public/")
 }
 
 // Region lookup benchmarks. Never part of the build: run them with `gradlew :api:jmh`, and pass
@@ -17,7 +17,7 @@ val jmh: SourceSet = sourceSets.create("jmh") {
 
 dependencies {
     // Paper API only (no NMS) — provides org.bukkit.* and the jspecify annotations.
-    paperweight.paperDevBundle(libs.versions.paper.api.get())
+    compileOnly(libs.paper.api)
 
     "jmhImplementation"(libs.jmh.core)
     "jmhAnnotationProcessor"(libs.jmh.generator)

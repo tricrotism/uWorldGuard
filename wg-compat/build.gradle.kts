@@ -1,15 +1,15 @@
 plugins {
     id("java-library")
-    alias(libs.plugins.paperweight.userdev)
 }
 
 repositories {
     mavenCentral()
+    maven("https://repo.papermc.io/repository/maven-public/")
     maven("https://maven.enginehub.org/repo/")
 }
 
 dependencies {
-    paperweight.paperDevBundle(libs.versions.paper.api.get())
+    compileOnly(libs.paper.api)
 
     implementation(project(":api"))
 
