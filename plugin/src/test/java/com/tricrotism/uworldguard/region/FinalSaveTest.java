@@ -188,16 +188,21 @@ class FinalSaveTest {
         store.failures.put("spawn", 2);
         final World spawn = server.getWorld("spawn");
         container.unload(spawn);
-        seconds(1);
+        untilAsked(1);
         container.load(spawn);
-        for (int tries = 2; tries <= 3; tries++) {
+        for (int calls = 2; calls <= 3; calls++) {
+            Thread.sleep(50);
             assertEquals(List.of("spawn"), container.retryLocked((_, _) -> {}));
-            seconds(1);
+            server.getScheduler().performTicks(2);
+            for (int i = 0; i < 500 && store.order.size() < 4 + calls; i++) {
+                Thread.sleep(10);
+            }
+            assertTrue(store.order.size() >= 4 + calls, "tried without the clock moving on");
         }
-        seconds(1);
+        untilAsked(4);
+        seconds(600);
 
         assertFalse(container.get(spawn).isLocked());
-        seconds(600);
         assertEquals(List.of("failed spawn", "failed spawn", "saved spawn", "load spawn"),
             store.order.subList(4, store.order.size()));
     }
