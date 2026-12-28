@@ -31,6 +31,7 @@ public final class YamlRegionStore implements RegionStore {
     private static final String FIRST_LINE =
         "# uWorldGuard regions. Keep the last line of this file, it shows that nothing is missing.";
     private static final String LAST_LINE = "# end of regions";
+    private static final String NO_REGIONS = "regions: {}\n";
     private static final Logger LOG = Logger.getLogger("uWorldGuard");
 
     private final File regionsDir;
@@ -66,7 +67,8 @@ public final class YamlRegionStore implements RegionStore {
         if (end < 0) {
             throw new IOException("the file has lost its end, as its last line should be '" + LAST_LINE + "'");
         }
-        final String document = text.substring(start, end);
+        final String between = text.substring(start, end);
+        final String document = holdsNoRegions(between) ? NO_REGIONS : between;
         serializer.fromYaml(holdsOnlyComments(text, end) ? document : withWhatIsBelow(worldName, text, document), manager);
     }
 
@@ -103,6 +105,20 @@ public final class YamlRegionStore implements RegionStore {
     private static int nextLine(final String text, final int from) {
         final int end = text.indexOf('\n', from);
         return end < 0 ? text.length() : end + 1;
+    }
+
+    /**
+     * Whether an admin has taken every region out, leaving at most an empty {@code regions:}. Only asked
+     * about a complete file, as one that lost its end can look the same.
+     */
+    private static boolean holdsNoRegions(final String document) {
+        for (int start = 0; start < document.length(); start = nextLine(document, start)) {
+            final String line = document.substring(start, nextLine(document, start)).stripTrailing();
+            if (!line.isBlank() && line.stripLeading().charAt(0) != '#' && !line.matches("regions:(\\s+#.*)?")) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static boolean holdsOnlyComments(final String text, final int from) {
