@@ -3,6 +3,7 @@ package com.tricrotism.uworldguard.region;
 import com.tricrotism.uworldguard.domain.Association;
 import com.tricrotism.uworldguard.domain.DefaultDomain;
 import com.tricrotism.uworldguard.flags.Flag;
+import com.tricrotism.uworldguard.flags.Flags;
 import com.tricrotism.uworldguard.flags.RegionGroup;
 import com.tricrotism.uworldguard.util.BlockVector3;
 import org.bukkit.Bukkit;
@@ -12,6 +13,7 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * A named, protected region. Shape-agnostic: subclasses define geometry via
@@ -54,6 +56,14 @@ public abstract class ProtectedRegion {
      * cost of the feature.
      */
     private volatile @Nullable Map<String, Object> unresolvedFlags;
+
+    /**
+     * Edits so far, in any world or none, that could change which regions {@code chunk-unload} is set
+     * on or inherited by. One count for all of them, as a region can inherit from a parent another
+     * world holds, or none does. Raised after the edit is visible, so a reader that takes the count
+     * before it looks at the regions sees either the edit or a new count next time.
+     */
+    private static final AtomicLong CHUNK_UNLOAD_EDITS = new AtomicLong();
 
     /**
      * Longest id accepted by {@link #isValidId}. Long enough for any descriptive name, short enough
@@ -197,6 +207,27 @@ public abstract class ProtectedRegion {
                 parent.children++;
             }
             this.parent = parent;
+            chunkUnloadEdited(previous, parent);
+        }
+    }
+
+    /**
+     * Internal: how many edits could have changed which regions {@code chunk-unload} applies to.
+     * While it stands still, no region has gained, lost or changed that flag, its own or inherited,
+     * and none with it has come or gone. Plugins should not call this.
+     */
+    public static long uwgChunkUnloadEdits() {
+        return CHUNK_UNLOAD_EDITS.get();
+    }
+
+    /**
+     * Counts an edit that swapped {@code gone} for {@code added}, as a parent or in a world, if either
+     * has {@code chunk-unload}. Called once the edit is visible.
+     */
+    static void chunkUnloadEdited(final @Nullable ProtectedRegion gone, final @Nullable ProtectedRegion added) {
+        if (gone != null && gone.getFlag(Flags.CHUNK_UNLOAD) != null
+            || added != null && added.getFlag(Flags.CHUNK_UNLOAD) != null) {
+            CHUNK_UNLOAD_EDITS.incrementAndGet();
         }
     }
 
@@ -414,6 +445,9 @@ public abstract class ProtectedRegion {
             flagGroups = out;
         } else {
             flags = out;
+            if (flag.equals(Flags.CHUNK_UNLOAD)) {
+                CHUNK_UNLOAD_EDITS.incrementAndGet();
+            }
         }
         return previous;
     }
