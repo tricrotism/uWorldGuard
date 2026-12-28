@@ -94,7 +94,7 @@ public final class RegionMenu {
                 return Item.builder()
                     .setItemProvider(_ -> summary(region).addLoreLines(Component.empty(),
                         Messages.format("<!i><dark_gray>Click to manage")))
-                    .addClickHandler((_, click) -> openRegion(click.player(), region))
+                    .addClickHandler(MenuItems.once((_, click) -> openRegion(click.player(), region)))
                     .build();
             }
 
@@ -150,7 +150,7 @@ public final class RegionMenu {
                     Messages.format("<!i><gray>Showing: <white><query>", Placeholder.unparsed("query", search)),
                     Messages.format("<!i><dark_gray>Left-click <gray>new search"),
                     Messages.format("<!i><dark_gray>Right-click <gray>show all regions")}))
-            .addClickHandler((_, click) -> {
+            .addClickHandler(MenuItems.once((_, click) -> {
                 if (click.clickType().isRightClick()) {
                     search = "";
                     page = 0;
@@ -164,7 +164,7 @@ public final class RegionMenu {
                         page = 0;
                         open(click.player());
                     }, () -> open(click.player()));
-            })
+            }))
             .build();
     }
 
@@ -205,8 +205,8 @@ public final class RegionMenu {
                     Messages.format("<!i><gray>What players can and can't do here"),
                     Messages.format("<!i><gray><white><count></white> set",
                         Placeholder.unparsed("count", Integer.toString(region.getFlags().size())))))
-            .addClickHandler((_, click) ->
-                new FlagMenu(world, manager, region, chatInput, viewer -> openRegion(viewer, region)).open(click.player()))
+            .addClickHandler(MenuItems.once((_, click) ->
+                new FlagMenu(world, manager, region, chatInput, viewer -> openRegion(viewer, region)).open(click.player())))
             .build();
     }
 
@@ -219,8 +219,8 @@ public final class RegionMenu {
                     Messages.format("<!i><gray><white><owners></white> owners, <white><members></white> members",
                         Placeholder.unparsed("owners", Integer.toString(region.getOwners().size())),
                         Placeholder.unparsed("members", Integer.toString(region.getMembers().size())))))
-            .addClickHandler((_, click) -> new MembersMenu(plugin, world, manager, region, chatInput,
-                viewer -> openRegion(viewer, region)).open(click.player()))
+            .addClickHandler(MenuItems.once((_, click) -> new MembersMenu(plugin, world, manager, region, chatInput,
+                viewer -> openRegion(viewer, region)).open(click.player())))
             .build();
     }
 
@@ -233,12 +233,12 @@ public final class RegionMenu {
                     Messages.format("<!i><gray>Where regions overlap, the higher"),
                     Messages.format("<!i><gray>priority's flags win"),
                     Messages.format("<!i><dark_gray>Click to change")))
-            .addClickHandler((_, click) -> promptPriority(click.player(), region))
+            .addClickHandler(MenuItems.once((_, click) -> promptPriority(click.player(), region)))
             .build();
     }
 
     private void promptPriority(final Player player, final ProtectedRegion region) {
-        if (MenuItems.denied(player, MenuItems.PRIORITY)) {
+        if (MenuItems.denied(player, MenuItems.PRIORITY, world, manager)) {
             return;
         }
         MenuItems.prompt(player, chatInput,
@@ -246,7 +246,7 @@ public final class RegionMenu {
                 Placeholder.unparsed("id", region.getId())),
             Integer.toString(region.getPriority()),
             raw -> {
-                if (MenuItems.denied(player, MenuItems.PRIORITY)) {
+                if (MenuItems.denied(player, MenuItems.PRIORITY, world, manager)) {
                     return;
                 }
                 try {
@@ -267,13 +267,13 @@ public final class RegionMenu {
             .setItemProvider(new ItemBuilder(Material.ENDER_PEARL)
                 .setName(Messages.format("<!i><yellow>Teleport here"))
                 .addLoreLines(Messages.format("<!i><gray>To the top of the region's centre")))
-            .addClickHandler((_, click) -> {
-                if (MenuItems.denied(click.player(), MenuItems.TELEPORT)) {
+            .addClickHandler(MenuItems.once((_, click) -> {
+                if (MenuItems.denied(click.player(), MenuItems.TELEPORT, world, manager)) {
                     return;
                 }
                 click.player().closeInventory();
                 teleport(click.player(), region);
-            })
+            }))
             .build();
     }
 
@@ -284,7 +284,7 @@ public final class RegionMenu {
                 Messages.format("<!i><gray>Removes the region and all its flags"),
                 Messages.format("<!i><dark_gray>Click twice to delete")),
             player -> {
-                if (MenuItems.denied(player, MenuItems.REMOVE)) {
+                if (MenuItems.denied(player, MenuItems.REMOVE, world, manager)) {
                     return;
                 }
                 // Removal goes by id, so a stale menu must not delete a region recreated under it.
@@ -335,12 +335,12 @@ public final class RegionMenu {
                 .addLoreLines(
                     Messages.format("<!i><gray>A box from your current selection"),
                     Messages.format("<!i><dark_gray>Click, then type a name")))
-            .addClickHandler((_, click) -> promptCreate(click.player()))
+            .addClickHandler(MenuItems.once((_, click) -> promptCreate(click.player())))
             .build();
     }
 
     private void promptCreate(final Player player) {
-        if (MenuItems.denied(player, MenuItems.DEFINE)) {
+        if (MenuItems.denied(player, MenuItems.DEFINE, world, manager)) {
             return;
         }
         final Selection sel = selection.getSelection(player);
@@ -356,7 +356,7 @@ public final class RegionMenu {
         MenuItems.prompt(player, chatInput,
             Messages.format("<gray>Type a name for the new region. Letters, numbers, <white>_</white> and <white>-</white>."),
             null, name -> {
-                if (MenuItems.denied(player, MenuItems.DEFINE)) {
+                if (MenuItems.denied(player, MenuItems.DEFINE, world, manager)) {
                     return;
                 }
                 final @Nullable ProtectedRegion created = create(player, name.trim(), sel);

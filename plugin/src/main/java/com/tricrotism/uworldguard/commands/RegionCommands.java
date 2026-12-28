@@ -150,12 +150,6 @@ public final class RegionCommands {
     private static final List<String> STARTERS = List.of("/uwg define <id>", "/uwg here", "/uwg menu");
 
     /**
-     * Marks a member or owner argument as a permission group rather than a player, matching what
-     * WorldGuard accepts: {@code /uwg addmember spawn g:staff}.
-     */
-    private static final String GROUP_PREFIX = "g:";
-
-    /**
      * Gap left between regions renumbered by {@code /uwg priority a>b}. Wide enough that slotting one
      * region between two of them afterwards is a plain number, not another reorder.
      */
@@ -1479,8 +1473,9 @@ public final class RegionCommands {
         final RegionMembershipChangeEvent.Role role =
             owner ? RegionMembershipChangeEvent.Role.OWNER : RegionMembershipChangeEvent.Role.MEMBER;
 
-        if (playerName.regionMatches(true, 0, GROUP_PREFIX, 0, GROUP_PREFIX.length())) {
-            group(sender, editor, region, playerName.substring(GROUP_PREFIX.length()), role, add);
+        final String groupName = RegionEditorImpl.groupName(playerName);
+        if (groupName != null) {
+            group(sender, editor, region, groupName, role, add);
             return;
         }
 
@@ -1489,6 +1484,15 @@ public final class RegionCommands {
             if (add && !target.isOnline() && !target.hasPlayedBefore()) {
                 error(sender, "No player named <aqua><player></aqua> has played here.",
                     Placeholder.unparsed("player", playerName));
+                return;
+            }
+            final RegionManager current = managerIn(sender, editor.world());
+            if (current == null) {
+                return;
+            }
+            if (current != editor.manager()) {
+                error(sender, "The regions of <aqua><world></aqua> were loaded again meanwhile, so nothing was changed."
+                    + " Run the command again.", Placeholder.unparsed("world", editor.world().getName()));
                 return;
             }
             final UUID uuid = target.getUniqueId();
@@ -1875,9 +1879,7 @@ public final class RegionCommands {
             return null;
         }
         if (regionManager.isLocked()) {
-            error(sender, "<aqua><world></aqua> is locked, because its regions are not loaded. They cannot be shown or"
-                    + " changed until they are. The console says why, and <aqua>/uwg reload</aqua> tries again.",
-                Placeholder.unparsed("world", world.getName()));
+            error(sender, Messages.WORLD_LOCKED, Placeholder.unparsed("world", world.getName()));
             return null;
         }
         return regionManager;

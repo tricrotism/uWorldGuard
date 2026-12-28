@@ -47,5 +47,6 @@ public final class ChatInputListener implements Listener {
     @EventHandler
     public void onQuit(final PlayerQuitEvent event) {
         service.cancel(event.getPlayer().getUniqueId());
+        MenuItems.forget(event.getPlayer().getUniqueId());
     }
 }
