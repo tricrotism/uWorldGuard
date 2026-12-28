@@ -61,6 +61,23 @@ class CompatClaimOverlapTest {
     }
 
     @Test
+    void noLandIsFreeInALockedWorld() {
+        final com.tricrotism.uworldguard.region.RegionManager locked =
+            com.tricrotism.uworldguard.region.RegionManager.uwgLocked("This world");
+        final RegionManager stoodIn = RegionAdapters.manager(locked, "locked");
+
+        for (final int width : new int[]{1, 10, 41, 5000}) {
+            final ProtectedRegion claim = box("claim", 9000, -9000, width);
+
+            assertEquals(1, stoodIn.getApplicableRegions(claim).size(), "width " + width);
+            assertTrue(stoodIn.overlapsUnownedRegion(claim, player), "width " + width);
+            assertThrows(IllegalStateException.class, () -> stoodIn.addRegion(claim));
+        }
+        assertThrows(IllegalStateException.class, () -> stoodIn.removeRegion("__locked__"));
+        assertEquals(2, locked.size());
+    }
+
+    @Test
     void onlyTheSameInstanceIsLeftOut() {
         final ProtectedCuboidRegion plot = box("plot", 0, 0, 41);
         compat.addRegion(plot);
