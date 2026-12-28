@@ -133,14 +133,32 @@ public final class ReopeningRegionStore implements RegionStore {
             return "opening it failed with " + failure.getClass().getSimpleName();
         }
         final String state = sql.getSQLState() == null ? "" : sql.getSQLState();
-        if (sql.getMessage() != null && sql.getMessage().startsWith("No suitable driver")) {
-            return "there is no database driver for the address in storage.sql.url, so it is probably misspelled";
+        final String message = sql.getMessage() == null ? "" : sql.getMessage();
+        if (message.startsWith("No suitable driver")) {
+            return message.contains("jdbc:mariadb:")
+                ? "storage.sql.url has to start with jdbc:mysql: for MariaDB too, as the server only has that driver"
+                : "there is no database driver for the address in storage.sql.url, so it is probably misspelled";
         }
         if (state.startsWith("28")) {
             return "the database refused the user name or password in storage.sql";
         }
-        if (sql.getErrorCode() == UNKNOWN_DATABASE) {
-            return "the database named in storage.sql.url does not exist on that server";
+        if (message.startsWith("Public Key Retrieval")) {
+            return "the database only sends its key for the password over an encrypted connection. Take useSSL=false"
+                + " out of storage.sql.url or add allowPublicKeyRetrieval=true to it";
+        }
+        switch (sql.getErrorCode()) {
+            case UNKNOWN_DATABASE -> {
+                return "the database named in storage.sql.url does not exist on that server";
+            }
+            case TOO_MANY_CONNECTIONS, TOO_MANY_USER_CONNECTIONS -> {
+                return "the database has too many connections open and takes no more. Close some or raise"
+                    + " max_connections there";
+            }
+            case NO_DATABASE_ACCESS, NO_TABLE_ACCESS, NO_COLUMN_ACCESS, NO_PRIVILEGE -> {
+                return "the user in storage.sql lacks a permission in that database. It needs SELECT, INSERT, UPDATE,"
+                    + " DELETE, CREATE and ALTER";
+            }
+            default -> {}
         }
         if (state.startsWith("08")) {
             return "the database does not answer at the address in storage.sql.url";
@@ -150,9 +168,15 @@ public final class ReopeningRegionStore implements RegionStore {
     }
 
     /**
-     * MySQL's and MariaDB's error for a database that does not exist.
+     * Error numbers MySQL and MariaDB share.
      */
     private static final int UNKNOWN_DATABASE = 1049;
+    private static final int TOO_MANY_CONNECTIONS = 1040;
+    private static final int TOO_MANY_USER_CONNECTIONS = 1203;
+    private static final int NO_DATABASE_ACCESS = 1044;
+    private static final int NO_TABLE_ACCESS = 1142;
+    private static final int NO_COLUMN_ACCESS = 1143;
+    private static final int NO_PRIVILEGE = 1227;
 
     @Override
     public void load(final String worldName, final RegionManager manager) throws Exception {
@@ -162,6 +186,11 @@ public final class ReopeningRegionStore implements RegionStore {
     @Override
     public void save(final String worldName, final RegionManager manager) throws Exception {
         store().save(worldName, manager);
+    }
+
+    @Override
+    public void saveIfChanged(final String worldName, final RegionManager manager) throws Exception {
+        store().saveIfChanged(worldName, manager);
     }
 
     @Override

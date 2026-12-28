@@ -11,7 +11,15 @@ import org.bukkit.configuration.InvalidConfigurationException;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
+import org.yaml.snakeyaml.LoaderOptions;
+import org.yaml.snakeyaml.Yaml;
+import org.yaml.snakeyaml.events.CollectionEndEvent;
+import org.yaml.snakeyaml.events.CollectionStartEvent;
+import org.yaml.snakeyaml.events.Event;
+import org.yaml.snakeyaml.events.NodeEvent;
+import org.yaml.snakeyaml.events.ScalarEvent;
 
+import java.io.StringReader;
 import java.util.*;
 import java.util.function.Function;
 import java.util.logging.Logger;
@@ -418,7 +426,6 @@ public final class RegionSerializer {
         if (root == null) {
             throw new InvalidConfigurationException("it is empty or has no 'regions:' section");
         }
-        refuseCutOff(text);
         refuseEmptyRegion(text);
 
         final Load load = new Load(manager);
@@ -510,32 +517,64 @@ public final class RegionSerializer {
     }
 
     /**
-     * A document that stops right after a key has lost what belonged under it. Bukkit leaves such a key
-     * out without a word, a region's name included.
+     * A region's name with nothing under it, which Bukkit leaves out without a word, so the next save
+     * would drop the region. An explicit {@code null} is taken as meant.
+     *
+     * <p>The parser decides, as a line that looks like an empty name can be part of a text or a comment.
+     * It reads the document a second time, so that only happens when some line does look like one.
      */
-    private static void refuseCutOff(final String text) throws InvalidConfigurationException {
-        int end = text.length();
-        while (end > 0 && Character.isWhitespace(text.charAt(end - 1))) {
-            end--;
-        }
-        if (end > 0 && text.charAt(end - 1) == ':') {
-            throw new InvalidConfigurationException("it stops after '"
-                + text.substring(text.lastIndexOf('\n', end - 1) + 1, end).strip() + "' with nothing under it");
+    private static void refuseEmptyRegion(final String text) throws InvalidConfigurationException {
+        final String empty = mayHoldEmptyName(text) ? emptyRegion(text) : null;
+        if (empty != null) {
+            throw new InvalidConfigurationException("region '" + empty
+                + "' has nothing under its name. Restore it, or delete that line if the region is not wanted");
         }
     }
 
     /**
-     * A region's name with nothing under it, which Bukkit leaves out as well, so the next save would
-     * drop the region. Reads the text, as the parsed document no longer shows it.
-     *
-     * <p>In a document written as an indented block, a line at the first region's indent is always a
-     * region's name, since everything belonging to a region is indented deeper. Any other way of writing
-     * it is left alone.
+     * Goes through the document's events rather than its nodes, which would hold it in memory twice. A
+     * scalar, an alias or the end of a collection completes one node, and in a mapping those are a key
+     * and its value in turn.
      */
-    private static void refuseEmptyRegion(final String text) throws InvalidConfigurationException {
-        int regionIndent = -1;
-        boolean inside = false;
-        String empty = null;
+    private static @Nullable String emptyRegion(final String text) {
+        final LoaderOptions options = new LoaderOptions();
+        options.setCodePointLimit(Integer.MAX_VALUE);
+        int depth = 0;
+        String section = null;
+        String region = null;
+        for (final Event event : new Yaml(options).parse(new StringReader(text))) {
+            if (event instanceof CollectionStartEvent) {
+                depth++;
+                continue;
+            }
+            if (event instanceof CollectionEndEvent) {
+                depth--;
+            } else if (!(event instanceof NodeEvent)) {
+                continue;
+            }
+            final ScalarEvent scalar = event instanceof final ScalarEvent s ? s : null;
+            final String value = scalar == null ? "" : scalar.getValue();
+            if (depth == 1) {
+                section = section == null ? value : null;
+            } else if (depth == 2 && "regions".equals(section)) {
+                if (region == null) {
+                    region = value;
+                    continue;
+                }
+                if (scalar != null && scalar.isPlain() && value.isEmpty()) {
+                    return region;
+                }
+                region = null;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Whether a line that is a name alone is followed by nothing indented deeper and no list.
+     */
+    private static boolean mayHoldEmptyName(final String text) {
+        int nameIndent = -1;
         for (int start = 0, end; start < text.length(); start = end + 1) {
             end = text.indexOf('\n', start);
             if (end < 0) {
@@ -549,29 +588,12 @@ public final class RegionSerializer {
                 continue;
             }
             final int indent = first - start;
-            if (indent == 0) {
-                if (empty != null) {
-                    break;
-                }
-                inside = text.startsWith("regions:", start) && endsInName(text, start, end);
-                regionIndent = -1;
-                continue;
+            if (indent <= nameIndent && text.charAt(first) != '-') {
+                return true;
             }
-            if (!inside) {
-                continue;
-            }
-            if (regionIndent < 0) {
-                regionIndent = indent;
-            }
-            if (empty != null && indent <= regionIndent && text.charAt(first) != '-') {
-                break;
-            }
-            empty = indent == regionIndent && endsInName(text, first, end) ? text.substring(first, end).strip() : null;
+            nameIndent = endsInName(text, first, end) ? indent : -1;
         }
-        if (empty != null) {
-            throw new InvalidConfigurationException("region '" + empty.substring(0, empty.indexOf(':'))
-                + "' has nothing under its name. Restore it, or delete that line if the region is not wanted");
-        }
+        return nameIndent >= 0;
     }
 
     /**
