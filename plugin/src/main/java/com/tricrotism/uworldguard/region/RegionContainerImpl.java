@@ -55,9 +55,10 @@ public final class RegionContainerImpl implements RegionContainer {
      * Worlds whose async populate is still in flight. The publish at the end of {@link #load} claims
      * its entry, so a world unloaded while its regions were being read is never published: without
      * it {@link #unload} had nothing to remove yet and the task afterwards put a manager for a world
-     * that is gone into the map, where it stayed for the session.
+     * that is gone into the map, where it stayed for the session. The populate takes the world from here
+     * and does not hold it itself, since it can wait for a failing save long after an unload.
      */
-    private final Set<UUID> loading = ConcurrentHashMap.newKeySet();
+    private final Map<UUID, World> loading = new ConcurrentHashMap<>();
     /**
      * Held across each change to {@link #loading} and {@link #loaded} and the republish after it. The
      * async populate and the global-thread unload otherwise interleave, and an unload landing between
@@ -246,7 +247,7 @@ public final class RegionContainerImpl implements RegionContainer {
         final RegionManager manager = new RegionManager();
         final String name = world.getName();
         final UUID uid = world.getUID();
-        loading.add(uid);
+        loading.put(uid, world);
         final Runnable populate = () -> {
             try {
                 synchronized (storeLock(name)) {
@@ -262,18 +263,20 @@ public final class RegionContainerImpl implements RegionContainer {
                 manager.addRegion(new GlobalProtectedRegion());
             }
             manager.clearDirty();
+            final World present;
             synchronized (publishLock) {
-                if (!loading.remove(uid)) {
+                present = loading.remove(uid);
+                if (present == null) {
                     return;
                 }
                 // index only records the manager in memory, so it is safe under the lock
                 manager.uwgUseIndex(store.index(name, manager));
-                loaded.put(uid, new Loaded(world, name, manager));
+                loaded.put(uid, new Loaded(present, name, manager));
                 republishManagers();
             }
             FlagLifecycle.resolvePending(manager);
             warnAboutUnenforcedGroups(name, manager);
-            Bukkit.getPluginManager().callEvent(new RegionsLoadedEvent(world, manager));
+            Bukkit.getPluginManager().callEvent(new RegionsLoadedEvent(present, manager));
         };
         final UnloadSave unloadSave = unloadSaves.get(name);
         if (unloadSave != null) {
