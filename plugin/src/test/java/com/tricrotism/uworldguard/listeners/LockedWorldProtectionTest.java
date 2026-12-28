@@ -326,6 +326,42 @@ class LockedWorldProtectionTest {
         }));
     }
 
+    private void onlyTheLockdown() {
+        HandlerList.unregisterAll(plugin);
+        new LockdownListener(plugin).register();
+    }
+
+    /**
+     * After a start that failed the lockdown stands alone, in every world, whatever its regions are.
+     */
+    @TestFactory
+    Stream<DynamicTest> theLockdownRefusesAllOfItOnItsOwn() {
+        onlyTheLockdown();
+        return harm().entrySet().stream().map(entry -> DynamicTest.dynamicTest(entry.getKey(), () ->
+            assertTrue(refused(entry.getValue().apply(open)), "got through the lockdown")));
+    }
+
+    @Test
+    void theLockdownLeavesPlayersFreeToGoAndStaffWithBypassToWork() {
+        onlyTheLockdown();
+        assertEquals(0, blastsLeft(open, Creeper.class));
+        assertEquals(0, blastsLeft(open, null));
+        assertFalse(refused(new PlayerTeleportEvent(playerIn(open), at(open), at(locked),
+            PlayerTeleportEvent.TeleportCause.ENDER_PEARL)));
+        assertFalse(refused(new PlayerMoveEvent(player, at(open), at(open).add(1, 0, 0))));
+        assertFalse(refused(new PlayerCommandPreprocessEvent(player, "/spawn")));
+        assertFalse(refused(hit(spawn(open, Zombie.class), player)), "monsters may be fought");
+        assertFalse(refused(new EntityChangeBlockEvent(spawn(open, FallingBlock.class), block(open, Material.AIR),
+            Material.SAND.createBlockData())), "a falling block lands");
+
+        player.addAttachment(plugin, Bypass.NODE, true);
+        assertTrue(Bypass.toggle(player));
+        for (final String action : List.of("break a block", "place a block", "open a chest", "hit a cow",
+            "empty a lava bucket", "break an item frame", "place an armor stand", "break a boat", "light a fire")) {
+            assertFalse(refused(harm().get(action).apply(open)), action);
+        }
+    }
+
     private int blastsLeft(final WorldMock world, final Class<? extends Entity> source) {
         final List<Block> blocks = new ArrayList<>();
         for (int x = 0; x < 6; x++) {

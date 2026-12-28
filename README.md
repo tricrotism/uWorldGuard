@@ -519,6 +519,9 @@ uWorldGuard tries again after 10 seconds and then less and less often, up to eve
 `/wg reload` tries at once, and the world unlocks without a restart. A world with no stored regions at all is a new one,
 and is open as usual.
 
+If uWorldGuard itself fails while starting, every world is locked in the same way until the server is restarted, and the
+console shows the error. `/wg reload` can't undo that.
+
 A region file ends with `# end of regions`. If its first line is there and that last line isn't, the file was cut off
 and the world is locked, so keep both when you edit it by hand.
 

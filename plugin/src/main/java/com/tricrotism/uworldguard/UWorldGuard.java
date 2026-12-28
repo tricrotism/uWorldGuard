@@ -31,7 +31,9 @@ import com.tricrotism.uworldguard.wgcompat.WgCompatBridge;
 import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
 import org.bstats.MetricsBase;
 import org.bukkit.entity.Player;
+import org.bukkit.event.HandlerList;
 import org.bukkit.plugin.Plugin;
+import org.bukkit.plugin.RegisteredListener;
 import org.bukkit.plugin.ServicePriority;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
@@ -43,7 +45,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.logging.Level;
 
 @NullMarked
-public final class UWorldGuard extends com.sk89q.worldguard.bukkit.WorldGuardPlugin {
+public class UWorldGuard extends com.sk89q.worldguard.bukkit.WorldGuardPlugin {
 
     private @Nullable RegionContainerImpl container;
     private @Nullable Settings settings;
@@ -63,13 +65,23 @@ public final class UWorldGuard extends com.sk89q.worldguard.bukkit.WorldGuardPlu
     private @Nullable BlacklistService blacklist;
     private @Nullable SafezoneListener safezone;
     private @Nullable BuildProtectionListener buildProtection;
+    /**
+     * What {@link #prepareWorldGuardCompat} answered, or {@code null} before it has run.
+     */
+    private @Nullable Boolean worldGuardCompat;
+    private volatile boolean lockedUntilRestart;
 
     /**
      * Re-reads {@code config.yml} and applies everything that can change at runtime, movement mode,
      * autosave cadence, safezone isolation and ghost-climb included. The storage backend, the
      * selection wand, the update check and the compatibility layer are still bound at enable.
+     *
+     * <p>Does nothing after a start that failed, as it would start parts again that were taken down.
      */
     public void reloadSettings() {
+        if (lockedUntilRestart) {
+            return;
+        }
         reloadConfig();
         final Settings current = this.settings;
         if (current != null) {
@@ -161,8 +173,123 @@ public final class UWorldGuard extends com.sk89q.worldguard.bukkit.WorldGuardPlu
         ReportedVersion.publish(this, getConfig().getString("compatibility.report-version", ""), getLogger());
     }
 
+    /**
+     * Never throws. Paper disables a plugin whose enable throws, and without its listeners every world
+     * would be open to everyone, so a start that fails locks them instead. The few parts that protect
+     * nothing go through {@link #startOptional} and only cost themselves.
+     */
     @Override
     public void onEnable() {
+        try {
+            enable();
+        } catch (final Exception | Error e) {
+            lockEveryWorld(e);
+        }
+    }
+
+    /**
+     * Whether starting failed. The plugin then only refuses harm, in every world, until the server is
+     * restarted.
+     */
+    public boolean lockedUntilRestart() {
+        return lockedUntilRestart;
+    }
+
+    /**
+     * Takes down whatever {@link #enable} had put up and refuses everything harmful in every world. The
+     * lockdown comes first, so there is no moment without protection, and every other step may fail
+     * without costing it.
+     */
+    private void lockEveryWorld(final Throwable cause) {
+        lockedUntilRestart = true;
+        final LockdownListener lockdown = new LockdownListener(this);
+        lockdown.register();
+        getLogger().log(Level.SEVERE, "uWorldGuard could not start, so every world is LOCKED until the server is"
+            + " restarted: nobody can build, break, open containers, use blocks or fight each other, except staff"
+            + " with bypass on. Players can still move, leave and talk. Nothing is saved, so the stored regions stay"
+            + " as they are. What to do: fix what the error below names and restart. The error is "
+            + cause.getClass().getSimpleName() + ": " + cause.getMessage(), cause);
+        final RegionContainerImpl started = this.container;
+        if (started != null) {
+            started.lockUntilRestart();
+        }
+        attempt(() -> {
+            for (final RegisteredListener registered : HandlerList.getRegisteredListeners(this)) {
+                if (registered.getListener() != lockdown) {
+                    HandlerList.unregisterAll(registered.getListener());
+                }
+            }
+        });
+        releaseRuntime();
+        attempt(() -> getServer().getAsyncScheduler().cancelTasks(this));
+        attempt(() -> getServer().getGlobalRegionScheduler().cancelTasks(this));
+        attempt(this::lockTheApi);
+    }
+
+    /**
+     * Gives plugins that ask uWorldGuard, or WorldGuard through it, a container that refuses in every
+     * world. With nothing bound most of them would take the answer for a yes.
+     */
+    private void lockTheApi() {
+        final RegionContainerImpl regions = this.container != null ? this.container
+            : new RegionContainerImpl(this, new YamlRegionStore(getDataFolder()));
+        regions.lockUntilRestart();
+        this.container = regions;
+        UWorldGuardApi.bind(regions);
+        UWorldGuardApi.bindBypass(Bypass::has);
+        attempt(() -> {
+            getServer().getServicesManager().unregisterAll(this);
+            getServer().getServicesManager().register(RegionContainer.class, regions, this, ServicePriority.Normal);
+        });
+        attempt(() -> {
+            if (worldGuardCompat == null) {
+                worldGuardCompat = prepareWorldGuardCompat();
+            }
+            if (worldGuardCompat) {
+                activateWorldGuardCompat(regions);
+            }
+        });
+        attempt(() -> {
+            if (getServer().getPluginManager().getPlugin("WorldEdit") != null) {
+                final WorldEditFlagGuard guard = new WorldEditFlagGuard(regions);
+                guard.register();
+                this.worldEditGuard = guard;
+            }
+        });
+    }
+
+    /**
+     * Runs one step of a teardown, so that one that throws does not cost the ones after it.
+     */
+    private void attempt(final Runnable step) {
+        attempt(Level.SEVERE, "Error while shutting down a part of uWorldGuard.", step);
+    }
+
+    private void attempt(final Level level, final String failed, final Runnable step) {
+        try {
+            step.run();
+        } catch (final RuntimeException | Error e) {
+            getLogger().log(level, failed, e);
+        }
+    }
+
+    /**
+     * Runs a step of {@link #enable} the server is just as safe without: it has no part in protection, in
+     * loading or saving regions, or in what staff need to repair them. Any other step has to throw, which
+     * locks every world.
+     *
+     * @param missing what does not work without it
+     */
+    private void startOptional(final String missing, final Runnable step) {
+        attempt(Level.WARNING, "uWorldGuard has started and protects as usual, but " + missing, step);
+    }
+
+    private void expireMessages() {
+        this.messageExpiryTask = getServer().getAsyncScheduler().runAtFixedRate(this,
+            _ -> Messages.expire(), Messages.EXPIRE_MINUTES, Messages.EXPIRE_MINUTES, TimeUnit.MINUTES);
+    }
+
+    private void enable() {
         InvUI.getInstance().setPlugin(this);
         saveDefaultConfig();
         final List<String> addedSettings =
@@ -185,13 +312,14 @@ public final class UWorldGuard extends com.sk89q.worldguard.bukkit.WorldGuardPlu
         InteractionWhitelist.load(getConfig(), getLogger());
         final boolean swapped = HotSwap.reclaimProvidedNames(this, getLogger());
         final boolean worldGuardCompat = prepareWorldGuardCompat();
+        this.worldGuardCompat = worldGuardCompat;
 
         final RegionStore store = createStore(settings);
         this.store = store;
 
         final RegionContainerImpl regionContainer = new RegionContainerImpl(this, store);
-        regionContainer.loadAll();
         this.container = regionContainer;
+        regionContainer.loadAll();
         final FlagLifecycle flagLifecycle = new FlagLifecycle(this, regionContainer);
         flagLifecycle.install();
         this.flagLifecycle = flagLifecycle;
@@ -291,16 +419,16 @@ public final class UWorldGuard extends com.sk89q.worldguard.bukkit.WorldGuardPlu
         }
 
         scheduleAutoSave(settings);
-        this.messageExpiryTask = getServer().getAsyncScheduler().runAtFixedRate(this,
-            _ -> Messages.expire(), Messages.EXPIRE_MINUTES, Messages.EXPIRE_MINUTES, TimeUnit.MINUTES);
+        startOptional("messages it has shown stay in memory until a restart.", this::expireMessages);
 
         if (settings.updateCheck()) {
-            new UpdateChecker(this).start();
+            startOptional("it does not check for updates.", () -> new UpdateChecker(this).start());
         }
 
         // bStats | https://bstats.org/plugin/bukkit/uWorldGuard/32190
-        this.metrics = BStats.start(this, 32190);
-        HotSwap.reloadDependents(this, swapped, getLogger());
+        startOptional("it sends no bStats statistics.", () -> this.metrics = BStats.start(this, 32190));
+        startOptional("the plugins that use it could not be reloaded after the swap. Reload them or restart.",
+            () -> HotSwap.reloadDependents(this, swapped, getLogger()));
     }
 
     /**
@@ -456,11 +584,7 @@ public final class UWorldGuard extends com.sk89q.worldguard.bukkit.WorldGuardPlu
                 getLogger().log(Level.SEVERE, "Error while disabling the plugins that use uWorldGuard.", e);
             }
         }
-        try {
-            releaseRuntime();
-        } catch (final RuntimeException | LinkageError e) {
-            getLogger().log(Level.SEVERE, "Error while shutting down; saving regions anyway.", e);
-        }
+        releaseRuntime();
         // Outside releaseRuntime so a throw there cannot skip it. The file is deleted at boot, so a
         // missed write loses every owed game-mode, speed and flight restore.
         final PendingRestores owed = this.restores;
@@ -476,62 +600,78 @@ public final class UWorldGuard extends com.sk89q.worldguard.bukkit.WorldGuardPlu
         if (container != null && current != null) {
             container.saveAllBlocking(current.unloadSaveWaitSeconds(), current.shutdownSaveLimitSeconds());
         }
+        container = null;
         if (store != null) {
             store.close();
             store = null;
         }
     }
 
+    /**
+     * Stops every part that was started, in dependency order, from any point a start can have reached.
+     * Each step runs whatever became of the one before it, and running it all again does nothing.
+     */
     private void releaseRuntime() {
-        cancelAutoSave();
+        attempt(this::cancelAutoSave);
         final ScheduledTask messageExpiry = this.messageExpiryTask;
+        this.messageExpiryTask = null;
         if (messageExpiry != null) {
-            messageExpiry.cancel();
-            this.messageExpiryTask = null;
+            attempt(messageExpiry::cancel);
         }
-        if (playerTick != null) {
-            playerTick.stop();
-            playerTick = null;
+        final PlayerTickService ticks = this.playerTick;
+        this.playerTick = null;
+        if (ticks != null) {
+            attempt(ticks::stop);
         }
-        if (chunkUnload != null) {
-            chunkUnload.stop();
-            chunkUnload = null;
+        final ChunkUnloadService chunks = this.chunkUnload;
+        this.chunkUnload = null;
+        if (chunks != null) {
+            attempt(chunks::stop);
         }
-        if (restores != null) {
-            restores.stop();
+        final PendingRestores owed = this.restores;
+        if (owed != null) {
+            attempt(owed::stop);
         }
-        if (blacklist != null) {
-            blacklist.stop();
-            blacklist = null;
+        final BlacklistService list = this.blacklist;
+        this.blacklist = null;
+        if (list != null) {
+            attempt(list::stop);
         }
-        if (movement != null) {
-            movement.stop();
+        final MovementListener moves = this.movement;
+        this.movement = null;
+        if (moves != null) {
+            attempt(moves::stop);
         }
-        if (flagLifecycle != null) {
-            flagLifecycle.uninstall();
-            flagLifecycle = null;
+        final FlagLifecycle flags = this.flagLifecycle;
+        this.flagLifecycle = null;
+        if (flags != null) {
+            attempt(flags::uninstall);
         }
-        SessionDispatch.shutdown();
-        WgCompatBridge.unbind();
+        attempt(SessionDispatch::shutdown);
+        attempt(WgCompatBridge::unbind);
         UWorldGuardApi.bind(null);
         UWorldGuardApi.bindBypass(null);
-        if (movement != null) {
-            movement.shutdown();
+        if (moves != null) {
+            attempt(moves::shutdown);
         }
-        if (worldEditGuard != null) {
-            worldEditGuard.unregister();
-            worldEditGuard = null;
+        final WorldEditFlagGuard guard = this.worldEditGuard;
+        this.worldEditGuard = null;
+        if (guard != null) {
+            attempt(guard::unregister);
         }
-        if (collision != null) {
-            collision.shutdown();
+        final CollisionService collisions = this.collision;
+        this.collision = null;
+        if (collisions != null) {
+            attempt(collisions::shutdown);
         }
         if (packetsInstalled) {
             packetsInstalled = false;
-            PacketSink.uninstall();
+            attempt(PacketSink::uninstall);
         }
-        if (metrics != null) {
-            metrics.shutdown();
-            metrics = null;
+        final MetricsBase running = this.metrics;
+        this.metrics = null;
+        if (running != null) {
+            attempt(running::shutdown);
         }
     }
 }
