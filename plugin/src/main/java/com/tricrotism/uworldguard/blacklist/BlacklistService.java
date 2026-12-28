@@ -21,6 +21,7 @@ import org.jspecify.annotations.Nullable;
 import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.logging.Logger;
 
 /**
@@ -45,10 +46,15 @@ public final class BlacklistService {
      */
     private static final long REPEAT_WINDOW_MILLIS = 3000L;
     /**
-     * Size at which expired repeat records are swept. Entries only live for the window, so the map
-     * holds the causes of the last few seconds, and this bounds it against a dispenser farm.
+     * Size from which a new report sweeps out expired records.
      */
     private static final int REPEAT_SWEEP_SIZE = 1024;
+    /**
+     * Least time between two sweeps, since each walks the whole map and a dispenser farm reports
+     * thousands of causes per window. Under load the map holds the causes of the last window plus
+     * this long.
+     */
+    private static final long REPEAT_SWEEP_INTERVAL_MILLIS = 1000L;
 
     private record Repeat(Object cause, Rule rule) {}
 
@@ -56,6 +62,7 @@ public final class BlacklistService {
     private final MessageService messages;
     private final BlacklistLog log;
     private final Map<Repeat, Long> lastReported = new ConcurrentHashMap<>();
+    private final AtomicLong lastSweep = new AtomicLong();
     private volatile @Nullable Blacklist global;
     private volatile Map<String, Blacklist> byWorld = Map.of();
     private volatile boolean notifies;
@@ -164,7 +171,7 @@ public final class BlacklistService {
             return true;
         }
         final Object cause = player != null ? player.getUniqueId() : world.getName() + " " + x + " " + y + " " + z;
-        final boolean repeating = !silent && repeating(cause, rule);
+        final boolean repeating = !silent && repeating(cause, rule, System.currentTimeMillis());
         boolean allowed = true;
         for (final Entry entry : entries) {
             if ((player == null || !entry.ignores(player))
@@ -233,16 +240,20 @@ public final class BlacklistService {
     }
 
     /**
-     * Whether {@code cause} did the same thing within the window. Records it when not.
+     * Whether {@code cause} did the same thing within the window before {@code now}, in epoch
+     * milliseconds. Records it when not.
      */
-    private boolean repeating(final Object cause, final Rule rule) {
-        final long now = System.currentTimeMillis();
+    boolean repeating(final Object cause, final Rule rule, final long now) {
         final Repeat key = new Repeat(cause, rule);
         final Long last = lastReported.get(key);
         if (last != null && now - last < REPEAT_WINDOW_MILLIS) {
             return true;
         }
-        if (lastReported.size() >= REPEAT_SWEEP_SIZE) {
+        final long swept = lastSweep.get();
+        // abs, so a clock set back does not stop the sweeps until it catches up
+        if (Math.abs(now - swept) >= REPEAT_SWEEP_INTERVAL_MILLIS
+            && lastReported.size() >= REPEAT_SWEEP_SIZE
+            && lastSweep.compareAndSet(swept, now)) {
             lastReported.values().removeIf(time -> now - time >= REPEAT_WINDOW_MILLIS);
         }
         lastReported.put(key, now);

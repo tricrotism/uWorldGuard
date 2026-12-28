@@ -576,13 +576,11 @@ public final class RegionCommands {
         if (regionManager == null) return;
         final String elsewhere = worldName == null ? "" : " -w " + world.getName();
 
-        if (regionManager.size() == 0) {
+        final List<ProtectedRegion> regions = regionManager.uwgRegionsById();
+        if (regions.isEmpty()) {
             note(sender, "No regions in this world yet. Make a selection, then run /uwg define <name>.");
             return;
         }
-
-        final List<ProtectedRegion> regions = new ArrayList<>(regionManager.getRegions());
-        regions.sort(Comparator.comparing(ProtectedRegion::getId, String.CASE_INSENSITIVE_ORDER));
 
         final int pages = (regions.size() + PAGE_SIZE - 1) / PAGE_SIZE;
         final int index = Math.clamp(page, 1, pages);
@@ -1563,10 +1561,16 @@ public final class RegionCommands {
     }
 
     /**
-     * Suggestions are filtered against what has been typed rather than returned whole. A completion
-     * request arrives on every keystroke, so on a world with many thousands of regions the unfiltered
-     * form allocated a string per region per key pressed; matching here makes the cost scale with the
-     * answer instead of with the world.
+     * The server sends a player at most 1,000 suggestions, and Brigadier drops one that is already
+     * typed in full, so one more than that covers every answer.
+     */
+    private static final int MAX_ID_SUGGESTIONS = 1001;
+
+    /**
+     * The first ids that start with what has been typed, in the order Brigadier sorts them. A
+     * completion request arrives on every keystroke and most ids share a prefix, so handing over every
+     * match had Brigadier sort nearly the whole world per key pressed, only for the server to cut the
+     * answer to its first thousand.
      */
     @Suggestions("region-ids")
     public List<String> suggestRegionIds(final SuggestionContext ctx, final String input) {
@@ -1575,12 +1579,26 @@ public final class RegionCommands {
         final RegionManager regionManager = container.get(player.getWorld());
         if (regionManager.isLocked()) return List.of();
 
+        final List<ProtectedRegion> regions = regionManager.uwgRegionsById();
+        int at = 0;
+        int end = regions.size();
+        while (at < end) {
+            final int mid = (at + end) >>> 1;
+            if (regions.get(mid).getId().compareToIgnoreCase(input) < 0) {
+                at = mid + 1;
+            } else {
+                end = mid;
+            }
+        }
+
         final String prefix = input.toLowerCase(Locale.ROOT);
         final List<String> ids = new ArrayList<>();
-        for (final ProtectedRegion region : regionManager.getRegions()) {
-            final String id = region.getId();
+        for (int n = regions.size(); at < n && ids.size() < MAX_ID_SUGGESTIONS; at++) {
+            final String id = regions.get(at).getId();
             if (id.toLowerCase(Locale.ROOT).startsWith(prefix)) {
                 ids.add(id);
+            } else if (id.substring(0, Math.min(id.length(), input.length())).compareToIgnoreCase(input) != 0) {
+                break;
             }
         }
         return ids;
