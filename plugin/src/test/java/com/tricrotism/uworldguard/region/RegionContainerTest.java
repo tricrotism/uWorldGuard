@@ -54,10 +54,10 @@ class RegionContainerTest {
     }
 
     @Test
-    void anUnloadedWorldHasNoManager() {
+    void anUnloadedWorldIsLocked() {
         container.unload(nether);
 
-        assertNull(container.get(nether));
-        assertNotNull(container.get(overworld));
+        assertTrue(container.get(nether).isLocked());
+        assertFalse(container.get(overworld).isLocked());
     }
 }

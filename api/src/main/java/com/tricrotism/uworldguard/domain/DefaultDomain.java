@@ -27,6 +27,25 @@ public final class DefaultDomain {
 
     private volatile UUID[] players = NO_PLAYERS;
     private volatile String[] groups = NO_GROUPS;
+    /**
+     * Guarded by this domain's monitor.
+     */
+    private boolean frozen;
+
+    /**
+     * Internal: every later edit throws {@link IllegalStateException}. For the regions that stand in
+     * for a world whose own are not loaded, where an edit would be lost. Plugins should not call this.
+     */
+    public synchronized void uwgFreeze() {
+        frozen = true;
+    }
+
+    private void refuseWhileFrozen() {
+        if (frozen) {
+            throw new IllegalStateException("This world is locked because its regions are not loaded, so owners"
+                + " and members cannot be changed. The console says why.");
+        }
+    }
 
     /**
      * Where {@code uuid} is in {@code held}, or where it would go, as {@link Arrays#binarySearch}
@@ -57,6 +76,7 @@ public final class DefaultDomain {
     }
 
     public synchronized void addPlayer(final UUID uuid) {
+        refuseWhileFrozen();
         final UUID[] held = players;
         final int at = search(held, uuid);
         if (at >= 0) {
@@ -83,6 +103,7 @@ public final class DefaultDomain {
     }
 
     private synchronized boolean merge(final UUID[] added) {
+        refuseWhileFrozen();
         final UUID[] held = players;
         if (held.length == 0) {
             players = added;
@@ -134,6 +155,7 @@ public final class DefaultDomain {
     }
 
     public synchronized void removePlayer(final UUID uuid) {
+        refuseWhileFrozen();
         final UUID[] held = players;
         final int at = search(held, uuid);
         if (at < 0) {
@@ -150,6 +172,7 @@ public final class DefaultDomain {
     }
 
     public synchronized void addGroup(final String group) {
+        refuseWhileFrozen();
         final String key = group.toLowerCase(Locale.ROOT);
         final String[] held = groups;
         if (indexOf(held, key) < 0) {
@@ -160,6 +183,7 @@ public final class DefaultDomain {
     }
 
     public synchronized void removeGroup(final String group) {
+        refuseWhileFrozen();
         final String[] held = groups;
         final int at = indexOf(held, group.toLowerCase(Locale.ROOT));
         if (at < 0) {

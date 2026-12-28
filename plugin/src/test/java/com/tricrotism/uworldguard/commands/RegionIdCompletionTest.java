@@ -31,6 +31,7 @@ import org.mockbukkit.mockbukkit.MockBukkit;
 import org.mockbukkit.mockbukkit.ServerMock;
 import org.mockbukkit.mockbukkit.entity.PlayerMock;
 
+import java.io.IOException;
 import java.util.*;
 import java.util.logging.Logger;
 
@@ -240,5 +241,35 @@ class RegionIdCompletionTest {
         }
 
         assertEquals(expected, shown);
+    }
+
+    @Test
+    void theRegionsStandingInForALockedWorldAreNeverShown() {
+        final RegionContainerImpl container = new RegionContainerImpl(MockBukkit.createMockPlugin("locked"), new RegionStore() {
+            @Override
+            public void load(final String worldName, final RegionManager manager) throws IOException {
+                throw new IOException("damaged");
+            }
+
+            @Override
+            public void save(final String worldName, final RegionManager manager) {}
+        });
+        container.loadAll();
+        final RegionManager locked = Objects.requireNonNull(container.get(player.getWorld()));
+        assertTrue(locked.isLocked());
+        assertFalse(locked.uwgRegionsById().isEmpty());
+        now = dispatcher(new RegionCommands(null, container, null, null, null));
+
+        for (final String line : List.of("rg info ", "rg info _", "rg info __locked__", "rg priority ", "rg priority a>_")) {
+            assertEquals(List.of(), sent(now, line), line);
+        }
+        for (final String line : List.of("rg list", "rg list 2", "rg menu", "rg menu __locked__", "rg info __locked__")) {
+            assertDoesNotThrow(() -> now.execute(line, new SenderStack(player)), line);
+            final Component message = player.nextComponentMessage();
+            assertNotNull(message, line);
+            final String text = PlainTextComponentSerializer.plainText().serialize(message);
+            assertTrue(text.contains("is locked"), text);
+            assertFalse(text.contains("__"), text);
+        }
     }
 }

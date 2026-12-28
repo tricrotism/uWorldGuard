@@ -161,6 +161,9 @@ public final class RegionCommands {
      */
     private static final int PRIORITY_STEP = 10;
 
+    private static final String NOT_STARTED = "uWorldGuard could not start, so every world stays locked until the"
+        + " server is restarted. The console says why.";
+
     /**
      * The longest line the client chat box accepts. A suggested command past it is cut short.
      */
@@ -326,11 +329,8 @@ public final class RegionCommands {
             return;
         }
 
-        final RegionManager regionManager = container.get(player.getWorld());
-        if (regionManager == null) {
-            error(sender, "Regions are not loaded for this world.");
-            return;
-        }
+        final RegionManager regionManager = managerIn(sender, player.getWorld());
+        if (regionManager == null) return;
 
         final List<BlockVector3> points = selection.getPolygon(player);
         if (points == null || points.size() < 3) {
@@ -383,11 +383,8 @@ public final class RegionCommands {
         final Player player = asPlayer(sender);
         if (player == null) return;
 
-        final RegionManager regionManager = container.get(player.getWorld());
-        if (regionManager == null) {
-            error(sender, "Regions are not loaded for this world.");
-            return;
-        }
+        final RegionManager regionManager = managerIn(sender, player.getWorld());
+        if (regionManager == null) return;
 
         @NotNull final Location loc = player.getLocation();
         try {
@@ -433,11 +430,8 @@ public final class RegionCommands {
         final Player player = asPlayer(sender);
         if (player == null) return;
 
-        final RegionManager regionManager = container.get(player.getWorld());
-        if (regionManager == null) {
-            error(sender, "Regions are not loaded for this world.");
-            return;
-        }
+        final RegionManager regionManager = managerIn(sender, player.getWorld());
+        if (regionManager == null) return;
 
         final Location loc = player.getLocation();
         try {
@@ -480,11 +474,8 @@ public final class RegionCommands {
         final Player player = asPlayer(sender);
         if (player == null) return;
 
-        final RegionManager regionManager = container.get(player.getWorld());
-        if (regionManager == null) {
-            error(sender, "Regions are not loaded for this world.");
-            return;
-        }
+        final RegionManager regionManager = managerIn(sender, player.getWorld());
+        if (regionManager == null) return;
 
         final List<BlockVector3> points = selection.getPolygon(player);
         if (points == null || points.size() < 3) {
@@ -649,6 +640,9 @@ public final class RegionCommands {
         final Player player = asPlayer(sender);
         if (player == null) return;
 
+        final RegionManager manager = managerIn(sender, player.getWorld());
+        if (manager == null) return;
+
         final ApplicableRegionSet set = container.createQuery().getApplicableRegions(player);
         final List<ProtectedRegion> regions = set.getRegions();
         if (regions.isEmpty()) {
@@ -681,15 +675,12 @@ public final class RegionCommands {
             .append(yesNo(set.testBuild(uuid, Flags.BLOCK_PLACE)))
             .append(Component.text(", break: ", CommandText.DESCRIPTION))
             .append(yesNo(set.testBuild(uuid, Flags.BLOCK_BREAK)));
-        final RegionManager manager = container.get(player.getWorld());
-        if (manager != null) {
-            final Location at = player.getLocation();
-            final int overlapping = manager.regionsOverlappingChunk(at.getBlockX(), at.getBlockZ());
-            message = message.append(Component.newline()).append(Component.text(
-                "  Regions over this chunk: " + overlapping
-                    + (overlapping > RegionManager.cachedChunkLimit() ? " (too many to cache lookups)" : ""),
-                CommandText.DESCRIPTION));
-        }
+        final Location at = player.getLocation();
+        final int overlapping = manager.regionsOverlappingChunk(at.getBlockX(), at.getBlockZ());
+        message = message.append(Component.newline()).append(Component.text(
+            "  Regions over this chunk: " + overlapping
+                + (overlapping > RegionManager.cachedChunkLimit() ? " (too many to cache lookups)" : ""),
+            CommandText.DESCRIPTION));
         sender.sendMessage(message);
     }
 
@@ -1338,11 +1329,8 @@ public final class RegionCommands {
         final Player player = asPlayer(sender);
         if (player == null) return;
 
-        final RegionManager regionManager = container.get(player.getWorld());
-        if (regionManager == null) {
-            error(sender, "Regions are not loaded for this world.");
-            return;
-        }
+        final RegionManager regionManager = managerIn(sender, player.getWorld());
+        if (regionManager == null) return;
 
         new RegionMenu(plugin, player.getWorld(), regionManager, selection, chatInput).open(player);
     }
@@ -1358,13 +1346,38 @@ public final class RegionCommands {
     }
 
     @Command("uworldguard|uwg|worldguard|wg|region|regions|rg reload")
-    @CommandDescription("Reload messages and config")
+    @CommandDescription("Reload messages and config, and retry worlds whose regions did not load")
     @Permission("uworldguard.reload")
     public void reload(final CommandSender sender) {
+        if (container.isLockedUntilRestart()) {
+            error(sender, NOT_STARTED);
+            return;
+        }
         messages.reload();
         plugin.reloadSettings();
         success(sender, "Reloaded messages and config. "
             + "<gray>(storage, selection.wand-item, updates.check and compatibility still need a restart.)");
+        retryLocked(sender);
+    }
+
+    /**
+     * Loads the regions of locked worlds again, after an admin has repaired them, and tells the sender
+     * how each world came out.
+     */
+    void retryLocked(final CommandSender sender) {
+        final List<String> locked = container.retryLocked((world, reason) -> {
+            if (reason == null) {
+                success(sender, "The regions of <aqua><world></aqua> are loaded, so it is unlocked.",
+                    Placeholder.unparsed("world", world));
+            } else {
+                error(sender, "<aqua><world></aqua> stays locked, its regions could not be loaded: <reason>",
+                    Placeholder.unparsed("world", world), Placeholder.unparsed("reason", reason));
+            }
+        });
+        if (!locked.isEmpty()) {
+            note(sender, "Loading the regions of locked worlds again: <aqua><worlds></aqua>",
+                Placeholder.unparsed("worlds", String.join(", ", locked)));
+        }
     }
 
     @Command("uworldguard|uwg|worldguard|wg|region|regions|rg menu <id>")
@@ -1374,11 +1387,8 @@ public final class RegionCommands {
         final Player player = asPlayer(sender);
         if (player == null) return;
 
-        final RegionManager regionManager = container.get(player.getWorld());
-        if (regionManager == null) {
-            error(sender, "Regions are not loaded for this world.");
-            return;
-        }
+        final RegionManager regionManager = managerIn(sender, player.getWorld());
+        if (regionManager == null) return;
 
         final ProtectedRegion region = regionManager.getRegion(id);
         if (region == null) {
@@ -1567,7 +1577,7 @@ public final class RegionCommands {
         if (!(ctx.sender() instanceof Player player)) return List.of();
 
         final RegionManager regionManager = container.get(player.getWorld());
-        if (regionManager == null) return List.of();
+        if (regionManager.isLocked()) return List.of();
 
         final List<ProtectedRegion> regions = regionManager.uwgRegionsById();
         int at = 0;
@@ -1690,8 +1700,7 @@ public final class RegionCommands {
         if (!(ctx.sender() instanceof Player player)) {
             return null;
         }
-        final RegionManager regionManager = container.get(player.getWorld());
-        final ProtectedRegion region = regionManager == null ? null : regionManager.getRegion(ctx.getOrDefault("id", ""));
+        final ProtectedRegion region = container.get(player.getWorld()).getRegion(ctx.getOrDefault("id", ""));
         final Object value = region == null ? null : region.getFlags().get(flag);
         return value == null ? null : inputOf(flag, value);
     }
@@ -1861,8 +1870,15 @@ public final class RegionCommands {
 
     private @Nullable RegionManager managerIn(final CommandSender sender, final World world) {
         final RegionManager regionManager = container.get(world);
-        if (regionManager == null) {
-            error(sender, "Regions are not loaded for this world.");
+        if (container.isLockedUntilRestart()) {
+            error(sender, NOT_STARTED);
+            return null;
+        }
+        if (regionManager.isLocked()) {
+            error(sender, "<aqua><world></aqua> is locked, because its regions are not loaded. They cannot be shown or"
+                    + " changed until they are. The console says why, and <aqua>/uwg reload</aqua> tries again.",
+                Placeholder.unparsed("world", world.getName()));
+            return null;
         }
         return regionManager;
     }

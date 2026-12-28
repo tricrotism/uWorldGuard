@@ -378,8 +378,12 @@ public final class RegionSerializer {
      * at a fraction of the time and memory. A document it refuses, such as a hand-edited one, has not
      * touched {@code manager} and goes through SnakeYAML whole.
      *
-     * @throws InvalidConfigurationException when the text is not YAML or holds a malformed region, in
-     *     which case {@code manager} may hold the regions before it
+     * <p>{@link #toYaml} always writes a {@code regions} section, an empty one for a world without
+     * regions, and never an empty region. A document without them is damaged, and reading it as a world
+     * without those regions would leave it unprotected and then save it that way.
+     *
+     * @throws InvalidConfigurationException when the text is not YAML, is not complete or holds a
+     *     malformed region, in which case {@code manager} may hold the regions before it
      */
     public void fromYaml(final String text, final RegionManager manager) throws InvalidConfigurationException {
         if (!fromStreamed(text, manager)) {
@@ -412,14 +416,16 @@ public final class RegionSerializer {
         yaml.loadFromString(text);
         final ConfigurationSection root = yaml.getConfigurationSection("regions");
         if (root == null) {
-            return;
+            throw new InvalidConfigurationException("it is empty or has no 'regions:' section");
         }
+        refuseCutOff(text);
+        refuseEmptyRegion(text);
 
         final Load load = new Load(manager);
         for (final String id : root.getKeys(false)) {
             final ConfigurationSection sec = root.getConfigurationSection(id);
             if (sec == null) {
-                continue;
+                throw new InvalidConfigurationException("Region '" + id + "' has no content");
             }
 
             final ProtectedRegion region;
@@ -504,10 +510,95 @@ public final class RegionSerializer {
     }
 
     /**
+     * A document that stops right after a key has lost what belonged under it. Bukkit leaves such a key
+     * out without a word, a region's name included.
+     */
+    private static void refuseCutOff(final String text) throws InvalidConfigurationException {
+        int end = text.length();
+        while (end > 0 && Character.isWhitespace(text.charAt(end - 1))) {
+            end--;
+        }
+        if (end > 0 && text.charAt(end - 1) == ':') {
+            throw new InvalidConfigurationException("it stops after '"
+                + text.substring(text.lastIndexOf('\n', end - 1) + 1, end).strip() + "' with nothing under it");
+        }
+    }
+
+    /**
+     * A region's name with nothing under it, which Bukkit leaves out as well, so the next save would
+     * drop the region. Reads the text, as the parsed document no longer shows it.
+     *
+     * <p>In a document written as an indented block, a line at the first region's indent is always a
+     * region's name, since everything belonging to a region is indented deeper. Any other way of writing
+     * it is left alone.
+     */
+    private static void refuseEmptyRegion(final String text) throws InvalidConfigurationException {
+        int regionIndent = -1;
+        boolean inside = false;
+        String empty = null;
+        for (int start = 0, end; start < text.length(); start = end + 1) {
+            end = text.indexOf('\n', start);
+            if (end < 0) {
+                end = text.length();
+            }
+            int first = start;
+            while (first < end && text.charAt(first) == ' ') {
+                first++;
+            }
+            if (first == end || text.charAt(first) == '#' || text.charAt(first) == '\r') {
+                continue;
+            }
+            final int indent = first - start;
+            if (indent == 0) {
+                if (empty != null) {
+                    break;
+                }
+                inside = text.startsWith("regions:", start) && endsInName(text, start, end);
+                regionIndent = -1;
+                continue;
+            }
+            if (!inside) {
+                continue;
+            }
+            if (regionIndent < 0) {
+                regionIndent = indent;
+            }
+            if (empty != null && indent <= regionIndent && text.charAt(first) != '-') {
+                break;
+            }
+            empty = indent == regionIndent && endsInName(text, first, end) ? text.substring(first, end).strip() : null;
+        }
+        if (empty != null) {
+            throw new InvalidConfigurationException("region '" + empty.substring(0, empty.indexOf(':'))
+                + "' has nothing under its name. Restore it, or delete that line if the region is not wanted");
+        }
+    }
+
+    /**
+     * Whether the line is a key alone, with no value after the colon except a comment.
+     */
+    private static boolean endsInName(final String text, final int from, final int to) {
+        final int colon = text.indexOf(':', from);
+        if (colon < 0 || colon >= to) {
+            return false;
+        }
+        for (int i = colon + 1; i < to; i++) {
+            final char c = text.charAt(i);
+            if (c == '#') {
+                return true;
+            }
+            if (c != ' ' && c != '\t' && c != '\r') {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
      * A shape this build does not know is treated as a malformed region rather than skipped. Skipping
      * it read as an empty line: the region simply was not there, and because the file is rewritten
-     * from what loaded, the next autosave erased it. Failing the world's load instead leaves the
-     * stored file alone, which is what the caller's {@code failedLoads} guard is for.
+     * from what loaded, the next autosave erased it. Failing the world's load instead locks the world
+     * and leaves the stored file alone.
      */
     private ProtectedRegion readRegion(final String id, final ConfigurationSection sec) {
         final String type = sec.getString("type", "cuboid");

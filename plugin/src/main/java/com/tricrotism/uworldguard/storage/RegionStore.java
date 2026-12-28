@@ -15,12 +15,22 @@ import org.jspecify.annotations.Nullable;
 public interface RegionStore {
 
     /**
-     * Load all regions for a world into {@code manager}.
+     * Load all regions for a world into {@code manager}, which must be empty. A world nothing is stored
+     * for has no regions. Anything that is stored and cannot be read completely has to throw, since the
+     * world is then locked instead of opened without the missing regions, and never saved over them.
      */
     void load(String worldName, RegionManager manager) throws Exception;
 
     /**
-     * Persist all regions currently in {@code manager}.
+     * Where a world's regions are stored, in words for a server admin who has to repair them.
+     */
+    default String location(final String worldName) {
+        return "the region storage";
+    }
+
+    /**
+     * Persist all regions currently in {@code manager}. A backend may skip a write that would store
+     * what it already holds.
      */
     void save(String worldName, RegionManager manager) throws Exception;
 
@@ -36,6 +46,25 @@ public interface RegionStore {
      * The world's manager is gone. Drop anything {@link #index} kept for it.
      */
     default void unload(final String worldName) {}
+
+    /**
+     * The worlds present at startup have loaded, so drop anything kept only to load them faster. Runs
+     * off the main thread.
+     */
+    default void startupDone() {}
+
+    /**
+     * Whether the backend as a whole is not open. It then tells the console so itself, once for every
+     * world, and the worlds do not each repeat it.
+     */
+    default boolean isDown() {
+        return false;
+    }
+
+    /**
+     * An admin asked for another try, so the next load must not be answered from an earlier failure.
+     */
+    default void retryNow() {}
 
     /**
      * Release anything the backend registered outside this plugin, after the final save. A file-backed

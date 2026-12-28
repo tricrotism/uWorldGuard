@@ -277,7 +277,17 @@ public final class Flags {
         builtInsRegistered = true;
     }
 
+    private static final List<Flag<?>> BUILT_INS = ordered;
+
     private Flags() {}
+
+    /**
+     * Internal: the flags declared in this class, without any another plugin or the WorldGuard layer
+     * registered. Plugins should not call this.
+     */
+    public static List<Flag<?>> uwgBuiltIns() {
+        return BUILT_INS;
+    }
 
     /**
      * Register a custom flag under the given menu category.

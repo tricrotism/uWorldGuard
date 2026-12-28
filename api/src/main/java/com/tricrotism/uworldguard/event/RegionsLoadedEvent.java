@@ -12,9 +12,10 @@ import org.jspecify.annotations.NullMarked;
  * with its manager.
  *
  * <p>A world loaded into a running server has its regions read off the region thread, and until that
- * finishes the container answers {@code null} for it, which is indistinguishable from a world with
- * no regions at all. Build per-world caches here rather than on {@code WorldLoadEvent}, which fires
- * before any of this has happened.
+ * finishes the container answers with a {@linkplain RegionManager#isLocked() locked} manager for it.
+ * Regions that could not be read are tried again, so this can also fire long after the world loaded.
+ * Build per-world caches here rather than on {@code WorldLoadEvent}, which fires before any of this
+ * has happened.
  *
  * <p>For worlds present at startup this fires while uWorldGuard enables, before plugins that depend
  * on it have enabled. Those see the regions already loaded and can read them in their own enable.

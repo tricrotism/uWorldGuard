@@ -3,11 +3,27 @@ package com.tricrotism.uworldguard.storage;
 import com.tricrotism.uworldguard.region.RegionManager;
 import org.bukkit.Bukkit;
 import org.jspecify.annotations.NullMarked;
+import org.jspecify.annotations.Nullable;
 
+import java.io.IOException;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.sql.*;
+import java.util.Arrays;
 import java.util.Enumeration;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.logging.Level;
+import java.util.logging.Logger;
 
 /**
  * JDBC-backed store: one row per world holding the same YAML document {@link YamlRegionStore}
@@ -16,6 +32,9 @@ import java.util.logging.Level;
  *
  * <p>Standard {@code java.sql} only — no compile-time driver dependency. All calls run on the
  * async scheduler, so blocking I/O here never touches a region thread.
+ *
+ * <p>Callers must not run two calls for the same world at once. {@code RegionContainerImpl} holds a
+ * lock per world, so the hash kept for a world always belongs to the last document sent.
  */
 @NullMarked
 public final class SqlRegionStore implements RegionStore {
@@ -24,45 +43,125 @@ public final class SqlRegionStore implements RegionStore {
     private final String user;
     private final String password;
     private final long connectTimeoutMillis;
+    private final long readTimeoutMillis;
     private final RegionSerializer serializer = new RegionSerializer();
     private final String upsertSql;
+    /**
+     * SHA-256 of the document each world's row is known to hold, so an unchanged world is not sent
+     * again. The manager's dirty bit cannot answer this: an edit made directly on a region's members
+     * never sets it. An entry is dropped before a load or a write starts and set only once it has
+     * succeeded, so a write that failed or was never confirmed is always repeated.
+     */
+    private final Map<String, byte[]> storedHashes = new ConcurrentHashMap<>();
+    /**
+     * An idle connection older than this is replaced rather than reused, since a firewall or the
+     * server may have dropped it without either end hearing.
+     */
+    private static final long MAX_IDLE_NANOS = TimeUnit.SECONDS.toNanos(10);
+
+    private record Idle(Connection connection, long since) {}
+
+    /**
+     * The connection startup loads share, while none of them is using it. Opening one takes several
+     * round trips, which every startup world used to pay on the main thread.
+     */
+    private final AtomicReference<@Nullable Idle> idle = new AtomicReference<>();
+    private volatile boolean starting = true;
+
+    private static final Logger LOG = Logger.getLogger("uWorldGuard");
+
+    /**
+     * The largest statement a MySQL or MariaDB server takes, 16 MB on a default MariaDB, which one
+     * world passes at roughly 50,000 regions. No limit on any other database.
+     */
+    private volatile long packetLimit = Long.MAX_VALUE;
+    /**
+     * 1 MB, the smallest limit any MySQL or MariaDB release has shipped with. A document below it is
+     * sent without asking for the limit again.
+     */
+    private static final long RECHECK_SIZE = 1 << 20;
+    /**
+     * Whether the server takes {@code LOAD DATA LOCAL}, the one way past {@link #packetLimit}.
+     */
+    private volatile boolean uploadsAllowed;
+    /**
+     * Worlds whose size has been warned about since startup.
+     */
+    private final Set<String> warnedWorlds = ConcurrentHashMap.newKeySet();
 
     public SqlRegionStore(
         final String url,
         final String user,
         final String password,
-        final int connectTimeoutSeconds
+        final int connectTimeoutSeconds,
+        final int readTimeoutSeconds
     ) throws SQLException {
         this.connectTimeoutMillis = connectTimeoutSeconds * 1000L;
+        this.readTimeoutMillis = readTimeoutSeconds * 1000L;
         this.url = url;
         this.user = user;
         this.password = password;
-        try (Connection connection = connect(); Statement statement = connection.createStatement()) {
+        final Connection connection = connect(null);
+        try (Statement statement = connection.createStatement()) {
             final boolean mysql = isMySql(connection);
             this.upsertSql = mysql
                 ? "INSERT INTO uwg_regions (world, data) VALUES (?, ?)"
                 + " ON DUPLICATE KEY UPDATE data = VALUES(data)"
                 : "INSERT INTO uwg_regions (world, data) VALUES (?, ?)"
                 + " ON CONFLICT(world) DO UPDATE SET data = excluded.data";
-            statement.execute("CREATE TABLE IF NOT EXISTS uwg_regions ("
-                + "world VARCHAR(255) PRIMARY KEY, data "
-                + (mysql ? "LONGTEXT CHARACTER SET utf8mb4" : "TEXT") + " NOT NULL)");
-            if (mysql) {
-                statement.execute("ALTER TABLE uwg_regions MODIFY data LONGTEXT CHARACTER SET utf8mb4 NOT NULL");
+            if (!mysql || !inspect(statement)) {
+                statement.execute("CREATE TABLE IF NOT EXISTS uwg_regions ("
+                    + "world VARCHAR(255) PRIMARY KEY, data "
+                    + (mysql ? "LONGTEXT CHARACTER SET utf8mb4" : "TEXT") + " NOT NULL)");
+                if (mysql) {
+                    statement.execute("ALTER TABLE uwg_regions MODIFY data LONGTEXT CHARACTER SET utf8mb4 NOT NULL");
+                }
             }
+        } catch (final SQLException | RuntimeException e) {
+            closeQuietly(connection);
+            throw e;
         }
+        release(connection);
     }
 
     /**
      * MySQL and MariaDB are the two backends whose SQL differs here. Their {@code TEXT} holds 65,535
      * bytes, and one world's document passes that with a few hundred regions: strict mode then
      * refuses every save, and non-strict mode truncates the document, so the next load cannot parse
-     * it and saving is disabled for that world. Tables created before this are widened in place,
+     * it and that world is locked. Tables created before this are widened in place,
      * which keeps every row. They also take {@code ON DUPLICATE KEY} rather than {@code ON CONFLICT}.
      */
     private static boolean isMySql(final Connection connection) throws SQLException {
         final String product = connection.getMetaData().getDatabaseProductName();
         return "MySQL".equalsIgnoreCase(product) || "MariaDB".equalsIgnoreCase(product);
+    }
+
+    /**
+     * Reads the size limit a MySQL or MariaDB server has now, and looks at the table in the same
+     * round trip.
+     *
+     * @return whether the table exists with the column the CREATE and ALTER would leave behind
+     */
+    private boolean inspect(final Statement statement) throws SQLException {
+        try (ResultSet rs = statement.executeQuery("SELECT @@max_allowed_packet, @@local_infile,"
+            + " (SELECT COUNT(*) FROM information_schema.columns"
+            + " WHERE table_schema = DATABASE() AND table_name = 'uwg_regions' AND column_name = 'data'"
+            + " AND data_type = 'longtext' AND character_set_name = 'utf8mb4' AND is_nullable = 'NO')")) {
+            rs.next();
+            packetLimit = rs.getLong(1);
+            uploadsAllowed = rs.getInt(2) == 1;
+            return rs.getInt(3) == 1;
+        }
+    }
+
+    /**
+     * Whether the database refused the statement as one it does not know, going by the SQL standard's
+     * classes for syntax errors (42) and unsupported features (0A).
+     */
+    private static boolean isUnsupported(final SQLException e) {
+        final String state = e.getSQLState();
+        return e instanceof SQLSyntaxErrorException || e instanceof SQLFeatureNotSupportedException
+            || state != null && (state.startsWith("42") || state.startsWith("0A"));
     }
 
     /**
@@ -123,76 +222,325 @@ public final class SqlRegionStore implements RegionStore {
     }
 
     /**
-     * Parses only after the connection is closed, because a driver can hold its own copy of the whole
-     * document for as long as the result is open.
+     * The hash is taken from {@code manager} as it was read rather than from the row's own text, since
+     * the regions can come back in another order than they were written in. When another plugin's flag
+     * refuses to be written, the regions have still loaded and only the skip is lost.
+     *
+     * @param manager must be empty, or the hash would cover regions the row does not hold
      */
     @Override
     public void load(final String worldName, final RegionManager manager) throws Exception {
-        final String data;
-        try (Connection connection = connect();
-             PreparedStatement statement = connection.prepareStatement(
-                 "SELECT data FROM uwg_regions WHERE world = ?")) {
-            statement.setString(1, worldName);
-            try (ResultSet rs = statement.executeQuery()) {
-                if (!rs.next()) {
-                    return;
-                }
-                data = rs.getString(1);
-            }
+        storedHashes.remove(worldName);
+        final String data = read(worldName);
+        if (data == null) {
+            return;
         }
         serializer.fromYaml(data, manager);
+        try {
+            final byte[] bytes = serializer.toYaml(manager).getBytes(StandardCharsets.UTF_8);
+            storedHashes.put(worldName, hash(bytes));
+            warnIfLarge(worldName, packetSize(bytes));
+        } catch (final RuntimeException e) {
+            storedHashes.remove(worldName);
+        }
     }
 
     /**
-     * Writes the world's document, inserting the row if it is not there yet.
+     * Reads over the shared startup connection when there is a fresh one, and over a new one when
+     * there is not or when the shared one turns out to be dead.
+     */
+    private @Nullable String read(final String worldName) throws SQLException {
+        final Idle shared = idle.getAndSet(null);
+        if (shared != null) {
+            if (System.nanoTime() - shared.since() < MAX_IDLE_NANOS) {
+                try {
+                    final String data = select(shared.connection(), worldName);
+                    release(shared.connection());
+                    return data;
+                } catch (final SQLException e) {
+                    closeQuietly(shared.connection());
+                }
+            } else {
+                closeQuietly(shared.connection());
+            }
+        }
+        final Connection connection = connect(null);
+        final String data;
+        try {
+            data = select(connection, worldName);
+        } catch (final SQLException e) {
+            closeQuietly(connection);
+            throw e;
+        }
+        release(connection);
+        return data;
+    }
+
+    private static @Nullable String select(final Connection connection, final String worldName) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement(
+            "SELECT data FROM uwg_regions WHERE world = ?")) {
+            statement.setString(1, worldName);
+            try (ResultSet rs = statement.executeQuery()) {
+                return rs.next() ? rs.getString(1) : null;
+            }
+        }
+    }
+
+    /**
+     * Keeps {@code connection} for the next startup load, or closes it once startup is over.
+     */
+    private void release(final Connection connection) {
+        if (!starting || !idle.compareAndSet(null, new Idle(connection, System.nanoTime()))) {
+            closeQuietly(connection);
+        } else if (!starting) {
+            closeIdle();
+        }
+    }
+
+    private void closeIdle() {
+        final Idle last = idle.getAndSet(null);
+        if (last != null) {
+            closeQuietly(last.connection());
+        }
+    }
+
+    /**
+     * Nothing is left to read or commit on a connection given up here, so a failure to close it
+     * changes nothing.
+     */
+    private static void closeQuietly(final Connection connection) {
+        try {
+            connection.close();
+        } catch (final SQLException _) {
+        }
+    }
+
+    @Override
+    public String location(final String worldName) {
+        return "the database set under storage.sql (table uwg_regions, world '" + worldName + "')";
+    }
+
+    @Override
+    public void startupDone() {
+        starting = false;
+        closeIdle();
+    }
+
+    @Override
+    public void unload(final String worldName) {
+        storedHashes.remove(worldName);
+    }
+
+    private static byte[] hash(final byte[] data) {
+        try {
+            return MessageDigest.getInstance("SHA-256").digest(data);
+        } catch (final NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /**
+     * The most a statement carrying {@code data} can take up, with every character a driver may
+     * escape counted twice and room for the statement itself.
+     */
+    private static long packetSize(final byte[] data) {
+        long size = data.length + 2048L;
+        for (final byte b : data) {
+            if (b == '\n' || b == '\r' || b == '\\' || b == '\'' || b == '"' || b == 0 || b == 0x1A) {
+                size++;
+            }
+        }
+        return size;
+    }
+
+    /**
+     * Says once per world what its size means on this server. Where uploads are off, that is from
+     * half the limit on, while there is still time to raise it before saves fail. Where they are on,
+     * saves go through, but backup tools write the row as one statement and hit the same limit.
+     */
+    private void warnIfLarge(final String worldName, final long size) {
+        final long limit = packetLimit;
+        if (size <= (uploadsAllowed ? limit : limit / 2) || !warnedWorlds.add(worldName)) {
+            return;
+        }
+        LOG.warning("World '" + worldName + "' has " + megabytes(size) + " of region data and the database takes "
+            + megabytes(limit) + " in one statement. " + (uploadsAllowed
+            ? "It is saved as a file upload instead, but a backup of the database can only be restored with a"
+            + " higher limit. "
+            : size > limit ? "It cannot be saved. " : "It can no longer be saved once it grows past that. ")
+            + advice(size));
+    }
+
+    private static String advice(final long size) {
+        final long target = Math.min(1L << 30, Long.highestOneBit(size) << 2);
+        return "Set max_allowed_packet=" + (target >> 20) + "M under [mysqld] in the database server's config and"
+            + " restart it, or run SET GLOBAL max_allowed_packet=" + target + " until its next restart.";
+    }
+
+    private static String megabytes(final long bytes) {
+        return String.format(Locale.ROOT, "%.1f MB", bytes / 1048576.0);
+    }
+
+    /**
+     * Stores a document too large for one statement, as the same row the upsert would write.
+     *
+     * <p>{@code LOAD DATA LOCAL} is the one statement whose data the server's packet limit does not
+     * cover. Prepared statements that send a value in pieces, {@code CONCAT} and compression all stay
+     * under it, and with strict mode off {@code CONCAT} cuts the value short without an error. A local
+     * upload only warns about bad data too, so the row is read back and compared before the commit,
+     * and the old one stays if it differs.
+     *
+     * <p>The separators are control characters the document cannot hold, as {@link RegionSerializer}
+     * escapes them, so nothing in it needs escaping here.
+     */
+    private void upload(final String worldName, final String data, final byte[] bytes) throws SQLException, IOException {
+        final Path directory = Files.createTempDirectory("uworldguard");
+        final Path file = directory.resolve("regions");
+        try {
+            try (OutputStream out = Files.newOutputStream(file)) {
+                out.write(worldName.getBytes(StandardCharsets.UTF_8));
+                out.write(1);
+                out.write(bytes);
+                out.write(2);
+            }
+            try (Connection connection = connect(directory); Statement statement = connection.createStatement()) {
+                connection.setAutoCommit(false);
+                try {
+                    statement.execute("LOAD DATA LOCAL INFILE '"
+                        + file.toString().replace('\\', '/').replace("'", "''")
+                        + "' REPLACE INTO TABLE uwg_regions CHARACTER SET utf8mb4"
+                        + " FIELDS TERMINATED BY 0x01 ESCAPED BY '' LINES TERMINATED BY 0x02 (world, data)");
+                    if (!data.equals(select(connection, worldName))) {
+                        throw new SQLException("The uploaded row did not read back as it was sent");
+                    }
+                    connection.commit();
+                } catch (final SQLException e) {
+                    try {
+                        connection.rollback();
+                    } catch (final SQLException failed) {
+                        e.addSuppressed(failed);
+                    }
+                    throw e;
+                }
+            }
+        } finally {
+            Files.deleteIfExists(file);
+            Files.delete(directory);
+        }
+    }
+
+    /**
+     * Writes the world's document, inserting the row if it is not there yet. A document equal to the
+     * last one read or written is not sent, so a row changed or deleted from outside stays that way
+     * until this world is edited in game.
      *
      * <p>One statement rather than UPDATE-then-INSERT: split in two, two saves for the same world
      * that both found no row would both go on to insert one, and the second would fail on the
      * primary key. SQLite and Postgres take {@code ON CONFLICT}, MySQL and MariaDB take
      * {@code ON DUPLICATE KEY}, so the fallback below covers a backend that takes neither rather
-     * than the race.
+     * than the race. A lost connection does not take it, as that would wait out the read timeout a
+     * second time and report the second failure instead of the first.
+     *
+     * <p>A document larger than the server takes in one statement is uploaded as a file where the
+     * server allows that. The limit is read again before each document it could matter to, since it can
+     * be raised while the database runs and falls back when it restarts.
+     *
+     * @throws SQLException when the row was not written. For a world over the limit it names the size,
+     *     the limit and the setting to raise
      */
     @Override
     public void save(final String worldName, final RegionManager manager) throws Exception {
         final String data = serializer.toYaml(manager);
-        try (Connection connection = connect()) {
-            try (PreparedStatement upsert = connection.prepareStatement(upsertSql)) {
-                upsert.setString(1, worldName);
-                upsert.setString(2, data);
-                upsert.executeUpdate();
-            } catch (final SQLException e) {
-                saveInTransaction(connection, worldName, data);
+        final byte[] bytes = data.getBytes(StandardCharsets.UTF_8);
+        final byte[] hash = hash(bytes);
+        if (Arrays.equals(hash, storedHashes.get(worldName))) {
+            return;
+        }
+        storedHashes.remove(worldName);
+        final long size = packetSize(bytes);
+        boolean large = false;
+        try (Connection connection = connect(null)) {
+            if (packetLimit != Long.MAX_VALUE && size > Math.min(packetLimit / 2, RECHECK_SIZE)) {
+                try (Statement statement = connection.createStatement()) {
+                    inspect(statement);
+                }
+                warnIfLarge(worldName, size);
             }
+            large = size > packetLimit;
+            if (large && uploadsAllowed) {
+                upload(worldName, data, bytes);
+            } else {
+                upsert(connection, worldName, data);
+            }
+        } catch (final SQLException | IOException e) {
+            if (!large) {
+                throw e;
+            }
+            throw new SQLException("World '" + worldName + "' was not saved: its region data is " + megabytes(size)
+                + " and the database takes " + megabytes(packetLimit) + " in one statement. " + advice(size), e);
+        }
+        storedHashes.put(worldName, hash);
+    }
+
+    private void upsert(final Connection connection, final String worldName, final String data) throws SQLException {
+        try (PreparedStatement upsert = connection.prepareStatement(upsertSql)) {
+            upsert.setString(1, worldName);
+            upsert.setString(2, data);
+            upsert.executeUpdate();
+        } catch (final SQLException e) {
+            if (!isUnsupported(e)) {
+                throw e;
+            }
+            saveInTransaction(connection, worldName, data);
         }
     }
 
     /**
-     * The connect timeout goes in as a connection property, which MySQL and MariaDB both read in
-     * milliseconds. {@code DriverManager.setLoginTimeout} would do it too, but it is JVM-wide and
-     * would change every other plugin's connections. A URL that sets its own timeout is left alone,
-     * and SQLite opens a file, so it gets none.
+     * The timeouts go in as connection properties, which MySQL and MariaDB both read in
+     * milliseconds. {@code DriverManager.setLoginTimeout} would cover the first too, but it is
+     * JVM-wide and would change every other plugin's connections. A URL that sets its own timeout is
+     * left alone, and SQLite opens a file, so it gets none.
+     *
+     * @param uploads the one folder this connection may upload files from, or {@code null} for none.
+     *     A server can ask a client that allows uploads for any file, so MySQL's driver is held to the
+     *     folder. MariaDB's checks the request against the statement itself
      */
-    private Connection connect() throws SQLException {
+    private Connection connect(final @Nullable Path uploads) throws SQLException {
         final Properties info = new Properties();
         if (!user.isEmpty()) {
             info.setProperty("user", user);
             info.setProperty("password", password);
         }
-        if (connectTimeoutMillis > 0 && (url.startsWith("jdbc:mysql:") || url.startsWith("jdbc:mariadb:"))
-            && !url.contains("connectTimeout")) {
-            info.setProperty("connectTimeout", Long.toString(connectTimeoutMillis));
+        if (url.startsWith("jdbc:mysql:") || url.startsWith("jdbc:mariadb:")) {
+            timeout(info, "connectTimeout", connectTimeoutMillis);
+            timeout(info, "socketTimeout", readTimeoutMillis);
+        }
+        if (uploads != null) {
+            if (url.startsWith("jdbc:mysql:")) {
+                info.setProperty("allowLoadLocalInfileInPath", uploads.toString());
+            } else {
+                info.setProperty("allowLocalInfile", "true");
+            }
         }
         return DriverManager.getConnection(url, info);
     }
 
+    private void timeout(final Properties info, final String name, final long millis) {
+        if (millis > 0 && !url.contains(name)) {
+            info.setProperty(name, Long.toString(Math.min(millis, Integer.MAX_VALUE)));
+        }
+    }
+
     /**
-     * Drops the drivers this plugin supplied out of {@link DriverManager}'s JVM-global registry. A
-     * JDBC driver registers itself the first time it is asked for a connection, and that registration
-     * outlives the plugin — holding the driver class, and through it the classloader and every static
-     * in it, alive for as long as the server runs.
+     * Closes the startup connection if the server never got past startup, then drops the drivers this
+     * plugin supplied out of {@link DriverManager}'s JVM-global registry. A JDBC driver registers
+     * itself the first time it is asked for a connection, and that registration outlives the plugin,
+     * holding the driver class, and through it the classloader and every static in it, alive for as
+     * long as the server runs.
      */
     @Override
     public void close() {
+        startupDone();
         final Enumeration<Driver> drivers = DriverManager.getDrivers();
         while (drivers.hasMoreElements()) {
             final Driver driver = drivers.nextElement();
