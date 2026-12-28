@@ -123,6 +123,12 @@ final class FakeDatabase implements Driver, AutoCloseable {
         });
     }
 
+    /**
+     * A longer reply comes in parts of this size, and MySQL's driver refuses a part larger than the
+     * server's limit.
+     */
+    private static final int LARGEST_PACKET = (1 << 24) - 1;
+
     private @Nullable Object run(
         final String sql, final String[] values, final Map<String, String> uncommitted
     ) throws SQLException, IOException {
@@ -139,6 +145,9 @@ final class FakeDatabase implements Driver, AutoCloseable {
             case "SELECT" -> {
                 final boolean settings = sql.contains("@@");
                 final String value = settings ? null : uncommitted.getOrDefault(values[1], rows.get(values[1]));
+                if (value != null && Math.min(value.length(), LARGEST_PACKET) > packetLimit) {
+                    throw new SQLException("Packet for query is too large", "S1000");
+                }
                 yield proxy(ResultSet.class, (_, method, args) -> switch (method.getName()) {
                     case "next" -> settings || value != null;
                     case "getString" -> value;

@@ -17,6 +17,7 @@ import org.mockbukkit.mockbukkit.ServerMock;
 import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.StringWriter;
+import java.lang.reflect.Method;
 import java.sql.SQLException;
 import java.sql.SQLNonTransientConnectionException;
 import java.util.*;
@@ -210,6 +211,16 @@ class ReopeningRegionStoreTest {
         final String all = String.join("\n", log);
         assertFalse(all.contains(SECRET) || all.contains("db.example"), all);
         assertTrue(log.size() <= 12, log.size() + " lines:\n" + all);
+    }
+
+    /**
+     * A default it did not pass on would silently replace what the real store does.
+     */
+    @Test
+    void everythingAStoreCanOverrideIsPassedOn() {
+        for (final Method method : RegionStore.class.getMethods()) {
+            assertDoesNotThrow(() -> ReopeningRegionStore.class.getDeclaredMethod(method.getName(), method.getParameterTypes()));
+        }
     }
 
     @Test

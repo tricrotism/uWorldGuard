@@ -494,17 +494,22 @@ storage:
         url: "jdbc:sqlite:plugins/uWorldGuard/regions.db"
 ```
 
+Give each server its own database: two servers sharing one overwrite each other's regions, which is not supported.
+
 If the database can't be opened at startup, every world is locked until it can, as described below. The console says what
 is wrong, and nothing falls back to YAML files. Once the database runs, the worlds unlock without a restart. A change to
 `storage.sql` itself still needs one.
 
 A MySQL or MariaDB server that stops answering makes a load or save fail after `storage.sql.read-timeout-seconds` (120).
-Autosaves try again at the next one. When the server stops, the final saves get `storage.shutdown-save-limit-seconds`
-(180) in total. A world that could not be saved by then is named in the console and keeps what its last save stored.
+Autosaves try again at the next one. A world that was unloaded meanwhile stays in memory and is tried again, less and
+less often, until it is stored. If it is loaded again first, it stays locked until then. When the server stops, the
+final saves get `storage.shutdown-save-limit-seconds` (180) in total. A world that could not be saved by then is named
+in the console and keeps what its last save stored.
 
 Each world is one row, and a default MariaDB takes at most 16 MB in one statement, which is roughly 50,000 regions. A
 larger world is sent as a file upload (`LOAD DATA LOCAL`) and stored as the same row. That needs `local_infile` on the
-server, which MariaDB has on and MySQL 8 has off, and the `INSERT` and `DELETE` permissions. Where it is not possible, the
+server, which MariaDB has on and MySQL 8 has off, a `max_allowed_packet` of at least 16 MB, since a row stored under a
+lower limit can't be read back, and the `INSERT` and `DELETE` permissions. Where it is not possible, the
 console says which world is too large and what to set `max_allowed_packet` to. Raise it anyway if you back the database
 up: a dump holding such a row can't be restored under the lower limit.
 

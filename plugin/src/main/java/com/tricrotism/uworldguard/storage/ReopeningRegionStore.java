@@ -189,6 +189,11 @@ public final class ReopeningRegionStore implements RegionStore {
     }
 
     @Override
+    public void saveIfChanged(final String worldName, final RegionManager manager) throws Exception {
+        store().saveIfChanged(worldName, manager);
+    }
+
+    @Override
     public String location(final String worldName) {
         final RegionStore current = opened;
         return current != null ? current.location(worldName) : "the database set under storage.sql";
