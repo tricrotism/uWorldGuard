@@ -1,5 +1,6 @@
 package com.tricrotism.uworldguard.commands;
 
+import com.tricrotism.uworldguard.UWorldGuard;
 import com.tricrotism.uworldguard.blacklist.Blacklist;
 import com.tricrotism.uworldguard.blacklist.BlacklistService;
 import com.tricrotism.uworldguard.commands.framework.Argument;
@@ -9,6 +10,7 @@ import com.tricrotism.uworldguard.commands.framework.Greedy;
 import com.tricrotism.uworldguard.commands.framework.Permission;
 import com.tricrotism.uworldguard.commands.framework.SuggestionContext;
 import com.tricrotism.uworldguard.commands.framework.Suggestions;
+import com.tricrotism.uworldguard.config.ConfigFile;
 import com.tricrotism.uworldguard.text.Messages;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 import net.kyori.adventure.text.minimessage.tag.resolver.TagResolver;
@@ -206,7 +208,8 @@ public final class BlacklistCommands {
         synchronized (editLock) {
             // A null default reads what config.yml holds, never the jar default
             if (!Boolean.valueOf(enabled).equals(plugin.getConfig().get(key, null))) {
-                apply(key, enabled);
+                if (refusedOnDefaults(sender)) return;
+                apply(sender, key, enabled);
             }
         }
         success(sender, "Whitelist mode is <mode> for <aqua><scope></aqua>.",
@@ -296,7 +299,7 @@ public final class BlacklistCommands {
         final CommandSender sender, final String scope, final Function<List<Map<String, Object>>, @Nullable String> change
     ) {
         final String path = path(sender, scope);
-        if (path == null) return;
+        if (path == null || refusedOnDefaults(sender)) return;
         final String result;
         synchronized (editLock) {
             final FileConfiguration config = plugin.getConfig();
@@ -304,7 +307,7 @@ public final class BlacklistCommands {
             final List<Map<String, Object>> before = entries(config, path);
             result = change.apply(entries);
             if (result != null && !entries.equals(before)) {
-                apply(path + ".entries", entries);
+                apply(sender, path + ".entries", entries);
             }
         }
         if (result == null) {
@@ -315,7 +318,23 @@ public final class BlacklistCommands {
         success(sender, result);
     }
 
-    private void apply(final String key, final Object value) {
+    /**
+     * Refuses a change while the settings in force are the defaults, because {@code config.yml} could not
+     * be read. Saving writes all of them, so it would replace everything the admin has set.
+     */
+    private boolean refusedOnDefaults(final CommandSender sender) {
+        if (!(plugin instanceof final UWorldGuard running) || !running.runsOnDefaults()) {
+            return false;
+        }
+        error(sender, "config.yml could not be read, so nothing can be saved to it. Repair it and run"
+            + " <aqua>/uwg reload</aqua> first.");
+        return true;
+    }
+
+    /**
+     * A file that has become unreadable since is left alone, as somebody is working on it.
+     */
+    private void apply(final CommandSender sender, final String key, final Object value) {
         final String text;
         final long edit;
         synchronized (editLock) {
@@ -332,6 +351,12 @@ public final class BlacklistCommands {
                     return;
                 }
                 written = edit;
+                final String problem = ConfigFile.problem(file);
+                if (problem != null) {
+                    error(sender, "The change is in force but was not saved, because config.yml cannot be read:"
+                        + " <problem>.", Placeholder.unparsed("problem", problem));
+                    return;
+                }
                 try {
                     final Path temp = file.resolveSibling("config.yml.tmp");
                     Files.writeString(temp, text, StandardCharsets.UTF_8);

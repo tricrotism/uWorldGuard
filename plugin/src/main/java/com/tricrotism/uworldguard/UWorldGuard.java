@@ -5,6 +5,7 @@ import com.tricrotism.uworldguard.commands.BlacklistCommands;
 import com.tricrotism.uworldguard.commands.CompatCommands;
 import com.tricrotism.uworldguard.commands.RegionCommands;
 import com.tricrotism.uworldguard.config.*;
+import com.tricrotism.uworldguard.flags.Flags;
 import com.tricrotism.uworldguard.gui.ChatInputListener;
 import com.tricrotism.uworldguard.gui.ChatInputService;
 import com.tricrotism.uworldguard.integration.*;
@@ -18,9 +19,8 @@ import com.tricrotism.uworldguard.region.RegionQuery;
 import com.tricrotism.uworldguard.selection.SelectionService;
 import com.tricrotism.uworldguard.selection.WandSelectionProvider;
 import com.tricrotism.uworldguard.service.*;
+import com.tricrotism.uworldguard.storage.ConfiguredStorage;
 import com.tricrotism.uworldguard.storage.RegionStore;
-import com.tricrotism.uworldguard.storage.ReopeningRegionStore;
-import com.tricrotism.uworldguard.storage.SqlRegionStore;
 import com.tricrotism.uworldguard.storage.YamlRegionStore;
 import com.tricrotism.uworldguard.text.ChatTags;
 import com.tricrotism.uworldguard.text.MessageService;
@@ -30,6 +30,10 @@ import com.tricrotism.uworldguard.wgcompat.SessionDispatch;
 import com.tricrotism.uworldguard.wgcompat.WgCompatBridge;
 import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
 import org.bstats.MetricsBase;
+import org.bukkit.Location;
+import org.bukkit.World;
+import org.bukkit.configuration.file.FileConfiguration;
+import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
 import org.bukkit.event.HandlerList;
 import org.bukkit.plugin.Plugin;
@@ -40,6 +44,9 @@ import org.jspecify.annotations.Nullable;
 import xyz.xenondevs.invui.InvUI;
 
 import java.io.File;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.logging.Level;
@@ -61,6 +68,7 @@ public class UWorldGuard extends com.sk89q.worldguard.bukkit.WorldGuardPlugin {
     private @Nullable FlagLifecycle flagLifecycle;
     private @Nullable PlayerTickService playerTick;
     private @Nullable ChunkUnloadService chunkUnload;
+    private @Nullable WorldListener worlds;
     private @Nullable PendingRestores restores;
     private @Nullable BlacklistService blacklist;
     private @Nullable SafezoneListener safezone;
@@ -70,6 +78,11 @@ public class UWorldGuard extends com.sk89q.worldguard.bukkit.WorldGuardPlugin {
      */
     private @Nullable Boolean worldGuardCompat;
     private volatile boolean lockedUntilRestart;
+    /**
+     * Stands in while {@code config.yml} has not been readable since the start.
+     */
+    private volatile @Nullable FileConfiguration defaultConfig;
+    private volatile boolean configRead;
 
     /**
      * Re-reads {@code config.yml} and applies everything that can change at runtime, movement mode,
@@ -77,12 +90,18 @@ public class UWorldGuard extends com.sk89q.worldguard.bukkit.WorldGuardPlugin {
      * selection wand, the update check and the compatibility layer are still bound at enable.
      *
      * <p>Does nothing after a start that failed, as it would start parts again that were taken down.
+     *
+     * @return why {@code config.yml} cannot be read, in which case every setting stays as it is, or
+     *     {@code null}
      */
-    public void reloadSettings() {
+    public @Nullable String reloadSettings() {
         if (lockedUntilRestart) {
-            return;
+            return null;
         }
-        reloadConfig();
+        final String problem = readConfig();
+        if (problem != null) {
+            return problem;
+        }
         final Settings current = this.settings;
         if (current != null) {
             current.load(getConfig());
@@ -113,6 +132,7 @@ public class UWorldGuard extends com.sk89q.worldguard.bukkit.WorldGuardPlugin {
         if (build != null && current != null) {
             build.stopGhostClimb(current.stopGhostClimb());
         }
+        return null;
     }
 
     /**
@@ -170,6 +190,7 @@ public class UWorldGuard extends com.sk89q.worldguard.bukkit.WorldGuardPlugin {
      */
     @Override
     public void onLoad() {
+        readConfig();
         ReportedVersion.publish(this, getConfig().getString("compatibility.report-version", ""), getLogger());
     }
 
@@ -223,14 +244,30 @@ public class UWorldGuard extends com.sk89q.worldguard.bukkit.WorldGuardPlugin {
         releaseRuntime();
         attempt(() -> getServer().getAsyncScheduler().cancelTasks(this));
         attempt(() -> getServer().getGlobalRegionScheduler().cancelTasks(this));
-        attempt(this::lockTheApi);
+        attempt(() -> StrandedTrips.register(this, new StrandedTrips.Rule() {
+            @Override
+            public boolean mayRefuse(final World to) {
+                return true;
+            }
+
+            @Override
+            public boolean refusesAt(final Location arrival) {
+                return true;
+            }
+
+            @Override
+            public void tell(final Player player, final World refused) {
+                lockdown.tell(player);
+            }
+        }));
+        attempt(() -> lockTheApi(lockdown));
     }
 
     /**
      * Gives plugins that ask uWorldGuard, or WorldGuard through it, a container that refuses in every
      * world. With nothing bound most of them would take the answer for a yes.
      */
-    private void lockTheApi() {
+    private void lockTheApi(final LockdownListener lockdown) {
         final RegionContainerImpl regions = this.container != null ? this.container
             : new RegionContainerImpl(this, new YamlRegionStore(getDataFolder()));
         regions.lockUntilRestart();
@@ -251,7 +288,7 @@ public class UWorldGuard extends com.sk89q.worldguard.bukkit.WorldGuardPlugin {
         });
         attempt(() -> {
             if (getServer().getPluginManager().getPlugin("WorldEdit") != null) {
-                final WorldEditFlagGuard guard = new WorldEditFlagGuard(regions);
+                final WorldEditFlagGuard guard = new WorldEditFlagGuard(regions, lockdown::tell);
                 guard.register();
                 this.worldEditGuard = guard;
             }
@@ -292,9 +329,9 @@ public class UWorldGuard extends com.sk89q.worldguard.bukkit.WorldGuardPlugin {
     private void enable() {
         InvUI.getInstance().setPlugin(this);
         saveDefaultConfig();
-        final List<String> addedSettings =
-            ConfigUpdater.merge(this, new File(getDataFolder(), "config.yml"), "config.yml");
-        reloadConfig();
+        final List<String> addedSettings = readConfig() != null ? List.of()
+            : ConfigUpdater.merge(this, new File(getDataFolder(), "config.yml"), "config.yml");
+        final String configProblem = readConfig();
         if (!addedSettings.isEmpty()) {
             getLogger().info("config.yml gained " + addedSettings.size()
                 + " new setting(s) from this version: " + String.join(", ", addedSettings));
@@ -314,7 +351,7 @@ public class UWorldGuard extends com.sk89q.worldguard.bukkit.WorldGuardPlugin {
         final boolean worldGuardCompat = prepareWorldGuardCompat();
         this.worldGuardCompat = worldGuardCompat;
 
-        final RegionStore store = createStore(settings);
+        final RegionStore store = createStore(settings, configProblem);
         this.store = store;
 
         final RegionContainerImpl regionContainer = new RegionContainerImpl(this, store);
@@ -354,7 +391,8 @@ public class UWorldGuard extends com.sk89q.worldguard.bukkit.WorldGuardPlugin {
         final BuildProtectionListener buildProtection = new BuildProtectionListener(query, messages, settings.stopGhostClimb());
         this.buildProtection = buildProtection;
         getServer().getPluginManager().registerEvents(buildProtection, this);
-        getServer().getPluginManager().registerEvents(new PlacedBlocks(this, query, messages), this);
+        final PlacedBlocks placedBlocks = new PlacedBlocks(this, query, messages);
+        getServer().getPluginManager().registerEvents(placedBlocks, this);
         final ChunkUnloadService chunkUnload = new ChunkUnloadService(this, regionContainer);
         this.chunkUnload = chunkUnload;
         final PlayerTickService playerTick = new PlayerTickService(this, regionContainer, query, chunkUnload);
@@ -377,14 +415,34 @@ public class UWorldGuard extends com.sk89q.worldguard.bukkit.WorldGuardPlugin {
         getServer().getPluginManager().registerEvents(new DeathListener(query, messages), this);
         final TravelListener travel = new TravelListener(query);
         getServer().getPluginManager().registerEvents(travel, this);
+        StrandedTrips.register(this, new StrandedTrips.Rule() {
+            @Override
+            public boolean mayRefuse(final World to) {
+                return query.usesFlag(to, Flags.PORTAL_CREATE);
+            }
+
+            @Override
+            public boolean refusesAt(final Location arrival) {
+                return !query.testState(arrival, Flags.PORTAL_CREATE);
+            }
+
+            @Override
+            public void tell(final Player player, final World refused) {
+                if (regionContainer.get(refused).isLocked()) {
+                    messages.send(player, MessageService.WORLD_LOCKED);
+                }
+            }
+        });
         if (!CanvasTeleports.register(this, playerState, movement, travel)) {
             FoliaTeleports.register(this, playerState, movement, travel, regionContainer);
         }
         getServer().getPluginManager().registerEvents(new PearlListener(regionContainer, pearls), this);
         getServer().getPluginManager().registerEvents(new ChatInputListener(this, chatInput), this);
         final WandSelectionProvider wand = selection.wandListener();
-        getServer().getPluginManager().registerEvents(
-            new WorldListener(regionContainer, chunkUnload, movement, wand), this);
+        final WorldListener worlds = new WorldListener(regionContainer, chunkUnload, movement, placedBlocks, wand);
+        this.worlds = worlds;
+        getServer().getPluginManager().registerEvents(worlds, this);
+        worlds.start(this);
         getServer().getPluginManager().registerEvents(new ChatListener(chatTags), this);
         getServer().getPluginManager().registerEvents(new CommandListener(query, messages), this);
         getServer().getPluginManager().registerEvents(new PistonListener(regionContainer), this);
@@ -413,7 +471,8 @@ public class UWorldGuard extends com.sk89q.worldguard.bukkit.WorldGuardPlugin {
         chunkUnload.start();
 
         if (getServer().getPluginManager().getPlugin("WorldEdit") != null) {
-            final WorldEditFlagGuard guard = new WorldEditFlagGuard(regionContainer);
+            final WorldEditFlagGuard guard = new WorldEditFlagGuard(regionContainer,
+                player -> messages.send(player, MessageService.WORLD_LOCKED));
             guard.register();
             this.worldEditGuard = guard;
         }
@@ -499,35 +558,55 @@ public class UWorldGuard extends com.sk89q.worldguard.bukkit.WorldGuardPlugin {
         }
     }
 
-    private RegionStore createStore(final Settings settings) {
-        final RegionStore configured = createConfiguredStore(settings);
+    private RegionStore createStore(final Settings settings, final @Nullable String configProblem) {
+        final ConfiguredStorage storage = new ConfiguredStorage(getDataFolder(), getLogger());
+        final RegionStore configured = storage.open(settings, configProblem);
         final RegionStore universe = createUniverseStore(configured);
-        return universe != null ? universe : configured;
+        if (universe != null) {
+            return universe;
+        }
+        return configProblem == null ? storage.watchingTheOther(configured, settings) : configured;
     }
 
     /**
-     * The backend {@code config.yml} selects. An SQL database is opened when the first world loads, and
-     * while it cannot be opened every world stays locked. Falling back to YAML there would enforce an
-     * empty or stale copy of the regions and split every later edit between two stores, and disabling
-     * the plugin would leave every world open.
+     * Reads {@code config.yml}, unless it cannot be read. The settings read before then stay, or the
+     * defaults when there are none. Bukkit would take such a file for an empty one, or throw.
+     *
+     * @return why the file cannot be read, or {@code null}
      */
-    private RegionStore createConfiguredStore(final Settings settings) {
-        if (settings.storageSettingsDisagree()) {
-            getLogger().warning("storage.type is '" + settings.storageType() + "' but storage.sql.enabled"
-                + " does not match it. SQL storage is only used when both select it, so regions are"
-                + " stored in YAML.");
+    private @Nullable String readConfig() {
+        final String problem = ConfigFile.problem(new File(getDataFolder(), "config.yml").toPath());
+        if (problem == null) {
+            reloadConfig();
+            configRead = true;
+            defaultConfig = null;
+        } else if (!configRead) {
+            defaultConfig = packagedConfig();
         }
-        if (settings.isSqlEnabled()) {
-            getLogger().info("Using SQL storage backend.");
-            final String url = settings.sqlUrl();
-            final String user = settings.sqlUser();
-            final String password = settings.sqlPassword();
-            final int connectTimeout = settings.sqlConnectTimeoutSeconds();
-            final int readTimeout = settings.sqlReadTimeoutSeconds();
-            return new ReopeningRegionStore(
-                () -> new SqlRegionStore(url, user, password, connectTimeout, readTimeout), getLogger());
+        return problem;
+    }
+
+    private FileConfiguration packagedConfig() {
+        final YamlConfiguration config = new YamlConfiguration();
+        final InputStream packaged = getResource("config.yml");
+        if (packaged != null) {
+            config.setDefaults(YamlConfiguration.loadConfiguration(new InputStreamReader(packaged, StandardCharsets.UTF_8)));
         }
-        return new YamlRegionStore(getDataFolder());
+        return config;
+    }
+
+    /**
+     * Whether {@link #getConfig} holds the defaults because {@code config.yml} could not be read, and so
+     * must not be written back.
+     */
+    public boolean runsOnDefaults() {
+        return defaultConfig != null;
+    }
+
+    @Override
+    public FileConfiguration getConfig() {
+        final FileConfiguration defaults = defaultConfig;
+        return defaults != null ? defaults : super.getConfig();
     }
 
     /**
@@ -627,6 +706,11 @@ public class UWorldGuard extends com.sk89q.worldguard.bukkit.WorldGuardPlugin {
         this.chunkUnload = null;
         if (chunks != null) {
             attempt(chunks::stop);
+        }
+        final WorldListener comingAndGoing = this.worlds;
+        this.worlds = null;
+        if (comingAndGoing != null) {
+            attempt(comingAndGoing::stop);
         }
         final PendingRestores owed = this.restores;
         if (owed != null) {
