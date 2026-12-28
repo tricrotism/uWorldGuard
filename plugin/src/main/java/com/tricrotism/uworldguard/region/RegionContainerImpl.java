@@ -302,11 +302,6 @@ public final class RegionContainerImpl implements RegionContainer {
      */
     public List<String> retryLocked(final BiConsumer<String, @Nullable String> done) {
         store.retryNow();
-        for (final UnloadSave save : unloadSaves.values()) {
-            if (save.attempt.getCount() == 0) {
-                plugin.getServer().getAsyncScheduler().runNow(plugin, _ -> trySave(save));
-            }
-        }
         final List<String> names = new ArrayList<>();
         for (final Loaded entry : loaded.values()) {
             final Lock lock = entry.lock();
@@ -316,6 +311,11 @@ public final class RegionContainerImpl implements RegionContainer {
                     lock.waiting.add(done);
                 }
                 startLoad(lock);
+            }
+        }
+        for (final UnloadSave save : unloadSaves.values()) {
+            if (save.attempt.getCount() == 0) {
+                plugin.getServer().getAsyncScheduler().runNow(plugin, _ -> trySave(save));
             }
         }
         lookForUnlisted();
