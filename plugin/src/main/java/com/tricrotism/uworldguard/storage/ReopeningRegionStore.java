@@ -95,7 +95,7 @@ public final class ReopeningRegionStore implements RegionStore {
         } catch (final Exception | Error e) {
             final String reason = explain(e);
             failure = new Failure(reason, nanos.getAsLong(), asked);
-            tell(reason);
+            tell(reason, e instanceof UnreadableConfigException);
             throw new IOException(reason);
         }
         opened = store;
@@ -107,28 +107,34 @@ public final class ReopeningRegionStore implements RegionStore {
             store.startupDone();
         }
         if (told) {
-            log.info("The region database is open. The worlds unlock as their regions load.");
+            log.info("The region storage is open. The worlds unlock as their regions load.");
         }
         return store;
     }
 
-    private void tell(final String reason) {
+    private void tell(final String reason, final boolean unreadableConfig) {
         if (told) {
             log.severe("Every world is still LOCKED: " + reason + ".");
             return;
         }
         told = true;
-        log.severe("Every world is LOCKED, because the region database cannot be opened: " + reason + ". Until it"
-            + " opens, nobody can build, break, open containers, use blocks or fight, except staff with /uwg bypass"
-            + " on. Nothing is saved, so the stored regions stay as they are. What to do: start the database or"
-            + " correct storage.sql in config.yml. A running database is found again by itself within 5 minutes, or"
-            + " at once with /uwg reload. A change to storage.sql needs a restart.");
+        log.severe("Every world is LOCKED, because " + (unreadableConfig
+            ? reason + ". It may say that the regions are in a database, so nobody can tell where they are"
+            : "the region database cannot be opened: " + reason) + ". Until then, nobody can build, break, open"
+            + " containers, use blocks or fight, except staff with /uwg bypass on. Nothing is saved, so the stored"
+            + " regions stay as they are. What to do: " + (unreadableConfig
+            ? "repair that line in config.yml, then run /uwg reload. Every other setting is at its default until then."
+            : "start the database or correct storage.sql in config.yml. A running database is found again by itself"
+            + " within 5 minutes, or at once with /uwg reload. A change to storage.sql needs a restart."));
     }
 
     /**
      * What went wrong, in words of its own rather than the driver's.
      */
     static String explain(final Throwable failure) {
+        if (failure instanceof UnreadableConfigException) {
+            return failure.getMessage();
+        }
         if (!(failure instanceof final SQLException sql)) {
             return "opening it failed with " + failure.getClass().getSimpleName();
         }

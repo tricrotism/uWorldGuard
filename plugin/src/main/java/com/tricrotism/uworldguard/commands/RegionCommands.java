@@ -1341,9 +1341,14 @@ public final class RegionCommands {
     @Permission("uworldguard.reload")
     public void reload(final CommandSender sender) {
         messages.reload();
-        plugin.reloadSettings();
-        success(sender, "Reloaded messages and config. "
-            + "<gray>(storage, selection.wand-item, updates.check and compatibility still need a restart.)");
+        final String problem = plugin.reloadSettings();
+        if (problem == null) {
+            success(sender, "Reloaded messages and config. "
+                + "<gray>(storage, selection.wand-item, updates.check and compatibility still need a restart.)");
+        } else {
+            error(sender, "Reloaded messages, but config.yml cannot be read: <problem>. The settings in force stay as"
+                + " they are. Repair the file and run this again.", Placeholder.unparsed("problem", problem));
+        }
         retryLocked(sender);
     }
 
