@@ -90,6 +90,69 @@ public final class DefaultDomain {
         players = out;
     }
 
+    /**
+     * Adds every player in {@code uuids}, in any order and with repeats allowed, for the price of one
+     * copy of the list. Readers see all of them or none. What {@link #getPlayers} returned is already
+     * sorted, so an empty domain takes it over without copying.
+     *
+     * @return whether any of them was missing before
+     */
+    public boolean addPlayers(final Collection<UUID> uuids) {
+        final UUID[] added = sorted(uuids);
+        return added.length != 0 && merge(added);
+    }
+
+    private synchronized boolean merge(final UUID[] added) {
+        final UUID[] held = players;
+        if (held.length == 0) {
+            players = added;
+            return true;
+        }
+        int missing = 0;
+        for (final UUID uuid : added) {
+            if (search(held, uuid) < 0) {
+                missing++;
+            }
+        }
+        if (missing == 0) {
+            return false;
+        }
+        final UUID[] out = new UUID[held.length + missing];
+        int from = 0;
+        int size = 0;
+        for (final UUID uuid : added) {
+            final int at = search(held, uuid);
+            if (at < 0) {
+                final int insert = -at - 1;
+                System.arraycopy(held, from, out, size, insert - from);
+                size += insert - from;
+                out[size++] = uuid;
+                from = insert;
+            }
+        }
+        System.arraycopy(held, from, out, size, held.length - from);
+        players = out;
+        return true;
+    }
+
+    /**
+     * {@code uuids} as this class stores players: in order, each once, in an array nothing writes to.
+     */
+    private static UUID[] sorted(final Collection<UUID> uuids) {
+        if (uuids instanceof Snapshot<UUID> snapshot) {
+            return snapshot.elements;
+        }
+        final UUID[] out = uuids.toArray(NO_PLAYERS);
+        Arrays.sort(out);
+        int size = 0;
+        for (final UUID uuid : out) {
+            if (size == 0 || !uuid.equals(out[size - 1])) {
+                out[size++] = uuid;
+            }
+        }
+        return size == out.length ? out : Arrays.copyOf(out, size);
+    }
+
     public synchronized void removePlayer(final UUID uuid) {
         refuseWhileFrozen();
         final UUID[] held = players;

@@ -39,4 +39,43 @@ class CollisionServiceTest {
 
         assertTrue(team.hasEntry(player.getName()), "the resync re-adds the player");
     }
+
+    /**
+     * The server throws on a bulk removal that names a player outside the team.
+     */
+    @Test
+    void aCrowdLeavingWithAPlayerAnotherPluginTookIsRemovedTogether() {
+        final ServerMock server = MockBukkit.mock();
+        final PluginMock plugin = MockBukkit.createMockPlugin("uWorldGuard");
+        final PlayerMock taken = server.addPlayer();
+        final PlayerMock other = server.addPlayer();
+        final CollisionService collision = new CollisionService(plugin);
+        collision.set(taken, true);
+        collision.set(other, true);
+        server.getScheduler().performTicks(1);
+        final Team team = server.getScoreboardManager().getMainScoreboard().getTeam("uwg_nocollision");
+        assertNotNull(team);
+        assertEquals(2, team.getEntries().size());
+
+        team.removeEntry(taken.getName());
+        collision.set(taken, false);
+        collision.set(other, false);
+        server.getScheduler().performTicks(1);
+
+        assertTrue(team.getEntries().isEmpty());
+    }
+
+    @Test
+    void enteringAndLeavingInOneTickNeverTouchesTheTeam() {
+        final ServerMock server = MockBukkit.mock();
+        final PluginMock plugin = MockBukkit.createMockPlugin("uWorldGuard");
+        final PlayerMock player = server.addPlayer();
+        final CollisionService collision = new CollisionService(plugin);
+
+        collision.set(player, true);
+        collision.set(player, false);
+        server.getScheduler().performTicks(1);
+
+        assertNull(server.getScoreboardManager().getMainScoreboard().getTeam("uwg_nocollision"));
+    }
 }

@@ -1,6 +1,7 @@
 package com.tricrotism.uworldguard.integration;
 
 import com.sk89q.worldguard.domains.DefaultDomain;
+import com.sk89q.worldguard.domains.PlayerDomain;
 import com.sk89q.worldguard.protection.managers.storage.StorageException;
 import com.sk89q.worldguard.protection.regions.ProtectedRegion;
 import com.tricrotism.uworldguard.region.ApplicableRegionSet;
@@ -11,6 +12,7 @@ import com.tricrotism.uworldguard.wgcompat.RegionAdapters;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -87,6 +89,28 @@ class CompatDomainEditsTest {
         assertTrue(plot.getMembers().containsPlayer(MEMBER));
         assertTrue(manager.clearDirty(), "the world is marked for saving");
         assertSame(before, manager.getApplicableRegions(3, 64, 3), "a membership edit retires no set");
+    }
+
+    @Test
+    void aBulkMemberEditMarksTheWorldOnlyWhenItChangesSomething() {
+        final ProtectedRegion region = added();
+        final DefaultDomain other = new DefaultDomain();
+        other.addPlayer(OWNER);
+        other.addPlayer(MEMBER);
+        manager.clearDirty();
+
+        region.getMembers().addAll(other);
+        assertTrue(manager.clearDirty());
+        region.getMembers().addAll(other);
+        region.setMembers(other);
+        region.getMembers().setPlayerDomain(new PlayerDomain(other.getPlayerDomain()));
+        assertFalse(manager.clearDirty());
+
+        other.removePlayer(OWNER);
+        assertTrue(plot.getMembers().containsPlayer(OWNER), "the lists are separate after a copy");
+        region.getMembers().setPlayerDomain(other.getPlayerDomain());
+        assertTrue(manager.clearDirty(), "a removal alone marks the world");
+        assertEquals(Set.of(MEMBER), plot.getMembers().getPlayers());
     }
 
     @Test

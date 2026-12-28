@@ -710,6 +710,10 @@ It goes to every such client, not just the affected player: each client predicts
 bystander who does not know you are uncollidable keeps pushing themselves off you and rubber-bands against a server that
 disagrees.
 
+Everyone who crosses in the same tick is sent as one change per client, so a crowd entering an arena together costs each
+client one packet. A player who has a team on the viewer's own scoreboard gets a team of their own that carries its
+nametag, and goes back to it on leaving.
+
 Tab and nametag plugins (TAB, LuckPerms nametags) move players into their own teams on the main scoreboard, and a
 player can be in only one team per scoreboard. While anyone is collision-disabled, uWorldGuard checks every 2 seconds
 and puts those players back, re-sending the packet team with them.
@@ -719,9 +723,13 @@ and puts those players back, re-sending the packet team with them.
 someone is collision-free get it within 2 seconds. A tab plugin that blocks other plugins' team packets (TAB's
 `anti-override`) stops it, so use that plugin's own collision setting instead.
 
-Known limitations: if another plugin moves a player onto a per-player scoreboard *while* they are already inside a
-`disable-collision` region, their client is not re-sent the team until they leave and re-enter. There is no event to
-notice the switch. When uWorldGuard is disabled, every client is sent the packet team's removal, on Folia too.
+A client disconnects when it is told to remove a player from a team they are not in. uWorldGuard's packet teams take
+players out of the team another plugin put them in, so from the first one it sends, it checks outgoing team packets and
+corrects any removal that would do this.
+
+A player who joins on, or is moved to, a per-player scoreboard while others are inside a `disable-collision` region is
+sent the team within 2 seconds. When uWorldGuard is disabled, every client is sent the packet teams' removal, on Folia
+too. A plugin that sends its teams as packets only has to send a player's nametag again after they leave the region.
 
 ### WorldGuard compatibility
 
