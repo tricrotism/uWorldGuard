@@ -28,7 +28,7 @@ Test servers and builds are the expensive part of working here. Run every check 
 - **At most two Gradle builds at once.**
 - **In game, rerun only the check that failed** until it passes, then do one full pass per server on the final jar.
 - **Restart a test server only when its jar or config changed.** Batch fixes into one restart.
-- **Never search a whole drive or home folder.** Dependency jars are in `~/.gradle/caches/modules-2/files-2.1/<group>/<artifact>/`. If a jar is not where you expect, ask or download it.
+- **Never search a whole drive or home folder.** `java tools/Find.java jar <part of name>` finds a jar and `java tools/Find.java class <Name>` finds the jars holding a class, in seconds. They cover the Gradle cache, `~/.m2` and `plugin/run`; add other folders, such as a test server, with `--in <folder>`. If it finds nothing, ask or download the jar.
 
 ---
 
