@@ -41,8 +41,10 @@ import java.util.concurrent.ConcurrentHashMap;
  * The reconcile is skipped when no region uses the flag and nothing is covered, and so is each world
  * on its own terms: the signature walks every region in a world, so without the per-world test one
  * region setting the flag in one world cost a full walk of every other world every period, on the
- * global thread. A chunk no region covers any more loses its ticket on its own region thread, and a
- * per-region chunk-span cap stops one oversized region from pinning an unbounded number of chunks.
+ * global thread. A world that does use it is walked again only after an edit that could concern the
+ * flag, so claims coming and going without it cost nothing here. A chunk no region covers any more
+ * loses its ticket on its own region thread, and a per-region chunk-span cap stops one oversized
+ * region from pinning an unbounded number of chunks.
  */
 @NullMarked
 public final class ChunkUnloadService {
@@ -54,9 +56,15 @@ public final class ChunkUnloadService {
     private final RegionContainerImpl container;
     private final Map<UUID, Set<Long>> wanted = new ConcurrentHashMap<>();
     private final Map<UUID, Set<Long>> held = new ConcurrentHashMap<>();
-    private final Map<UUID, Long> signatures = new ConcurrentHashMap<>();
+    private final Map<UUID, Walk> walks = new ConcurrentHashMap<>();
     private final Set<String> warned = ConcurrentHashMap.newKeySet();
     private volatile @Nullable ScheduledTask task;
+
+    /**
+     * A world's last walk: the manager walked, since a world loaded again gets a new one, the edit
+     * count read before it, and the signature it gave.
+     */
+    private record Walk(RegionManager manager, long edits, long signature) {}
 
     public ChunkUnloadService(final Plugin plugin, final RegionContainerImpl container) {
         this.plugin = plugin;
@@ -83,7 +91,7 @@ public final class ChunkUnloadService {
 
     /**
      * Forgets a world's ticket bookkeeping when it unloads. The server drops the real tickets with
-     * the world, but {@code held} would go on claiming they exist and {@code signatures} would go
+     * the world, but {@code held} would go on claiming they exist and {@code walks} would go
      * on matching — so if that world were loaded again the reconcile would decide there was nothing
      * to do and chunk-unload would quietly stop being enforced there for the rest of the session.
      */
@@ -91,7 +99,7 @@ public final class ChunkUnloadService {
         final UUID uid = world.getUID();
         wanted.remove(uid);
         held.remove(uid);
-        signatures.remove(uid);
+        walks.remove(uid);
         warned.removeIf(key -> key.startsWith(uid + ":"));
     }
 
@@ -147,9 +155,14 @@ public final class ChunkUnloadService {
             if (!manager.anyRegionUses(Flags.CHUNK_UNLOAD) && !wanted.containsKey(uid)) {
                 continue;
             }
-            final long signature = signatureOf(manager);
-            final Long previous = signatures.get(uid);
-            if (previous != null && previous == signature) {
+            final long edits = ProtectedRegion.uwgChunkUnloadEdits();
+            final Walk previous = walks.get(uid);
+            if (previous != null && previous.manager() == manager && previous.edits() == edits) {
+                continue;
+            }
+            final Walk walk = new Walk(manager, edits, signatureOf(manager));
+            if (previous != null && previous.signature() == walk.signature()) {
+                walks.put(uid, walk);
                 continue;
             }
 
@@ -167,7 +180,7 @@ public final class ChunkUnloadService {
                     }
                 }
             }
-            signatures.put(uid, signature);
+            walks.put(uid, walk);
         }
     }
 
