@@ -26,8 +26,9 @@ storage:
         url: "jdbc:sqlite:plugins/uWorldGuard/regions.db"
         user: ""
         password: ""
-        # Seconds to wait for a MySQL or MariaDB server to answer before giving up, so an
-        # unreachable database fails startup quickly instead of hanging it. 0 leaves it to the
+        # Seconds to wait for a MySQL or MariaDB server to answer before giving up. An unreachable
+        # database holds the server start up this long once, and every world stays locked until the
+        # database is back. 0 leaves it to the
         # driver. Ignored for SQLite, and when the URL already sets connectTimeout.
         connect-timeout-seconds: 10
         # Seconds to wait for a reply from a MySQL or MariaDB server that has gone silent before the

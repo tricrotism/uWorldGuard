@@ -390,6 +390,7 @@ public final class RegionSerializer {
             throw new InvalidConfigurationException("it is empty or has no 'regions:' section");
         }
         refuseCutOff(text);
+        refuseEmptyRegion(text);
 
         final Map<String, String> parents = new HashMap<>();
         final Map<String, Integer> droppedFlags = new TreeMap<>();
@@ -463,6 +464,76 @@ public final class RegionSerializer {
             throw new InvalidConfigurationException("it stops after '"
                 + text.substring(text.lastIndexOf('\n', end - 1) + 1, end).strip() + "' with nothing under it");
         }
+    }
+
+    /**
+     * A region's name with nothing under it, which Bukkit leaves out as well, so the next save would
+     * drop the region. Reads the text, as the parsed document no longer shows it.
+     *
+     * <p>In a document written as an indented block, a line at the first region's indent is always a
+     * region's name, since everything belonging to a region is indented deeper. Any other way of writing
+     * it is left alone.
+     */
+    private static void refuseEmptyRegion(final String text) throws InvalidConfigurationException {
+        int regionIndent = -1;
+        boolean inside = false;
+        String empty = null;
+        for (int start = 0, end; start < text.length(); start = end + 1) {
+            end = text.indexOf('\n', start);
+            if (end < 0) {
+                end = text.length();
+            }
+            int first = start;
+            while (first < end && text.charAt(first) == ' ') {
+                first++;
+            }
+            if (first == end || text.charAt(first) == '#' || text.charAt(first) == '\r') {
+                continue;
+            }
+            final int indent = first - start;
+            if (indent == 0) {
+                if (empty != null) {
+                    break;
+                }
+                inside = text.startsWith("regions:", start) && endsInName(text, start, end);
+                regionIndent = -1;
+                continue;
+            }
+            if (!inside) {
+                continue;
+            }
+            if (regionIndent < 0) {
+                regionIndent = indent;
+            }
+            if (empty != null && indent <= regionIndent && text.charAt(first) != '-') {
+                break;
+            }
+            empty = indent == regionIndent && endsInName(text, first, end) ? text.substring(first, end).strip() : null;
+        }
+        if (empty != null) {
+            throw new InvalidConfigurationException("region '" + empty.substring(0, empty.indexOf(':'))
+                + "' has nothing under its name. Restore it, or delete that line if the region is not wanted");
+        }
+    }
+
+    /**
+     * Whether the line is a key alone, with no value after the colon except a comment.
+     */
+    private static boolean endsInName(final String text, final int from, final int to) {
+        final int colon = text.indexOf(':', from);
+        if (colon < 0 || colon >= to) {
+            return false;
+        }
+        for (int i = colon + 1; i < to; i++) {
+            final char c = text.charAt(i);
+            if (c == '#') {
+                return true;
+            }
+            if (c != ' ' && c != '\t' && c != '\r') {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**

@@ -494,8 +494,9 @@ storage:
         url: "jdbc:sqlite:plugins/uWorldGuard/regions.db"
 ```
 
-If the database can't be opened at startup, uWorldGuard disables itself instead of running unprotected on empty YAML
-files.
+If the database can't be opened at startup, every world is locked until it can, as described below. The console says what
+is wrong, and nothing falls back to YAML files. Once the database runs, the worlds unlock without a restart. A change to
+`storage.sql` itself still needs one.
 
 A MySQL or MariaDB server that stops answering makes a load or save fail after `storage.sql.read-timeout-seconds` (120).
 Autosaves try again at the next one. When the server stops, the final saves get `storage.shutdown-save-limit-seconds`

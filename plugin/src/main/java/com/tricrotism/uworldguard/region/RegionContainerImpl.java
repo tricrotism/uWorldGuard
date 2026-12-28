@@ -239,6 +239,7 @@ public final class RegionContainerImpl implements RegionContainer {
      * @return the names of the locked worlds
      */
     public List<String> retryLocked(final BiConsumer<String, @Nullable String> done) {
+        store.retryNow();
         final List<String> names = new ArrayList<>();
         for (final Loaded entry : loaded.values()) {
             final Lock lock = entry.lock();
@@ -395,6 +396,9 @@ public final class RegionContainerImpl implements RegionContainer {
             }
             plugin.getServer().getAsyncScheduler().runDelayed(plugin, _ -> retry(lock, failures),
                 seconds, TimeUnit.SECONDS);
+            if (store.isDown()) {
+                return;
+            }
             if (failures > 1) {
                 plugin.getLogger().severe("World '" + lock.name + "' is still LOCKED: " + reason(failure)
                     + ". Next try in " + seconds + " seconds, or run /uwg reload.");
@@ -469,10 +473,12 @@ public final class RegionContainerImpl implements RegionContainer {
                 }
                 lock.announced = true;
             }
-            plugin.getLogger().warning("World '" + lock.name + "' is LOCKED while its regions load, which is taking"
-                + " long. " + LOCKED_MEANS + " It unlocks by itself once they are there. If this message comes back,"
-                + " check " + store.location(lock.name) + ". An earlier save of this world that hangs also holds it up,"
-                + " until the server is restarted.");
+            if (!store.isDown()) {
+                plugin.getLogger().warning("World '" + lock.name + "' is LOCKED while its regions load, which is"
+                    + " taking long. " + LOCKED_MEANS + " It unlocks by itself once they are there. If this message"
+                    + " comes back, check " + store.location(lock.name) + ". An earlier save of this world that hangs"
+                    + " also holds it up, until the server is restarted.");
+            }
             watchLoad(lock, load, RETRY_SECONDS[RETRY_SECONDS.length - 1]);
         }, seconds, TimeUnit.SECONDS);
     }

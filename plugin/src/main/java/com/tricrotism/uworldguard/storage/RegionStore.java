@@ -54,6 +54,19 @@ public interface RegionStore {
     default void startupDone() {}
 
     /**
+     * Whether the backend as a whole is not open. It then tells the console so itself, once for every
+     * world, and the worlds do not each repeat it.
+     */
+    default boolean isDown() {
+        return false;
+    }
+
+    /**
+     * An admin asked for another try, so the next load must not be answered from an earlier failure.
+     */
+    default void retryNow() {}
+
+    /**
      * Release anything the backend registered outside this plugin, after the final save. A file-backed
      * store holds nothing, so the default does nothing.
      */

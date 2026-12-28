@@ -141,6 +141,48 @@ class RegionSerializerTest {
         assertEquals(read(serializer.toYamlTree(manager)), read(serializer.toYaml(manager)));
     }
 
+    private static final String CLAIM = "    type: cuboid\n    min: [0, 0, 0]\n    max: [9, 9, 9]\n";
+
+    private static Set<String> load(final String text) throws Exception {
+        final RegionManager manager = new RegionManager();
+        new RegionSerializer().fromYaml(text, manager);
+        final Set<String> ids = new TreeSet<>();
+        manager.getRegions().forEach(region -> ids.add(region.getId()));
+        return ids;
+    }
+
+    /**
+     * Bukkit leaves a name with nothing under it out, and the next save would then drop the region.
+     */
+    @Test
+    void aRegionNameWithNothingUnderItIsRefused() {
+        for (final String empty : List.of("  spawn:\n", "  spawn:   \n", "  spawn: # todo\n", "  \"spawn\":\r\n",
+            "  spawn:\n\n", "  spawn:\n  # its flags\n    # were here\n")) {
+            for (final String text : List.of("regions:\n" + empty + "  shop:\n" + CLAIM,
+                "regions:\n  shop:\n" + CLAIM + empty + "  mine:\n" + CLAIM,
+                "regions:\n  shop:\n" + CLAIM + empty + "version: 1\n")) {
+                final Exception refused = assertThrows(Exception.class, () -> load(text), text);
+                assertTrue(refused.getMessage().contains("spawn"), refused.getMessage());
+            }
+        }
+    }
+
+    /**
+     * What an admin may leave behind while editing: empty lists under a region, comments, wide or narrow
+     * indents, inline maps, and other sections that have empty names of their own.
+     */
+    @Test
+    void handEditedFilesThatHoldEveryRegionStillLoad() throws Exception {
+        assertEquals(Set.of("shop", "spawn"), load("regions:\n  spawn: # the town\n    # wide\n" + CLAIM
+            + "    owners:\n    members:\n    flags:\n  # between\n\n  shop: {type: cuboid, min: [1, 1, 1], max: [2, 2, 2]}\n"));
+        assertEquals(Set.of("shop", "spawn"), load(("regions:\n        spawn:\n" + CLAIM.replace("    ", "          ")
+            + "          flags:\n        shop:\n" + CLAIM.replace("    ", "         ")).replace("\n", "\r\n")));
+        assertEquals(Set.of("spawn"), load("notes:\n  spawn:\n  shop:\nregions:\n  spawn:\n" + CLAIM
+            + "    flags:\n      greeting: |\n        shop:\n        mine:\n      farewell: \"a\n         b:\"\nother:\n  shop:\n  x: 1\n"));
+        assertEquals(Set.of("spawn"), load("regions: {spawn: {type: cuboid, min: [1, 1, 1], max: [2, 2, 2]}}\n"));
+        assertEquals(Set.of(), load("regions: {}\n"));
+    }
+
     @Test
     void anEmptyWorldWritesAnEmptyMap() throws Exception {
         final RegionSerializer serializer = new RegionSerializer();

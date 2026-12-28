@@ -449,6 +449,16 @@ public final class UniverseRegionStore implements RegionStore, RegionLifecycleLi
     }
 
     @Override
+    public boolean isDown() {
+        return legacy.isDown();
+    }
+
+    @Override
+    public void retryNow() {
+        legacy.retryNow();
+    }
+
+    @Override
     public void startupDone() {
         legacy.startupDone();
     }

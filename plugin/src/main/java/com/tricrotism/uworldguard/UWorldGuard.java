@@ -19,6 +19,7 @@ import com.tricrotism.uworldguard.selection.SelectionService;
 import com.tricrotism.uworldguard.selection.WandSelectionProvider;
 import com.tricrotism.uworldguard.service.*;
 import com.tricrotism.uworldguard.storage.RegionStore;
+import com.tricrotism.uworldguard.storage.ReopeningRegionStore;
 import com.tricrotism.uworldguard.storage.SqlRegionStore;
 import com.tricrotism.uworldguard.storage.YamlRegionStore;
 import com.tricrotism.uworldguard.text.ChatTags;
@@ -186,10 +187,6 @@ public final class UWorldGuard extends com.sk89q.worldguard.bukkit.WorldGuardPlu
         final boolean worldGuardCompat = prepareWorldGuardCompat();
 
         final RegionStore store = createStore(settings);
-        if (store == null) {
-            getServer().getPluginManager().disablePlugin(this);
-            return;
-        }
         this.store = store;
 
         final RegionContainerImpl regionContainer = new RegionContainerImpl(this, store);
@@ -374,36 +371,33 @@ public final class UWorldGuard extends com.sk89q.worldguard.bukkit.WorldGuardPlu
         }
     }
 
-    private @Nullable RegionStore createStore(final Settings settings) {
+    private RegionStore createStore(final Settings settings) {
         final RegionStore configured = createConfiguredStore(settings);
-        if (configured == null) {
-            return null;
-        }
         final RegionStore universe = createUniverseStore(configured);
         return universe != null ? universe : configured;
     }
 
     /**
-     * The backend {@code config.yml} selects, or null when SQL is selected and cannot be opened.
-     * Falling back to YAML there enforced an empty or stale copy of the regions and split every
-     * later edit between two stores, so the caller refuses to enable instead.
+     * The backend {@code config.yml} selects. An SQL database is opened when the first world loads, and
+     * while it cannot be opened every world stays locked. Falling back to YAML there would enforce an
+     * empty or stale copy of the regions and split every later edit between two stores, and disabling
+     * the plugin would leave every world open.
      */
-    private @Nullable RegionStore createConfiguredStore(final Settings settings) {
+    private RegionStore createConfiguredStore(final Settings settings) {
         if (settings.storageSettingsDisagree()) {
             getLogger().warning("storage.type is '" + settings.storageType() + "' but storage.sql.enabled"
                 + " does not match it. SQL storage is only used when both select it, so regions are"
                 + " stored in YAML.");
         }
         if (settings.isSqlEnabled()) {
-            try {
-                getLogger().info("Using SQL storage backend.");
-                return new SqlRegionStore(settings.sqlUrl(), settings.sqlUser(), settings.sqlPassword(),
-                    settings.sqlConnectTimeoutSeconds(), settings.sqlReadTimeoutSeconds());
-            } catch (final Exception e) {
-                getLogger().log(Level.SEVERE, "Failed to initialise SQL storage. uWorldGuard is disabling"
-                    + " itself rather than run without its regions. Fix storage.sql and restart.", e);
-                return null;
-            }
+            getLogger().info("Using SQL storage backend.");
+            final String url = settings.sqlUrl();
+            final String user = settings.sqlUser();
+            final String password = settings.sqlPassword();
+            final int connectTimeout = settings.sqlConnectTimeoutSeconds();
+            final int readTimeout = settings.sqlReadTimeoutSeconds();
+            return new ReopeningRegionStore(
+                () -> new SqlRegionStore(url, user, password, connectTimeout, readTimeout), getLogger());
         }
         return new YamlRegionStore(getDataFolder());
     }
