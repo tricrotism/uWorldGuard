@@ -528,9 +528,13 @@ If uWorldGuard itself fails while starting, every world is locked in the same wa
 console shows the error. `/wg reload` can't undo that.
 
 A region file ends with `# end of regions`. If its first line is there and that last line isn't, the file was cut off
-and the world is locked, so keep both when you edit it by hand. Add regions between them. What stands below the last line
-is read too if it can be, and the console says so if not. With both lines there, a file may be left without any regions.
-In a file without them, write `regions: {}` for that.
+and the world is locked, so keep both when you edit it by hand. Add regions between them. Regions below the last line are
+read too, and a mistake there locks the world like one above it. So does a second `regions:` line, or two regions with the
+same name, since only one of them could be loaded. With both lines there, a file may be left without any regions. In a file
+without them, write `regions: {}` for that.
+
+The `regions` folder or a single region file can be a link to another drive. While that drive is missing, the worlds
+stay locked and the link is left alone.
 
 On UniverseSpigot, uWorldGuard detects the server and keeps regions in its built-in region service.
 That service's files store them and its index answers lookups. Each world migrates automatically from the storage

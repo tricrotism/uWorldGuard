@@ -215,21 +215,85 @@ class YamlRegionStoreTest {
         assertEquals(List.of(), logged);
     }
 
+    private static final String CLAIM = "    type: cuboid\n    min: [0, 0, 0]\n    max: [9, 9, 9]\n";
+
     /**
-     * The regions above are complete, so the world opens, and the console says what was left out.
+     * Opening the world without that text would let the next save erase it.
      */
     @ParameterizedTest
-    @ValueSource(strings = {"hello world\n", "  shop:\n", "  shop:\n    type: cone\n", "regions:\n" + SHOP, "\t- x: [\n"})
-    void whatCannotBeReadBelowTheLastLineIsLeftOutAloud(final String below, @TempDir final Path folder) throws Exception {
+    @ValueSource(strings = {"hello world\n", "  shop:\n", "  shop:\n    type: cone\n", "regions:\n" + SHOP, "\t- x: [\n",
+        "  shop:\n    type: cuboid\n    min: [0, 0, 0]\n    max: [9, 9, 9\n", "  claim-1:\n" + CLAIM, "  Claim-1:\n" + CLAIM})
+    void whatCannotBeReadBelowTheLastLineRefusesTheFileAndSaysWhere(final String below, @TempDir final Path folder) throws Exception {
         final YamlRegionStore store = new YamlRegionStore(folder.toFile());
         store.save("world", threeClaims());
         final Path file = folder.resolve("regions").resolve("world.yml");
-        final String whole = Files.readString(file);
+        Files.writeString(file, Files.readString(file) + below);
 
-        final List<String> logged = RegionDocuments.logged(() ->
-            assertEquals(Set.of("claim-0", "claim-1", "claim-2"), ids(store, file, whole + below)));
-        assertEquals(1, logged.size(), logged.toString());
-        assertTrue(logged.getFirst().contains("World 'world'") && logged.getFirst().contains("below"), logged.toString());
+        final Exception refused = assertThrows(InvalidConfigurationException.class, () -> store.load("world", new RegionManager()));
+        assertTrue(refused.getMessage().startsWith("what stands below its last line ('# end of regions') is wrong"),
+            refused.getMessage());
+    }
+
+    @Test
+    void aMistakeAboveTheLastLineIsNotBlamedOnWhatStandsBelow(@TempDir final Path folder) throws Exception {
+        final YamlRegionStore store = new YamlRegionStore(folder.toFile());
+        store.save("world", threeClaims());
+        final Path file = folder.resolve("regions").resolve("world.yml");
+        Files.writeString(file, Files.readString(file).replaceFirst("type: cuboid", "type: cone") + SHOP);
+
+        final Exception refused = assertThrows(InvalidConfigurationException.class, () -> store.load("world", new RegionManager()));
+        assertFalse(refused.getMessage().contains("below"), refused.getMessage());
+    }
+
+    /**
+     * YAML keeps the last of two sections, or of two regions of one name, and drops the other.
+     */
+    @Test
+    void twoFilesPastedIntoOneAreRefused(@TempDir final Path folder) throws Exception {
+        final YamlRegionStore store = new YamlRegionStore(folder.toFile());
+        final RegionSerializer serializer = new RegionSerializer();
+        store.save("world", threeClaims());
+        final Path file = folder.resolve("regions").resolve("world.yml");
+        final String whole = Files.readString(file);
+        final String old = serializer.toYaml(threeClaims());
+        final String shop = "regions:\n" + SHOP;
+
+        for (final String pasted : List.of(whole + whole, old + old, old + whole, whole + "\n\n" + whole, old + shop, shop + old,
+            shop + "\"regions\":\n" + SHOP, "{regions: {}, regions: {}}\n", "# a\nregions: {}\n" + shop)) {
+            assertFalse(serializer.fromStreamed(pasted, new RegionManager()), pasted);
+            Files.writeString(file, pasted);
+            final Exception refused = assertThrows(InvalidConfigurationException.class,
+                () -> store.load("world", new RegionManager()), pasted);
+            assertTrue(refused.getMessage().contains("more than one 'regions:' section"), refused.getMessage());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"regions:\n" + SHOP + "  spawn:\n" + CLAIM + SHOP, "regions:\n" + SHOP + "  \"shop\":\n" + CLAIM,
+        "regions:\n" + SHOP + "  Shop:\n" + CLAIM, "regions: {a: {type: global}, a: {type: global}}\n",
+        "regions:\n" + SHOP + "  \"sh\\u006fp\":\n" + CLAIM})
+    void twoRegionsOfOneNameAreRefused(final String text, @TempDir final Path folder) throws Exception {
+        final Path file = Files.createDirectories(folder.resolve("regions")).resolve("world.yml");
+        Files.writeString(file, text);
+
+        final Exception refused = assertThrows(InvalidConfigurationException.class,
+            () -> new YamlRegionStore(folder.toFile()).load("world", new RegionManager()));
+        assertTrue(refused.getMessage().contains("is there twice"), refused.getMessage());
+    }
+
+    /**
+     * What only looks like a second section or name: in a text, a comment, another section or deeper down.
+     */
+    @Test
+    void whatOnlyLooksLikeASecondRegionIsNotRefused(@TempDir final Path folder) throws Exception {
+        final YamlRegionStore store = new YamlRegionStore(folder.toFile());
+        final Path file = Files.createDirectories(folder.resolve("regions")).resolve("world.yml");
+        final String greeting = "    flags:\n      greeting: 'a\n\n  shop:\n\nregions:\n\n  b'\n";
+        final String nested = "    flags:\n      regions: x\n      shop: y\n";
+
+        assertEquals(Set.of("shop"), ids(store, file, "regions:\n" + SHOP + greeting));
+        assertEquals(Set.of("shop"), ids(store, file, "#regions:\nregions:\n  #shop:\n" + SHOP + nested + "# shop:\n"));
+        assertEquals(Set.of("shop"), ids(store, file, "version: 1\nregions:\n" + SHOP + "other:\n  shop: 1\n  regions: 2\n"));
     }
 
     /**
