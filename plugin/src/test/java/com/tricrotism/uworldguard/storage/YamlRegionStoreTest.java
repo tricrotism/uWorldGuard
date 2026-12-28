@@ -149,6 +149,54 @@ class YamlRegionStoreTest {
         return ids;
     }
 
+    /**
+     * With both lines there nothing is missing, so an admin has taken the regions out.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"", "\n\n", "regions:\n", "regions:", "regions:   # none left\n\n", "# all gone\nregions:\n  # spawn:\n",
+        "regions: {}\n", "regions:\r\n"})
+    void aCompleteFileWithoutRegionsIsAWorldWithoutRegions(final String between, @TempDir final Path folder) throws Exception {
+        final YamlRegionStore store = new YamlRegionStore(folder.toFile());
+        store.save("world", threeClaims());
+        final Path file = folder.resolve("regions").resolve("world.yml");
+        final String whole = Files.readString(file);
+        final String first = whole.substring(0, whole.indexOf('\n') + 1);
+        final String emptied = first + between + (between.endsWith("\n") || between.isEmpty() ? "" : "\n") + "# end of regions\n";
+
+        assertEquals(Set.of(), ids(store, file, emptied));
+        assertEquals(Set.of(), ids(store, file, "# main world\n" + emptied));
+        assertFalse(loads(store, file, first + between), "without the last line it may have lost them");
+        if (between.startsWith("regions:") && !between.contains("{}")) {
+            assertEquals(Set.of("shop"), ids(store, file, emptied + SHOP));
+        }
+    }
+
+    /**
+     * Regions that are there but not under {@code regions:} are not an empty world.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"regions:\nspawn:\n  type: cuboid\n", "region:\n  spawn:\n    type: cuboid\n", "regions:\n  spawn:\n"})
+    void aCompleteFileWhoseRegionsCannotBeFoundIsRefused(final String between, @TempDir final Path folder) throws Exception {
+        final YamlRegionStore store = new YamlRegionStore(folder.toFile());
+        store.save("world", threeClaims());
+        final Path file = folder.resolve("regions").resolve("world.yml");
+        final String whole = Files.readString(file);
+
+        assertFalse(loads(store, file, whole.substring(0, whole.indexOf('\n') + 1) + between + "# end of regions\n"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "\n", "regions:\n", "regions:\n  # spawn:\n"})
+    void anOlderFileWithoutRegionsSaysWhatToWriteInstead(final String text, @TempDir final Path folder) throws Exception {
+        final Path file = Files.createDirectories(folder.resolve("regions")).resolve("world.yml");
+        Files.writeString(file, text);
+        final YamlRegionStore store = new YamlRegionStore(folder.toFile());
+
+        final Exception refused = assertThrows(InvalidConfigurationException.class, () -> store.load("world", new RegionManager()));
+        assertTrue(refused.getMessage().contains("regions: {}"), refused.getMessage());
+        assertEquals(Set.of(), ids(store, file, "regions: {}\n"));
+    }
+
     private static final String SHOP = "  shop:\n    type: cuboid\n    min: [900, 0, 0]\n    max: [909, 9, 9]\n";
 
     @Test

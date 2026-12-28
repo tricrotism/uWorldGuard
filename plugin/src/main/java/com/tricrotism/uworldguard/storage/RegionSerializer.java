@@ -424,7 +424,8 @@ public final class RegionSerializer {
         yaml.loadFromString(text);
         final ConfigurationSection root = yaml.getConfigurationSection("regions");
         if (root == null) {
-            throw new InvalidConfigurationException("it is empty or has no 'regions:' section");
+            throw new InvalidConfigurationException("it holds nothing under 'regions:', so its regions may have been"
+                + " lost. If the world is meant to have none, write 'regions: {}' instead");
         }
         refuseEmptyRegion(text);
 
