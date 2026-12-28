@@ -17,6 +17,7 @@ import org.mockbukkit.mockbukkit.ServerMock;
 import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.StringWriter;
+import java.lang.reflect.Method;
 import java.sql.SQLException;
 import java.sql.SQLNonTransientConnectionException;
 import java.util.*;
@@ -212,12 +213,30 @@ class ReopeningRegionStoreTest {
         assertTrue(log.size() <= 12, log.size() + " lines:\n" + all);
     }
 
+    /**
+     * A default it did not pass on would silently replace what the real store does.
+     */
+    @Test
+    void everythingAStoreCanOverrideIsPassedOn() {
+        for (final Method method : RegionStore.class.getMethods()) {
+            assertDoesNotThrow(() -> ReopeningRegionStore.class.getDeclaredMethod(method.getName(), method.getParameterTypes()));
+        }
+    }
+
     @Test
     void whatIsWrongIsNamedByWhatTheDatabaseAnswers() {
         assertTrue(ReopeningRegionStore.explain(new SQLException("Access denied for 'root'", "28000", 1045)).contains("user name or password"));
         assertTrue(ReopeningRegionStore.explain(new SQLException("Unknown database 'x'", "42000", 1049)).contains("does not exist"));
         assertTrue(ReopeningRegionStore.explain(new SQLException("refused", "08S01")).contains("does not answer"));
         assertTrue(ReopeningRegionStore.explain(new SQLException("No suitable driver found for jdbc:x", "08001")).contains("no database driver"));
+        assertTrue(ReopeningRegionStore.explain(new SQLException("Too many connections", "08004", 1040)).contains("too many connections"));
+        assertTrue(ReopeningRegionStore.explain(new SQLException("User x already has more than 'max_user_connections'", "42000", 1203)).contains("too many connections"));
+        for (final int code : new int[]{1044, 1142, 1143, 1227}) {
+            final String reason = ReopeningRegionStore.explain(new SQLException("CREATE command denied to user 'x'", "42000", code));
+            assertTrue(reason.contains("permission") && reason.contains("CREATE") && !reason.contains("'x'"), reason);
+        }
+        assertTrue(ReopeningRegionStore.explain(new SQLException("Public Key Retrieval is not allowed", "08001")).contains("allowPublicKeyRetrieval"));
+        assertTrue(ReopeningRegionStore.explain(new SQLException("No suitable driver found for jdbc:mariadb://h/x", "08001")).contains("jdbc:mysql:"));
         assertTrue(ReopeningRegionStore.explain(new NoClassDefFoundError("com/mysql/Driver")).contains("NoClassDefFoundError"));
         final String unknown = ReopeningRegionStore.explain(new SQLException("secret text", "HY000", 77));
         assertTrue(unknown.contains("77") && !unknown.contains("secret"), unknown);

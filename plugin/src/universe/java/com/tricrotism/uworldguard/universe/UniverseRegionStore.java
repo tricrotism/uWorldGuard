@@ -182,7 +182,7 @@ public final class UniverseRegionStore implements RegionStore, RegionLifecycleLi
         }
         carry(manager, carried);
         if (!carried.isEmpty()) {
-            write(world, manager);
+            write(world, manager, legacy::saveIfChanged);
             log.info("Migrated " + carried.size() + " region(s) in world '" + world + "' to UniverseSpigot. uWorldGuard's own storage keeps a copy of every save from now on.");
         }
         markMigrated(world);
@@ -222,7 +222,16 @@ public final class UniverseRegionStore implements RegionStore, RegionLifecycleLi
 
     @Override
     public void save(final String worldName, final RegionManager manager) throws Exception {
-        write(worldName, manager);
+        write(worldName, manager, legacy::save);
+    }
+
+    @Override
+    public void saveIfChanged(final String worldName, final RegionManager manager) throws Exception {
+        write(worldName, manager, legacy::saveIfChanged);
+    }
+
+    private interface LegacySave {
+        void save(String worldName, RegionManager manager) throws Exception;
     }
 
     /**
@@ -230,7 +239,7 @@ public final class UniverseRegionStore implements RegionStore, RegionLifecycleLi
      * broken backend never leaves the other stale. The first failure is rethrown so the container
      * keeps the world dirty and tries again.
      */
-    private void write(final String world, final RegionManager manager) throws Exception {
+    private void write(final String world, final RegionManager manager, final LegacySave ours) throws Exception {
         Exception failure = null;
         try {
             writeUniverse(world, manager);
@@ -238,7 +247,7 @@ public final class UniverseRegionStore implements RegionStore, RegionLifecycleLi
             failure = e;
         }
         try {
-            legacy.save(world, manager);
+            ours.save(world, manager);
         } catch (final Exception e) {
             if (failure == null) {
                 failure = e;
