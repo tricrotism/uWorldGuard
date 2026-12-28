@@ -77,8 +77,23 @@ java {
 }
 
 tasks {
+    // Reads the result files, so the totals also print when Gradle reused an earlier run.
+    val testSummary = register("testSummary") {
+        val results = layout.buildDirectory.dir("test-results/test")
+        doLast {
+            val totals = sortedMapOf("errors" to 0, "failures" to 0, "skipped" to 0, "tests" to 0)
+            val count = Regex(" (tests|skipped|failures|errors)=\"(\\d+)\"")
+            results.get().asFile.listFiles { file -> file.extension == "xml" }.orEmpty().forEach { file ->
+                val suite = file.useLines { lines -> lines.first { "<testsuite " in it } }
+                count.findAll(suite).forEach { totals.merge(it.groupValues[1], it.groupValues[2].toInt(), Int::plus) }
+            }
+            println("Tests: ${totals["tests"]} run, ${totals["failures"]!! + totals["errors"]!!} failed, ${totals["skipped"]} skipped")
+        }
+    }
+
     test {
         useJUnitPlatform()
+        finalizedBy(testSummary)
     }
 
     // Tells Paper the classes need no remapping.
