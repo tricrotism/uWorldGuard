@@ -94,7 +94,7 @@ public final class RegionMenu {
                 return Item.builder()
                     .setItemProvider(_ -> summary(region).addLoreLines(Component.empty(),
                         Messages.format("<!i><dark_gray>Click to manage")))
-                    .addClickHandler((_, click) -> openRegion(click.player(), region))
+                    .addClickHandler(MenuItems.once((_, click) -> openRegion(click.player(), region)))
                     .build();
             }
 
@@ -150,7 +150,7 @@ public final class RegionMenu {
                     Messages.format("<!i><gray>Showing: <white><query>", Placeholder.unparsed("query", search)),
                     Messages.format("<!i><dark_gray>Left-click <gray>new search"),
                     Messages.format("<!i><dark_gray>Right-click <gray>show all regions")}))
-            .addClickHandler((_, click) -> {
+            .addClickHandler(MenuItems.once((_, click) -> {
                 if (click.clickType().isRightClick()) {
                     search = "";
                     page = 0;
@@ -164,7 +164,7 @@ public final class RegionMenu {
                         page = 0;
                         open(click.player());
                     }, () -> open(click.player()));
-            })
+            }))
             .build();
     }
 
@@ -205,8 +205,8 @@ public final class RegionMenu {
                     Messages.format("<!i><gray>What players can and can't do here"),
                     Messages.format("<!i><gray><white><count></white> set",
                         Placeholder.unparsed("count", Integer.toString(region.getFlags().size())))))
-            .addClickHandler((_, click) ->
-                new FlagMenu(world, manager, region, chatInput, viewer -> openRegion(viewer, region)).open(click.player()))
+            .addClickHandler(MenuItems.once((_, click) ->
+                new FlagMenu(world, manager, region, chatInput, viewer -> openRegion(viewer, region)).open(click.player())))
             .build();
     }
 
@@ -219,8 +219,8 @@ public final class RegionMenu {
                     Messages.format("<!i><gray><white><owners></white> owners, <white><members></white> members",
                         Placeholder.unparsed("owners", Integer.toString(region.getOwners().size())),
                         Placeholder.unparsed("members", Integer.toString(region.getMembers().size())))))
-            .addClickHandler((_, click) -> new MembersMenu(plugin, world, manager, region, chatInput,
-                viewer -> openRegion(viewer, region)).open(click.player()))
+            .addClickHandler(MenuItems.once((_, click) -> new MembersMenu(plugin, world, manager, region, chatInput,
+                viewer -> openRegion(viewer, region)).open(click.player())))
             .build();
     }
 
@@ -233,7 +233,7 @@ public final class RegionMenu {
                     Messages.format("<!i><gray>Where regions overlap, the higher"),
                     Messages.format("<!i><gray>priority's flags win"),
                     Messages.format("<!i><dark_gray>Click to change")))
-            .addClickHandler((_, click) -> promptPriority(click.player(), region))
+            .addClickHandler(MenuItems.once((_, click) -> promptPriority(click.player(), region)))
             .build();
     }
 
@@ -267,13 +267,13 @@ public final class RegionMenu {
             .setItemProvider(new ItemBuilder(Material.ENDER_PEARL)
                 .setName(Messages.format("<!i><yellow>Teleport here"))
                 .addLoreLines(Messages.format("<!i><gray>To the top of the region's centre")))
-            .addClickHandler((_, click) -> {
+            .addClickHandler(MenuItems.once((_, click) -> {
                 if (MenuItems.denied(click.player(), MenuItems.TELEPORT)) {
                     return;
                 }
                 click.player().closeInventory();
                 teleport(click.player(), region);
-            })
+            }))
             .build();
     }
 
@@ -335,7 +335,7 @@ public final class RegionMenu {
                 .addLoreLines(
                     Messages.format("<!i><gray>A box from your current selection"),
                     Messages.format("<!i><dark_gray>Click, then type a name")))
-            .addClickHandler((_, click) -> promptCreate(click.player()))
+            .addClickHandler(MenuItems.once((_, click) -> promptCreate(click.player())))
             .build();
     }
 
