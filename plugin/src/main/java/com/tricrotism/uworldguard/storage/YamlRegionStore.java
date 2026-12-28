@@ -4,6 +4,7 @@ import com.tricrotism.uworldguard.region.RegionManager;
 import org.jspecify.annotations.NullMarked;
 
 import java.io.File;
+import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
@@ -27,11 +28,25 @@ public final class YamlRegionStore implements RegionStore {
 
     @Override
     public void load(final String worldName, final RegionManager manager) throws Exception {
-        final File file = new File(regionsDir, worldName + ".yml");
-        if (!file.exists()) {
+        final Path file = fileOf(worldName);
+        if (!Files.exists(file)) {
             return;
         }
-        serializer.fromYaml(Files.readString(file.toPath()), manager);
+        serializer.fromYaml(Files.readString(file), manager);
+    }
+
+    /**
+     * A world in a subfolder has a slash in its name, and its file sits in a subfolder here too.
+     *
+     * @throws IOException when the name leads out of the regions folder
+     */
+    private Path fileOf(final String worldName) throws IOException {
+        final Path regions = regionsDir.toPath().toAbsolutePath().normalize();
+        final Path file = regions.resolve(worldName + ".yml").normalize();
+        if (!file.startsWith(regions)) {
+            throw new IOException("the world name '" + worldName + "' leads out of the regions folder");
+        }
+        return file;
     }
 
     /**
@@ -45,9 +60,9 @@ public final class YamlRegionStore implements RegionStore {
      */
     @Override
     public void save(final String worldName, final RegionManager manager) throws Exception {
-        Files.createDirectories(regionsDir.toPath());
-        final Path target = new File(regionsDir, worldName + ".yml").toPath();
-        final Path tmp = new File(regionsDir, worldName + ".yml.tmp").toPath();
+        final Path target = fileOf(worldName);
+        final Path tmp = target.resolveSibling(target.getFileName() + ".tmp");
+        Files.createDirectories(target.getParent());
         final ByteBuffer bytes = ByteBuffer.wrap(serializer.toYaml(manager).getBytes(StandardCharsets.UTF_8));
         try (FileChannel channel = FileChannel.open(tmp, StandardOpenOption.CREATE, StandardOpenOption.WRITE,
             StandardOpenOption.TRUNCATE_EXISTING)) {
