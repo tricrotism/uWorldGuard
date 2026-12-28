@@ -78,12 +78,12 @@ class SqlRegionStoreTest {
     void anUnchangedWorldIsSentOnce() throws Exception {
         final RegionManager manager = regions(500);
         store.save("world", manager);
-        store.save("world", manager);
+        store.saveIfChanged("world", manager);
         assertEquals(1, db.count("INSERT"));
 
         final SqlRegionStore next = open();
         final RegionManager again = loaded(next);
-        next.save("world", again);
+        next.saveIfChanged("world", again);
         assertEquals(1, db.count("INSERT"), "a load alone must be enough to know the row");
         next.close();
     }
@@ -97,8 +97,24 @@ class SqlRegionStoreTest {
         manager.getRegion("region7919").getMembers().addPlayer(member);
 
         assertFalse(manager.clearDirty(), "this edit is known not to set the dirty bit");
-        store.save("world", manager);
+        store.saveIfChanged("world", manager);
         assertTrue(loaded(open()).getRegion("region7919").getMembers().getPlayers().contains(member));
+    }
+
+    /**
+     * Another server on the same database can have replaced the row since, and an admin who makes the
+     * edit again has to get it stored.
+     */
+    @Test
+    void anEditMadeAgainIsWrittenOverARowThatChangedSince() throws Exception {
+        final RegionManager manager = regions(3);
+        manager.getRegion("region0").setPriority(5);
+        store.save("world", manager);
+        db.rows.put("world", "regions: {}\n");
+
+        manager.getRegion("region0").setPriority(5);
+        store.save("world", manager);
+        assertEquals(content(manager), content(loaded(open())));
     }
 
     @Test
@@ -111,7 +127,7 @@ class SqlRegionStoreTest {
             db.fail("UPDATE", fault);
             assertThrows(SQLException.class, () -> store.save("world", manager));
             final long before = db.count("INSERT");
-            store.save("world", manager);
+            store.saveIfChanged("world", manager);
             assertEquals(before + 1, db.count("INSERT"), fault.name());
             assertEquals(content(manager), content(loaded(open())));
         }
@@ -126,7 +142,7 @@ class SqlRegionStoreTest {
         db.fail("UPDATE", Fault.LOST);
         assertThrows(SQLException.class, () -> store.save("world", manager));
         manager.getRegion("region0").setPriority(0);
-        store.save("world", manager);
+        store.saveIfChanged("world", manager);
         assertEquals(0, loaded(open()).getRegion("region0").getPriority());
     }
 
@@ -137,7 +153,7 @@ class SqlRegionStoreTest {
         store.startupDone();
         db.fail("SELECT", Fault.LOST);
         assertThrows(SQLException.class, () -> store.load("world", new RegionManager()));
-        store.save("world", manager);
+        store.saveIfChanged("world", manager);
         assertEquals(2, db.count("INSERT"));
     }
 
@@ -146,7 +162,7 @@ class SqlRegionStoreTest {
         final RegionManager manager = regions(3);
         store.save("world", manager);
         store.unload("world");
-        store.save("world", manager);
+        store.saveIfChanged("world", manager);
         assertEquals(2, db.count("INSERT"));
     }
 
@@ -155,10 +171,10 @@ class SqlRegionStoreTest {
         final RegionManager manager = regions(3);
         store.save("world", manager);
         db.rows.put("world", "regions: {}\n");
-        store.save("world", manager);
+        store.saveIfChanged("world", manager);
         assertEquals("regions: {}\n", db.rows.get("world"));
         db.rows.remove("world");
-        store.save("world", manager);
+        store.saveIfChanged("world", manager);
         assertNull(db.rows.get("world"));
 
         manager.getRegion("region0").setPriority(4);
@@ -191,7 +207,7 @@ class SqlRegionStoreTest {
                 default -> {}
             }
             try {
-                store.save("world", manager);
+                store.saveIfChanged("world", manager);
             } catch (final SQLException _) {
                 continue;
             }
@@ -303,11 +319,22 @@ class SqlRegionStoreTest {
         void run() throws Exception;
     }
 
+    /**
+     * Three regions whose document is a little over {@code megabytes} long.
+     */
+    private static RegionManager sized(final int megabytes) {
+        final RegionManager manager = regions(3);
+        manager.getRegion("region7919").setFlag(Flags.GREETING, "a".repeat(megabytes << 20));
+        return manager;
+    }
+
     @Test
     void aWorldOverTheLimitIsUploadedAsTheSameRow() throws Exception {
-        final RegionManager manager = regions(500);
+        final RegionManager manager = sized(17);
+        db.packetLimit = 64 << 20;
+        store = open();
         store.save("small", manager);
-        db.packetLimit = 20_000;
+        db.packetLimit = 16 << 20;
         store = open();
         store.save("world", manager);
 
@@ -319,11 +346,30 @@ class SqlRegionStoreTest {
         assertEquals(1, db.connects.stream().filter(info -> info.containsKey("allowLoadLocalInfileInPath")).count());
     }
 
+    /**
+     * The row could be written there, and then nobody could read it.
+     */
+    @Test
+    void belowTheSmallestUsableLimitNoUploadIsTriedOrPromised() throws Exception {
+        for (final int limit : new int[]{1 << 20, 4 << 20, (16 << 20) - 1024}) {
+            db.packetLimit = limit;
+            store = open();
+            final RegionManager manager = sized((limit >> 20) + 1);
+            final List<String> lines = warnings(() -> {
+                final SQLException e = assertThrows(SQLException.class, () -> store.save("world", manager));
+                assertTrue(e.getMessage().contains("World 'world' was not saved"), e.getMessage());
+                assertTrue(e.getMessage().contains("SET GLOBAL max_allowed_packet="), e.getMessage());
+            });
+            assertEquals(1, lines.size(), lines.toString());
+            assertTrue(lines.getFirst().contains("It cannot be saved") && !lines.getFirst().contains("upload"), lines.toString());
+            assertEquals(0, db.count("LOAD"));
+            assertNull(db.rows.get("world"));
+        }
+    }
+
     @Test
     void anUploadThatReadsBackDifferentIsNotCommitted() throws Exception {
-        db.packetLimit = 20_000;
-        store = open();
-        final RegionManager manager = regions(500);
+        final RegionManager manager = sized(17);
         store.save("world", manager);
         final String before = db.rows.get("world");
         manager.getRegion("region0").setPriority(5);
@@ -355,10 +401,12 @@ class SqlRegionStoreTest {
 
     @Test
     void aLimitThatFellBackIsNoticed() throws Exception {
-        final RegionManager manager = regions(8000);
+        final RegionManager manager = sized(17);
+        db.packetLimit = 64 << 20;
+        store = open();
         store.save("world", manager);
-        assertTrue(db.rows.get("world").length() > 1 << 20);
-        db.packetLimit = 1 << 20;
+        assertEquals(0, db.count("LOAD"));
+        db.packetLimit = 16 << 20;
         manager.getRegion("region0").setPriority(6);
         store.save("world", manager);
         assertEquals(1, db.count("LOAD"));
@@ -381,7 +429,8 @@ class SqlRegionStoreTest {
         assertTrue(lines.getFirst().contains("World 'world'") && lines.getFirst().contains("max_allowed_packet="));
 
         db.uploads = true;
+        db.packetLimit = 16 << 20;
         store = open();
-        assertEquals(List.of(), warnings(() -> loaded(store)));
+        assertEquals(List.of(), warnings(() -> store.save("world", sized(9))));
     }
 }

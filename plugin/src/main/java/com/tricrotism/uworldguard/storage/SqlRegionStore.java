@@ -81,7 +81,13 @@ public final class SqlRegionStore implements RegionStore {
      */
     private static final long RECHECK_SIZE = 1 << 20;
     /**
-     * Whether the server takes {@code LOAD DATA LOCAL}, the one way past {@link #packetLimit}.
+     * 16 MB, the size of the parts a long reply comes in. MySQL's driver refuses a part larger than the
+     * server's limit, so under a lower one it could never read an uploaded row again, neither to check it
+     * nor at the next start.
+     */
+    private static final long SMALLEST_UPLOAD_LIMIT = 1 << 24;
+    /**
+     * Whether {@code LOAD DATA LOCAL} can be used, the one way past {@link #packetLimit}.
      */
     private volatile boolean uploadsAllowed;
     /**
@@ -149,7 +155,7 @@ public final class SqlRegionStore implements RegionStore {
             + " AND data_type = 'longtext' AND character_set_name = 'utf8mb4' AND is_nullable = 'NO')")) {
             rs.next();
             packetLimit = rs.getLong(1);
-            uploadsAllowed = rs.getInt(2) == 1;
+            uploadsAllowed = rs.getInt(2) == 1 && packetLimit >= SMALLEST_UPLOAD_LIMIT;
             return rs.getInt(3) == 1;
         }
     }
@@ -425,9 +431,28 @@ public final class SqlRegionStore implements RegionStore {
     }
 
     /**
-     * Writes the world's document, inserting the row if it is not there yet. A document equal to the
-     * last one read or written is not sent, so a row changed or deleted from outside stays that way
-     * until this world is edited in game.
+     * Sends nothing when the document equals the last one read or written, so a row changed or deleted
+     * from outside stays that way until this world is edited in game.
+     */
+    @Override
+    public void saveIfChanged(final String worldName, final RegionManager manager) throws Exception {
+        final String data = serializer.toYaml(manager);
+        final byte[] bytes = data.getBytes(StandardCharsets.UTF_8);
+        final byte[] hash = hash(bytes);
+        if (!Arrays.equals(hash, storedHashes.get(worldName))) {
+            write(worldName, data, bytes, hash);
+        }
+    }
+
+    @Override
+    public void save(final String worldName, final RegionManager manager) throws Exception {
+        final String data = serializer.toYaml(manager);
+        final byte[] bytes = data.getBytes(StandardCharsets.UTF_8);
+        write(worldName, data, bytes, hash(bytes));
+    }
+
+    /**
+     * Writes the world's document, inserting the row if it is not there yet.
      *
      * <p>One statement rather than UPDATE-then-INSERT: split in two, two saves for the same world
      * that both found no row would both go on to insert one, and the second would fail on the
@@ -443,14 +468,9 @@ public final class SqlRegionStore implements RegionStore {
      * @throws SQLException when the row was not written. For a world over the limit it names the size,
      *     the limit and the setting to raise
      */
-    @Override
-    public void save(final String worldName, final RegionManager manager) throws Exception {
-        final String data = serializer.toYaml(manager);
-        final byte[] bytes = data.getBytes(StandardCharsets.UTF_8);
-        final byte[] hash = hash(bytes);
-        if (Arrays.equals(hash, storedHashes.get(worldName))) {
-            return;
-        }
+    private void write(
+        final String worldName, final String data, final byte[] bytes, final byte[] hash
+    ) throws SQLException, IOException {
         storedHashes.remove(worldName);
         final long size = packetSize(bytes);
         boolean large = false;
