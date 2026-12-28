@@ -1,5 +1,6 @@
 package com.tricrotism.uworldguard.storage;
 
+import com.tricrotism.uworldguard.InlineAsync;
 import com.tricrotism.uworldguard.region.GlobalProtectedRegion;
 import com.tricrotism.uworldguard.region.ProtectedCuboidRegion;
 import com.tricrotism.uworldguard.region.RegionContainerImpl;
@@ -50,6 +51,7 @@ class ReopeningRegionStoreTest {
     @BeforeEach
     void setUp() throws Exception {
         server = MockBukkit.mock();
+        InlineAsync.install(server);
         plugin = MockBukkit.createMockPlugin("uWorldGuard");
         plugin.getLogger().addHandler(new Handler() {
             @Override
@@ -107,11 +109,10 @@ class ReopeningRegionStoreTest {
      * Passes server time. The mock's own way of waiting for async tasks runs delayed ones as well, which
      * never ends while a world is tried again and again.
      */
-    private void seconds(final int count) throws InterruptedException {
+    private void seconds(final int count) {
         for (int i = 0; i < count; i++) {
             clock.addAndGet(TimeUnit.SECONDS.toNanos(1));
             server.getScheduler().performTicks(20);
-            Thread.sleep(2);
         }
     }
 
