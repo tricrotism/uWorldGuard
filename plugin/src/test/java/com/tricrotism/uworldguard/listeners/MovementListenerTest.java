@@ -41,6 +41,7 @@ import org.mockbukkit.mockbukkit.world.WorldMock;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -456,6 +457,21 @@ class MovementListenerTest {
 
         assertTrue(refused(movement, bob), "membership of the town does not open the vault");
         assertFalse(refused(movement, alice), "a vault member is let in");
+    }
+
+    @Test
+    void loggingInInsideTurnsCollisionOffBeforeTheFirstStep() {
+        spawn().setFlag(Flags.DISABLE_COLLISION, true);
+        final MovementListener movement = listener(new Settings());
+        final PlayerMock joiner = server.addPlayer("Joiner");
+        joiner.setLocation(new Location(world, 10.5, 64, 10.5));
+
+        movement.onJoin(new PlayerJoinEvent(joiner, Component.empty()));
+        movement.onJoin(new PlayerJoinEvent(player, Component.empty()));
+        server.getScheduler().performTicks(1);
+
+        assertEquals(Set.of("Joiner"), server.getScoreboardManager().getMainScoreboard()
+            .getTeam("uwg_nocollision").getEntries());
     }
 
     @Test
