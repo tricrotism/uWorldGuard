@@ -221,22 +221,33 @@ public final class MovementListener implements Listener {
         }
     }
 
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onRespawn(final PlayerRespawnEvent event) {
+        respawned(event.getPlayer(), event.getPlayer().getLocation(), event.getRespawnLocation());
+    }
+
     /**
      * Respawning moves the player without a move or teleport event. Nothing to refuse here, only the
-     * effects and state of where they died versus where they come back.
+     * effects and state of where they died versus where they come back. Call it on the player's own
+     * thread.
      *
      * <p>In TASK mode the tracked position also moves to the respawn point. Left at the death spot,
      * the next poll would judge the respawn as a walk out of it, and an {@code exit deny} region
      * would teleport the player back to where they died.
      */
-    @EventHandler(priority = EventPriority.MONITOR)
-    public void onRespawn(final PlayerRespawnEvent event) {
-        final Player player = event.getPlayer();
-        final Location respawn = event.getRespawnLocation();
+    public void respawned(final Player player, final Location died, final Location respawn) {
         if (taskMode) {
             lastPosition.put(player.getUniqueId(), respawn.clone());
         }
-        settleAfter(event, player, player.getLocation(), respawn);
+        if (!EventGate.disabled(died.getWorld(), "PlayerRespawnEvent")) {
+            settleAfter(player, died, respawn);
+        }
+    }
+
+    private void settleAfter(final Event event, final Player player, final Location from, final Location to) {
+        if (!EventGate.disabled(event)) {
+            settleAfter(player, from, to);
+        }
     }
 
     /**
@@ -245,8 +256,8 @@ public final class MovementListener implements Listener {
      * player after the move has applied rather than before. One settle per player at a time: portal
      * travel can fire both a portal and a teleport event, and the first one's origin is the true one.
      */
-    private void settleAfter(final Event event, final Player player, final Location from, final Location to) {
-        if (sameBlock(from, to) || EventGate.disabled(event)) {
+    private void settleAfter(final Player player, final Location from, final Location to) {
+        if (sameBlock(from, to)) {
             return;
         }
         if (from.getWorld() == to.getWorld()) {
