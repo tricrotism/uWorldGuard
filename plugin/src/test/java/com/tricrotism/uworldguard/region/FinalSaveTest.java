@@ -1,5 +1,6 @@
 package com.tricrotism.uworldguard.region;
 
+import com.tricrotism.uworldguard.InlineAsync;
 import com.tricrotism.uworldguard.storage.RegionStore;
 import org.bukkit.World;
 import org.bukkit.plugin.Plugin;
@@ -70,6 +71,7 @@ class FinalSaveTest {
     @BeforeEach
     void setUp() {
         server = MockBukkit.mock();
+        InlineAsync.install(server);
         plugin = MockBukkit.createMockPlugin("uWorldGuard");
         plugin.getLogger().addHandler(new Handler() {
             @Override
@@ -127,22 +129,15 @@ class FinalSaveTest {
         assertEquals(1, log.stream().filter(line -> line.startsWith("SEVERE")).count(), log.toString());
     }
 
-    /**
-     * Lets the scheduler's clock run, and the async tasks it starts finish.
-     */
-    private void seconds(final int count) throws InterruptedException {
-        for (int i = 0; i < count; i++) {
-            server.getScheduler().performTicks(20);
-            Thread.sleep(3);
-        }
+    private void seconds(final int count) {
+        server.getScheduler().performTicks(20L * count);
     }
 
     /**
-     * Lets the clock run until the store has been asked {@code calls} times since the worlds loaded, as
-     * an async task can start late on a busy machine.
+     * Lets the clock run until the store has been asked {@code calls} times since the worlds loaded.
      */
-    private void untilAsked(final int calls) throws InterruptedException {
-        for (int i = 0; i < 5000 && store.order.size() < 4 + calls; i++) {
+    private void untilAsked(final int calls) {
+        for (int i = 0; i < 1000 && store.order.size() < 4 + calls; i++) {
             seconds(1);
         }
         assertEquals(4 + calls, store.order.size(), store.order.toString());
