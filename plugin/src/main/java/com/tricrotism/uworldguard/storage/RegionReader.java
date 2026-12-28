@@ -52,7 +52,8 @@ final class RegionReader {
      * Running off the end of the text, a number that does not parse and a shape its class rejects are
      * refusals too, so every runtime exception is one.
      *
-     * @return the regions by id in document order, or {@code null} when the document is refused
+     * @return the regions by lower case id in document order, or {@code null} when the document is
+     *     refused, also for two ids that differ only in case
      */
     static @Nullable Map<String, Stored> read(final String text) {
         try {
@@ -70,7 +71,7 @@ final class RegionReader {
             do {
                 final String id = key(2);
                 expect("\n");
-                putNew(regions, id, region(id));
+                putNew(regions, id.toLowerCase(Locale.ROOT), region(id));
             } while (at < text.length());
         }
         if (at != text.length()) {

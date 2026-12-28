@@ -194,7 +194,8 @@ class RegionReaderTest {
         final String body = home.substring(home.indexOf('\n') + 1);
         for (final String refused : new String[]{
             "", "\n", "regions:\n", "regions: null\n", "\ufeff" + home, "# note\n" + home, home + "# note\n", home + "\n",
-            home + "extra: 1\n", home + body, home.replace("\n", "\r\n"), home.replace("cuboid", "cuboid # note"),
+            home + "extra: 1\n", home + body, home + body.replace("  home", "  Home"), home.replace("\n", "\r\n"),
+            home.replace("cuboid", "cuboid # note"),
             home.replace("cuboid", "cuboid "), home.replace("cuboid", "Cuboid"), home.replace("cuboid", "'cuboid'"),
             home.replace("cuboid", "cone"), home.replace("  home", "  'home'"), home.replace("  home", "\thome"),
             home.replace("    priority", "\n    priority"), home.replace("priority: 0", "priority: 010"),
@@ -217,7 +218,7 @@ class RegionReaderTest {
             assertFalse(sameBothWays("hand edit", refused), refused);
         }
         for (final String read : new String[]{
-            home + body.replace("  home", "  Home"), home.replace("    owners", "    parent: ghost\n    owners"),
+            home.replace("    owners", "    parent: ghost\n    owners"),
             home.replace("    owners", "    parent: home\n    owners"), home.replace("deny", "maybe"),
             home.replace("deny", "5"), home + "      PVP: allow\n", home + "      pvp-group: nobodyknows\n",
             home + "      other-group: members\n",

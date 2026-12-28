@@ -3,6 +3,7 @@ package com.tricrotism.uworldguard.storage;
 import com.tricrotism.uworldguard.region.RegionManager;
 import org.bukkit.configuration.InvalidConfigurationException;
 import org.jspecify.annotations.NullMarked;
+import org.jspecify.annotations.Nullable;
 
 import java.io.File;
 import java.io.IOException;
@@ -11,11 +12,11 @@ import java.nio.channels.FileChannel;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
-import java.util.logging.Logger;
 
 /**
  * Stores each world's regions in {@code <dataFolder>/regions/<world>.yml}.
@@ -23,7 +24,8 @@ import java.util.logging.Logger;
  * <p>The document sits between two comment lines. One that lost its end, to a full disk or a broken
  * upload, is usually still valid YAML with fewer regions, so without the last line it could not be told
  * from a complete one. A file without the first line, written by an older version or by hand, is taken
- * as it is. What an admin adds above the first line or below the last changes nothing about that.
+ * as it is. What an admin adds above the first line or below the last is part of the document, and a
+ * mistake there refuses the file like one between them, as the next save would erase it.
  */
 @NullMarked
 public final class YamlRegionStore implements RegionStore {
@@ -32,7 +34,6 @@ public final class YamlRegionStore implements RegionStore {
         "# uWorldGuard regions. Keep the last line of this file, it shows that nothing is missing.";
     private static final String LAST_LINE = "# end of regions";
     private static final String NO_REGIONS = "regions: {}\n";
-    private static final Logger LOG = Logger.getLogger("uWorldGuard");
 
     private final File regionsDir;
     private final RegionSerializer serializer = new RegionSerializer();
@@ -47,10 +48,12 @@ public final class YamlRegionStore implements RegionStore {
      */
     @Override
     public void load(final String worldName, final RegionManager manager) throws Exception {
+        final Path file = new File(regionsDir, worldName + ".yml").toPath();
         final String text;
         try {
-            text = Files.readString(new File(regionsDir, worldName + ".yml").toPath());
+            text = Files.readString(file);
         } catch (final NoSuchFileException _) {
+            refuseDeadLink(file);
             return;
         } catch (final CharacterCodingException e) {
             throw new IOException("the file is not readable as text, so it is damaged", e);
@@ -69,7 +72,11 @@ public final class YamlRegionStore implements RegionStore {
         }
         final String between = text.substring(start, end);
         final String document = holdsNoRegions(between) ? NO_REGIONS : between;
-        serializer.fromYaml(holdsOnlyComments(text, end) ? document : withWhatIsBelow(worldName, text, document), manager);
+        if (holdsOnlyComments(text, end)) {
+            serializer.fromYaml(document, manager);
+        } else {
+            loadWithWhatIsBelow(text, document, manager);
+        }
     }
 
     /**
@@ -132,31 +139,37 @@ public final class YamlRegionStore implements RegionStore {
     }
 
     /**
-     * The document to load when something was added below the last line. Both lines are comments, so the
-     * whole file is one document, in which regions added there follow the others. When it cannot be read
-     * like that, or a region above would be missing from it, the part up to the last line is complete by
-     * itself, and the console says that the rest was left out.
+     * Both lines are comments, so with something below the last one the whole file is one document.
+     *
+     * @param above the document without what stands below, to tell in which part a mistake is
      */
-    private String withWhatIsBelow(final String worldName, final String text, final String document)
+    private void loadWithWhatIsBelow(final String text, final String above, final RegionManager manager)
         throws InvalidConfigurationException {
-        final RegionManager above = new RegionManager();
-        serializer.fromYaml(document, above);
-        String reason;
         try {
-            final RegionManager all = new RegionManager();
-            serializer.fromYaml(text, all);
-            if (above.getRegions().stream().allMatch(region -> all.hasRegion(region.getId()))) {
-                return text;
-            }
-            reason = "it would replace the regions above";
+            serializer.fromYaml(text, manager);
         } catch (final InvalidConfigurationException e) {
-            reason = String.valueOf(e.getMessage()).lines().findFirst().orElse("");
+            serializer.fromYaml(above, new RegionManager());
+            throw new InvalidConfigurationException("what stands below its last line ('" + LAST_LINE + "') is wrong: "
+                + e.getMessage(), e);
         }
-        LOG.warning("World '" + worldName + "': what stands below the last line ('" + LAST_LINE + "') of its region"
-            + " file cannot be read and was left out: " + reason + ". The other regions are loaded. Copy that text out"
-            + " of the file now, since the next save rewrites the file without it, at the latest when the server"
-            + " stops. Regions belong above that line.");
-        return document;
+    }
+
+    /**
+     * A link whose target is missing, such as a drive that is not mounted, reads like a file that is not
+     * there. Taken for a new world, it would be open and empty, and its save would replace the link.
+     *
+     * @throws IOException when {@code file}, or a folder on the way to it, is such a link
+     */
+    private static void refuseDeadLink(final Path file) throws IOException {
+        for (@Nullable Path path = file.toAbsolutePath(); path != null; path = path.getParent()) {
+            if (Files.exists(path, LinkOption.NOFOLLOW_LINKS)) {
+                if (Files.isSymbolicLink(path) && Files.notExists(path)) {
+                    throw new IOException(path + " is a link to " + Files.readSymbolicLink(path) + ", which is not there."
+                        + " If that is another drive, mount it. If the link is no longer wanted, delete it");
+                }
+                return;
+            }
+        }
     }
 
     @Override
@@ -175,8 +188,9 @@ public final class YamlRegionStore implements RegionStore {
      */
     @Override
     public void save(final String worldName, final RegionManager manager) throws Exception {
-        Files.createDirectories(regionsDir.toPath());
         final Path target = new File(regionsDir, worldName + ".yml").toPath();
+        refuseDeadLink(target);
+        Files.createDirectories(regionsDir.toPath());
         final Path tmp = new File(regionsDir, worldName + ".yml.tmp").toPath();
         final String document = serializer.toYaml(manager);
         try (FileChannel channel = FileChannel.open(tmp, StandardOpenOption.CREATE, StandardOpenOption.WRITE,
