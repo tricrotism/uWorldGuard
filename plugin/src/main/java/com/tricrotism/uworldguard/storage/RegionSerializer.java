@@ -13,6 +13,7 @@ import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
 
 import java.util.*;
+import java.util.function.Function;
 import java.util.logging.Logger;
 
 /**
@@ -30,7 +31,7 @@ public final class RegionSerializer {
      * hand-editable and takes imports from WorldGuard, so the format itself refuses to split: no
      * character here can appear in a YAML key.
      */
-    private static final char SEPARATOR = (char) 0;
+    static final char SEPARATOR = (char) 0;
 
     /**
      * A parent link that cannot be honored is dropped rather than failing the world's load, so the
@@ -322,12 +323,12 @@ public final class RegionSerializer {
      * the C0 and C1 controls, the line and paragraph separators, the byte order mark, the two
      * non-characters and a surrogate without its pair.
      */
-    private static boolean unprintable(final char c) {
+    static boolean unprintable(final char c) {
         return c < 0x20 || c >= 0x7F && c <= 0x9F || c == 0x2028 || c == 0x2029 || c == 0xFEFF
             || c >= 0xFFFE || Character.isSurrogate(c);
     }
 
-    private static boolean plainSafe(final String s) {
+    static boolean plainSafe(final String s) {
         final int n = s.length();
         if (n == 0) {
             return false;
@@ -372,7 +373,40 @@ public final class RegionSerializer {
         return yaml.saveToString();
     }
 
+    /**
+     * Loads a document into {@code manager}. {@link RegionReader} reads what {@link #streamed} wrote,
+     * at a fraction of the time and memory. A document it refuses, such as a hand-edited one, has not
+     * touched {@code manager} and goes through SnakeYAML whole.
+     *
+     * @throws InvalidConfigurationException when the text is not YAML or holds a malformed region, in
+     *     which case {@code manager} may hold the regions before it
+     */
     public void fromYaml(final String text, final RegionManager manager) throws InvalidConfigurationException {
+        if (!fromStreamed(text, manager)) {
+            fromYamlTree(text, manager);
+        }
+    }
+
+    /**
+     * @return whether the document was loaded; {@code false} leaves {@code manager} untouched
+     */
+    boolean fromStreamed(final String text, final RegionManager manager) {
+        final Map<String, RegionReader.Stored> regions = RegionReader.read(text);
+        if (regions == null) {
+            return false;
+        }
+        final Load load = new Load(manager);
+        regions.forEach((id, stored) ->
+            load.add(id, stored.region(), stored.parent(), stored.flags().keySet(), stored.flags()::get));
+        load.finish();
+        return true;
+    }
+
+    /**
+     * The document read as Bukkit sections by SnakeYAML: what {@link #fromYaml} falls back to, and
+     * what {@link RegionReader} is checked against.
+     */
+    void fromYamlTree(final String text, final RegionManager manager) throws InvalidConfigurationException {
         final YamlConfiguration yaml = new YamlConfiguration();
         yaml.options().pathSeparator(SEPARATOR);
         yaml.loadFromString(text);
@@ -381,9 +415,7 @@ public final class RegionSerializer {
             return;
         }
 
-        final Map<String, String> parents = new HashMap<>();
-        final Map<String, Integer> droppedFlags = new TreeMap<>();
-        final Map<String, Integer> unresolvedFlags = new TreeMap<>();
+        final Load load = new Load(manager);
         for (final String id : root.getKeys(false)) {
             final ConfigurationSection sec = root.getConfigurationSection(id);
             if (sec == null) {
@@ -399,45 +431,76 @@ public final class RegionSerializer {
             region.setPriority(sec.getInt("priority", 0));
             readDomain(sec.getConfigurationSection("owners"), region.getOwners(), id, "owners");
             readDomain(sec.getConfigurationSection("members"), region.getMembers(), id, "members");
-            readFlags(sec.getConfigurationSection("flags"), region, droppedFlags, unresolvedFlags);
-            final String parent = sec.getString("parent");
+            final ConfigurationSection flags = sec.getConfigurationSection("flags");
+            load.add(id, region, sec.getString("parent"),
+                flags == null ? Set.of() : flags.getKeys(false), key -> flags == null ? null : flags.get(key));
+        }
+        load.finish();
+    }
+
+    /**
+     * One document going into a manager. Both ways of reading a document end here, so flags, parents
+     * and what is logged about them cannot differ between the two.
+     */
+    private static final class Load {
+
+        private final RegionManager manager;
+        private final Map<String, String> parents = new HashMap<>();
+        private final Map<String, Integer> droppedFlags = new TreeMap<>();
+        private final Map<String, Integer> unresolvedFlags = new TreeMap<>();
+
+        Load(final RegionManager manager) {
+            this.manager = manager;
+        }
+
+        void add(
+            final String id, final ProtectedRegion region, final @Nullable String parent,
+            final Set<String> flags, final Function<String, @Nullable Object> values
+        ) {
+            readFlags(flags, values, region, droppedFlags, unresolvedFlags);
             if (parent != null) {
                 parents.put(id.toLowerCase(Locale.ROOT), parent);
             }
             manager.addRegion(region);
         }
 
-        for (final Map.Entry<String, String> entry : parents.entrySet()) {
-            final ProtectedRegion child = manager.getRegion(entry.getKey());
-            if (child == null) {
-                continue;
+        /**
+         * Links parents, which may come later in the document than their children, and reports what
+         * could not be kept.
+         */
+        void finish() {
+            for (final Map.Entry<String, String> entry : parents.entrySet()) {
+                final ProtectedRegion child = manager.getRegion(entry.getKey());
+                if (child == null) {
+                    continue;
+                }
+                final ProtectedRegion parent = manager.getRegion(entry.getValue());
+                if (parent == null) {
+                    LOG.warning("Region '" + entry.getKey() + "' names a parent that does not exist: '"
+                        + entry.getValue() + "'. It inherits nothing until the parent is created or the"
+                        + " name is corrected.");
+                    continue;
+                }
+                try {
+                    child.setParent(parent);
+                } catch (final IllegalArgumentException e) {
+                    LOG.warning("Region '" + entry.getKey() + "' cannot have '" + entry.getValue()
+                        + "' as its parent: " + e.getMessage() + ". It inherits nothing until the loop is"
+                        + " broken.");
+                }
             }
-            final ProtectedRegion parent = manager.getRegion(entry.getValue());
-            if (parent == null) {
-                LOG.warning("Region '" + entry.getKey() + "' names a parent that does not exist: '"
-                    + entry.getValue() + "'. It inherits nothing until the parent is created or the"
-                    + " name is corrected.");
-                continue;
+            if (!droppedFlags.isEmpty()) {
+                LOG.warning("Dropped " + droppedFlags.values().stream().mapToInt(Integer::intValue).sum()
+                    + " stored flag value(s) this build cannot read: " + droppedFlags
+                    + ". The next save writes those regions without them. Check before saving over it.");
             }
-            try {
-                child.setParent(parent);
-            } catch (final IllegalArgumentException e) {
-                LOG.warning("Region '" + entry.getKey() + "' cannot have '" + entry.getValue()
-                    + "' as its parent: " + e.getMessage() + ". It inherits nothing until the loop is"
-                    + " broken.");
+            if (!unresolvedFlags.isEmpty()) {
+                LOG.info("Kept " + unresolvedFlags.values().stream().mapToInt(Integer::intValue).sum()
+                    + " stored value(s) for flags no plugin has registered yet: " + unresolvedFlags
+                    + ". They are saved unchanged and take effect when a plugin registers those flags.");
             }
+            manager.clearDirty();
         }
-        if (!droppedFlags.isEmpty()) {
-            LOG.warning("Dropped " + droppedFlags.values().stream().mapToInt(Integer::intValue).sum()
-                + " stored flag value(s) this build cannot read: " + droppedFlags
-                + ". The next save writes those regions without them. Check before saving over it.");
-        }
-        if (!unresolvedFlags.isEmpty()) {
-            LOG.info("Kept " + unresolvedFlags.values().stream().mapToInt(Integer::intValue).sum()
-                + " stored value(s) for flags no plugin has registered yet: " + unresolvedFlags
-                + ". They are saved unchanged and take effect when a plugin registers those flags.");
-        }
-        manager.clearDirty();
     }
 
     /**
@@ -590,19 +653,17 @@ public final class RegionSerializer {
     }
 
     /**
+     * @param values  what is stored under each of {@code keys}
      * @param dropped collects what could not be kept, counted by flag name, for the caller to report
      */
-    private void readFlags(
-        final @Nullable ConfigurationSection sec, final ProtectedRegion region,
+    private static void readFlags(
+        final Set<String> keys, final Function<String, @Nullable Object> values, final ProtectedRegion region,
         final Map<String, Integer> dropped, final Map<String, Integer> unresolved
     ) {
-        if (sec == null) {
-            return;
-        }
-        for (final String key : sec.getKeys(false)) {
+        for (final String key : keys) {
             if (key.endsWith("-group")) {
                 final Flag<?> flag = Flags.get(key.substring(0, key.length() - "-group".length()));
-                final Object raw = sec.get(key);
+                final Object raw = values.apply(key);
                 if (raw == null) {
                     continue;
                 }
@@ -620,14 +681,14 @@ public final class RegionSerializer {
             }
             final Flag<?> flag = Flags.get(key);
             if (flag == null) {
-                final Object raw = sec.get(key);
+                final Object raw = values.apply(key);
                 if (raw != null) {
                     region.putUnresolvedFlag(key, plain(raw));
                     unresolved.merge(key, 1, Integer::sum);
                 }
                 continue;
             }
-            if (!applyFlag(region, flag, sec.get(key))) {
+            if (!applyFlag(region, flag, values.apply(key))) {
                 dropped.merge(key + " (unreadable value)", 1, Integer::sum);
             }
         }

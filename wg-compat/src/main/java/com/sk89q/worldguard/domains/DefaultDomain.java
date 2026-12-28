@@ -76,13 +76,13 @@ public class DefaultDomain implements Domain, ChangeTracked {
      * Replaces the players in this domain with those of {@code playerDomain}. The engine domain
      * object itself is never swapped.
      *
-     * <p>The incoming ids are copied first and only the difference is applied. WorldGuard swaps a
+     * <p>The incoming ids are a snapshot and only the difference is applied. WorldGuard swaps a
      * reference here, so handing back the domain's own {@code PlayerDomain} costs nothing there, and
      * that is the natural way to write back after editing one. Here it changes nothing and marks
      * nothing, and a player in both domains is never missing in between.
      */
     public void setPlayerDomain(final PlayerDomain playerDomain) {
-        if (replacePlayers(Set.copyOf(playerDomain.getUniqueIds()))) {
+        if (replacePlayers(playerDomain.getUniqueIds())) {
             changed();
         }
     }
@@ -99,10 +99,10 @@ public class DefaultDomain implements Domain, ChangeTracked {
 
     /**
      * Internal: replaces this domain's players and groups with those of {@code other}, which may be
-     * this domain itself. Both are copied before anything changes, and a change is marked once.
+     * this domain itself. Both are read before anything changes, and a change is marked once.
      */
     public void uwgReplace(final DefaultDomain other) {
-        final Set<UUID> players = Set.copyOf(other.getUniqueIds());
+        final Set<UUID> players = other.getUniqueIds();
         final Set<String> groups = Set.copyOf(other.getGroups());
         final boolean playersChanged = replacePlayers(players);
         final boolean groupsChanged = replaceGroups(groups);
@@ -181,13 +181,7 @@ public class DefaultDomain implements Domain, ChangeTracked {
     }
 
     public void addAll(final DefaultDomain other) {
-        boolean edited = false;
-        for (final UUID uniqueId : other.getUniqueIds()) {
-            if (!backing.containsPlayer(uniqueId)) {
-                backing.addPlayer(uniqueId);
-                edited = true;
-            }
-        }
+        boolean edited = backing.addPlayers(other.getUniqueIds());
         for (final String group : other.getGroups()) {
             if (!backing.containsGroup(group)) {
                 backing.addGroup(group);
@@ -365,13 +359,7 @@ public class DefaultDomain implements Domain, ChangeTracked {
                 edited = true;
             }
         }
-        for (final UUID uniqueId : incoming) {
-            if (!backing.containsPlayer(uniqueId)) {
-                backing.addPlayer(uniqueId);
-                edited = true;
-            }
-        }
-        return edited;
+        return backing.addPlayers(incoming) || edited;
     }
 
     /**

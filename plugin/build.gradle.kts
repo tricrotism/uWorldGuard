@@ -69,6 +69,9 @@ dependencies {
     testImplementation(libs.junit.jupiter)
     testImplementation(libs.mockbukkit)
     testImplementation(libs.paper.api)
+    testImplementation(libs.packetevents.spigot)
+    // PacketEvents fills its registries through real buffers. The server provides Netty at runtime.
+    testRuntimeOnly(libs.netty.buffer)
     testRuntimeOnly(libs.junit.platform.launcher)
 }
 

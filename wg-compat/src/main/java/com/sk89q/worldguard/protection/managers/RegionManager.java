@@ -218,27 +218,42 @@ public final class RegionManager {
         }
     }
 
+    /**
+     * Removes the region holding {@code id} and every region below it.
+     *
+     * @see #removeRegion(String, RemovalStrategy)
+     */
     public Set<ProtectedRegion> removeRegion(final String id) {
         return removeRegion(id, RemovalStrategy.REMOVE_CHILDREN);
     }
 
+    /**
+     * Removes the region holding {@code id}, and with {@link RemovalStrategy#REMOVE_CHILDREN} every
+     * region of this world below it. The removed regions no longer have a parent.
+     *
+     * <p>Children are removed before their parents, since the engine walks the whole world to
+     * unparent the children of a region that still has some. A region another thread puts under one of
+     * them before that one is gone is removed too or loses its parent.
+     *
+     * @return the removed regions, each parent ahead of its children, or an empty set if the id was
+     *     not in use
+     */
     public Set<ProtectedRegion> removeRegion(final String id, final RemovalStrategy strategy) {
         final com.tricrotism.uworldguard.region.ProtectedRegion target = backing.getRegion(id);
         if (target == null) {
             return new LinkedHashSet<>(0);
         }
 
-        final List<com.tricrotism.uworldguard.region.ProtectedRegion> doomed = new ArrayList<>(1);
-        doomed.add(target);
-        if (strategy == RemovalStrategy.REMOVE_CHILDREN) {
-            collectDescendants(target, doomed);
-        }
+        final List<com.tricrotism.uworldguard.region.ProtectedRegion> doomed =
+            strategy == RemovalStrategy.REMOVE_CHILDREN && target.uwgHasChildren()
+                ? withDescendants(target) : List.of(target);
 
         final Set<ProtectedRegion> removed = new LinkedHashSet<>(doomed.size());
         for (int i = 0, n = doomed.size(); i < n; i++) {
-            final com.tricrotism.uworldguard.region.ProtectedRegion region = doomed.get(i);
-            removed.add(com.tricrotism.uworldguard.wgcompat.RegionAdapters.region(region, backing));
-            backing.removeRegion(region.getId());
+            removed.add(com.tricrotism.uworldguard.wgcompat.RegionAdapters.region(doomed.get(i), backing));
+        }
+        for (int i = doomed.size() - 1; i >= 0; i--) {
+            backing.removeRegion(doomed.get(i).getId());
         }
         com.tricrotism.uworldguard.wgcompat.CompatDiagnostics.REGION_MUTATIONS.increment();
         return removed;
@@ -308,15 +323,37 @@ public final class RegionManager {
         com.tricrotism.uworldguard.wgcompat.CompatDiagnostics.REGION_MUTATIONS.increment();
     }
 
-    private void collectDescendants(
-        final com.tricrotism.uworldguard.region.ProtectedRegion parent, final List<com.tricrotism.uworldguard.region.ProtectedRegion> out
+    /**
+     * {@code target} and every region below it, each parent ahead of its children, from one pass over
+     * the world. Each region is indexed under one parent and {@code target} under none, so a parent link
+     * another thread moves during the pass cannot make this loop forever.
+     */
+    private List<com.tricrotism.uworldguard.region.ProtectedRegion> withDescendants(
+        final com.tricrotism.uworldguard.region.ProtectedRegion target
     ) {
-        for (final com.tricrotism.uworldguard.region.ProtectedRegion candidate : backing.getRegions()) {
-            if (candidate.getParent() == parent && !out.contains(candidate)) {
-                out.add(candidate);
-                collectDescendants(candidate, out);
+        final Map<com.tricrotism.uworldguard.region.ProtectedRegion,
+            List<com.tricrotism.uworldguard.region.ProtectedRegion>> childrenOf = new IdentityHashMap<>();
+        for (final com.tricrotism.uworldguard.region.ProtectedRegion region : backing.getRegions()) {
+            final com.tricrotism.uworldguard.region.ProtectedRegion parent = region.getParent();
+            if (parent != null && region != target) {
+                childrenOf.computeIfAbsent(parent, _ -> new ArrayList<>()).add(region);
             }
         }
+
+        final List<com.tricrotism.uworldguard.region.ProtectedRegion> found = new ArrayList<>();
+        final Deque<com.tricrotism.uworldguard.region.ProtectedRegion> pending = new ArrayDeque<>();
+        pending.push(target);
+        while (!pending.isEmpty()) {
+            final com.tricrotism.uworldguard.region.ProtectedRegion region = pending.pop();
+            found.add(region);
+            final List<com.tricrotism.uworldguard.region.ProtectedRegion> children = childrenOf.get(region);
+            if (children != null) {
+                for (int i = children.size() - 1; i >= 0; i--) {
+                    pending.push(children.get(i));
+                }
+            }
+        }
+        return found;
     }
 
     private ProtectedRegion globalRegion() {
