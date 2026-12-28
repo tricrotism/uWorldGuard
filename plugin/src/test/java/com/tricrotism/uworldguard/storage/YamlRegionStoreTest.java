@@ -10,12 +10,17 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockbukkit.mockbukkit.MockBukkit;
 
 import java.io.IOException;
 import java.lang.management.ManagementFactory;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -117,6 +122,69 @@ class YamlRegionStoreTest {
     }
 
     /**
+     * What an admin or an editor puts above the first line must not switch the check off.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"# main world\n", "\n\n", "\ufeff", "\ufeff# main world\r\n\r\n", "   # notes: a\n# regions: 3\n"})
+    void theFirstLineMayHaveSomethingAboveIt(final String above, @TempDir final Path folder) throws Exception {
+        final YamlRegionStore store = new YamlRegionStore(folder.toFile());
+        store.save("world", threeClaims());
+        final Path file = folder.resolve("regions").resolve("world.yml");
+        final String whole = above + Files.readString(file);
+
+        for (int end = whole.indexOf('\n', above.length()); end < whole.length() - 1; end += 3) {
+            assertFalse(loads(store, file, whole.substring(0, end)), "cut at " + end);
+        }
+        assertEquals(3, ids(store, file, whole).size());
+        assertEquals(3, ids(store, file, whole.replaceAll("\r?\n", "\r\n")).size());
+        assertFalse(loads(store, file, whole.replaceAll("\r?\n", "\r\n").replace("# end of regions", "")));
+    }
+
+    private static Set<String> ids(final YamlRegionStore store, final Path file, final String text) throws Exception {
+        Files.writeString(file, text);
+        final RegionManager loaded = new RegionManager();
+        store.load("world", loaded);
+        final Set<String> ids = new TreeSet<>();
+        loaded.getRegions().forEach(region -> ids.add(region.getId()));
+        return ids;
+    }
+
+    private static final String SHOP = "  shop:\n    type: cuboid\n    min: [900, 0, 0]\n    max: [909, 9, 9]\n";
+
+    @Test
+    void whatStandsBelowTheLastLineIsReadToo(@TempDir final Path folder) throws Exception {
+        final YamlRegionStore store = new YamlRegionStore(folder.toFile());
+        store.save("world", threeClaims());
+        final Path file = folder.resolve("regions").resolve("world.yml");
+        final String whole = Files.readString(file);
+
+        final List<String> logged = RegionDocuments.logged(() -> {
+            for (final String harmless : List.of("\n\n", "# done, ask Bob about:\n", "\r\n# a\r\n", "version: 1\n")) {
+                assertEquals(Set.of("claim-0", "claim-1", "claim-2"), ids(store, file, whole + harmless), harmless);
+            }
+            assertEquals(Set.of("claim-0", "claim-1", "claim-2", "shop"), ids(store, file, whole + SHOP));
+        });
+        assertEquals(List.of(), logged);
+    }
+
+    /**
+     * The regions above are complete, so the world opens, and the console says what was left out.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"hello world\n", "  shop:\n", "  shop:\n    type: cone\n", "regions:\n" + SHOP, "\t- x: [\n"})
+    void whatCannotBeReadBelowTheLastLineIsLeftOutAloud(final String below, @TempDir final Path folder) throws Exception {
+        final YamlRegionStore store = new YamlRegionStore(folder.toFile());
+        store.save("world", threeClaims());
+        final Path file = folder.resolve("regions").resolve("world.yml");
+        final String whole = Files.readString(file);
+
+        final List<String> logged = RegionDocuments.logged(() ->
+            assertEquals(Set.of("claim-0", "claim-1", "claim-2"), ids(store, file, whole + below)));
+        assertEquals(1, logged.size(), logged.toString());
+        assertTrue(logged.getFirst().contains("World 'world'") && logged.getFirst().contains("below"), logged.toString());
+    }
+
+    /**
      * A file from before there was a last line gives no sign that something is missing when it stops
      * where a region or one of its flags ends, and SnakeYAML also reads a region that stops halfway.
      */
@@ -135,8 +203,8 @@ class YamlRegionStoreTest {
                 final boolean ended = cut.endsWith(": deny\n");
                 assertEquals(ended, serializer.fromStreamed(cut, new RegionManager()), "cut at " + end);
                 fast += ended ? 1 : 0;
-                if (cut.stripTrailing().endsWith(":")) {
-                    assertFalse(loads(store, file, cut), "cut after a name, at " + end);
+                if (cut.stripTrailing().matches("(?s)(.*\n {2}\\S+|regions):")) {
+                    assertFalse(loads(store, file, cut), "cut after a region's name, at " + end);
                 }
             }
             assertEquals(5, fast);

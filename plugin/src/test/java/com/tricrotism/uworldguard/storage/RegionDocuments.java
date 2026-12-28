@@ -61,6 +61,21 @@ final class RegionDocuments {
         LOG.setUseParentHandlers(true);
     }
 
+    interface Body {
+        void run() throws Exception;
+    }
+
+    static List<String> logged(final Body body) throws Exception {
+        LOGGED.clear();
+        captureLogs();
+        try {
+            body.run();
+            return List.copyOf(LOGGED);
+        } finally {
+            releaseLogs();
+        }
+    }
+
     /**
      * Loads {@code text} both ways and fails on any difference. A refusal must leave the manager alone.
      *

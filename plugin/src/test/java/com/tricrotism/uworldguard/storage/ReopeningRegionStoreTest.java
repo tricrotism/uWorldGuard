@@ -218,6 +218,14 @@ class ReopeningRegionStoreTest {
         assertTrue(ReopeningRegionStore.explain(new SQLException("Unknown database 'x'", "42000", 1049)).contains("does not exist"));
         assertTrue(ReopeningRegionStore.explain(new SQLException("refused", "08S01")).contains("does not answer"));
         assertTrue(ReopeningRegionStore.explain(new SQLException("No suitable driver found for jdbc:x", "08001")).contains("no database driver"));
+        assertTrue(ReopeningRegionStore.explain(new SQLException("Too many connections", "08004", 1040)).contains("too many connections"));
+        assertTrue(ReopeningRegionStore.explain(new SQLException("User x already has more than 'max_user_connections'", "42000", 1203)).contains("too many connections"));
+        for (final int code : new int[]{1044, 1142, 1143, 1227}) {
+            final String reason = ReopeningRegionStore.explain(new SQLException("CREATE command denied to user 'x'", "42000", code));
+            assertTrue(reason.contains("permission") && reason.contains("CREATE") && !reason.contains("'x'"), reason);
+        }
+        assertTrue(ReopeningRegionStore.explain(new SQLException("Public Key Retrieval is not allowed", "08001")).contains("allowPublicKeyRetrieval"));
+        assertTrue(ReopeningRegionStore.explain(new SQLException("No suitable driver found for jdbc:mariadb://h/x", "08001")).contains("jdbc:mysql:"));
         assertTrue(ReopeningRegionStore.explain(new NoClassDefFoundError("com/mysql/Driver")).contains("NoClassDefFoundError"));
         final String unknown = ReopeningRegionStore.explain(new SQLException("secret text", "HY000", 77));
         assertTrue(unknown.contains("77") && !unknown.contains("secret"), unknown);

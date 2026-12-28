@@ -520,7 +520,8 @@ uWorldGuard tries again after 10 seconds and then less and less often, up to eve
 and is open as usual.
 
 A region file ends with `# end of regions`. If its first line is there and that last line isn't, the file was cut off
-and the world is locked, so keep both when you edit it by hand.
+and the world is locked, so keep both when you edit it by hand. Add regions between them. What stands below the last line
+is read too if it can be, and the console says so if not.
 
 On UniverseSpigot, uWorldGuard detects the server and keeps regions in its built-in region service.
 That service's files store them and its index answers lookups. Each world migrates automatically from the storage
