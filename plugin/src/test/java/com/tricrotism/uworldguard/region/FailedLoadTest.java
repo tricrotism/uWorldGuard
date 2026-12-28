@@ -24,6 +24,7 @@ import org.mockbukkit.mockbukkit.world.WorldMock;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -432,6 +433,7 @@ class FailedLoadTest {
             assertThrows(IllegalStateException.class, () -> region.setPriority(-5));
             assertThrows(IllegalStateException.class, () -> region.setParent(fresh));
             assertThrows(IllegalStateException.class, () -> region.getOwners().addPlayer(player.getUniqueId()));
+            assertThrows(IllegalStateException.class, () -> region.getOwners().addPlayers(List.of(player.getUniqueId())));
             assertThrows(IllegalStateException.class, () -> region.getMembers().addGroup("staff"));
         }
         assertLocked();

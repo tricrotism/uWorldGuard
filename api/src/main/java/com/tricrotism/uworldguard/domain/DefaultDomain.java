@@ -103,6 +103,7 @@ public final class DefaultDomain {
     }
 
     private synchronized boolean merge(final UUID[] added) {
+        refuseWhileFrozen();
         final UUID[] held = players;
         if (held.length == 0) {
             players = added;
