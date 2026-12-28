@@ -273,6 +273,7 @@ public final class UWorldGuard extends com.sk89q.worldguard.bukkit.WorldGuardPlu
         getServer().getPluginManager().registerEvents(safezone, this);
         getServer().getPluginManager().registerEvents(new MachineListener(regionContainer, query, messages), this);
         getServer().getPluginManager().registerEvents(new BlacklistListener(blacklist), this);
+        regionContainer.listenWhileLocked(new LockedWorldListener(regionContainer, messages));
         if (wand != null) {
             getServer().getPluginManager().registerEvents(wand, this);
         }

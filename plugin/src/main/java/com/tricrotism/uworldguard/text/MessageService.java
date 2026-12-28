@@ -35,6 +35,11 @@ import java.util.logging.Level;
 @NullMarked
 public final class MessageService {
 
+    /**
+     * What a player is told when they are refused in a world whose regions are not loaded.
+     */
+    public static final String WORLD_LOCKED = "world-locked";
+
     private static final MiniMessage MM = MiniMessage.miniMessage();
     private static final String DENY_KEY = "no-permission";
     private static final String DENY_PREFIX = DENY_KEY + "-";
@@ -281,8 +286,15 @@ public final class MessageService {
     /**
      * Same, reading the region's {@code deny-message} from {@code set} only when a message can go out.
      * A held click is refused every tick and the cooldown drops all but one of those.
+     *
+     * <p>In a world whose regions are not loaded no region decided anything, so the player is told that
+     * instead, whatever the flag.
      */
     public void sendRegionDeny(final Player player, final Flag<?> flag, final ApplicableRegionSet set) {
+        if (set.isLocked()) {
+            send(player, WORLD_LOCKED);
+            return;
+        }
         if (!coolingDown(player.getUniqueId(), denyKey(flag))) {
             DenyDebug.explain(player, flag, set);
             sendDeny(player, flag, set.queryValue(Flags.DENY_MESSAGE, player.getUniqueId()));

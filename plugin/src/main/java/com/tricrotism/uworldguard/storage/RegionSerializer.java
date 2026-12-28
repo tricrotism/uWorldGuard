@@ -372,14 +372,24 @@ public final class RegionSerializer {
         return yaml.saveToString();
     }
 
+    /**
+     * Reads a document into {@code manager}.
+     *
+     * <p>{@link #toYaml} always writes a {@code regions} section, an empty one for a world without
+     * regions, and never an empty region. A document without them is damaged, and reading it as a world
+     * without those regions would leave it unprotected and then save it that way.
+     *
+     * @throws InvalidConfigurationException when the document is not complete
+     */
     public void fromYaml(final String text, final RegionManager manager) throws InvalidConfigurationException {
         final YamlConfiguration yaml = new YamlConfiguration();
         yaml.options().pathSeparator(SEPARATOR);
         yaml.loadFromString(text);
         final ConfigurationSection root = yaml.getConfigurationSection("regions");
         if (root == null) {
-            return;
+            throw new InvalidConfigurationException("it is empty or has no 'regions:' section");
         }
+        refuseCutOff(text);
 
         final Map<String, String> parents = new HashMap<>();
         final Map<String, Integer> droppedFlags = new TreeMap<>();
@@ -387,7 +397,7 @@ public final class RegionSerializer {
         for (final String id : root.getKeys(false)) {
             final ConfigurationSection sec = root.getConfigurationSection(id);
             if (sec == null) {
-                continue;
+                throw new InvalidConfigurationException("Region '" + id + "' has no content");
             }
 
             final ProtectedRegion region;
@@ -441,10 +451,25 @@ public final class RegionSerializer {
     }
 
     /**
+     * A document that stops right after a key has lost what belonged under it. Bukkit leaves such a key
+     * out without a word, a region's name included.
+     */
+    private static void refuseCutOff(final String text) throws InvalidConfigurationException {
+        int end = text.length();
+        while (end > 0 && Character.isWhitespace(text.charAt(end - 1))) {
+            end--;
+        }
+        if (end > 0 && text.charAt(end - 1) == ':') {
+            throw new InvalidConfigurationException("it stops after '"
+                + text.substring(text.lastIndexOf('\n', end - 1) + 1, end).strip() + "' with nothing under it");
+        }
+    }
+
+    /**
      * A shape this build does not know is treated as a malformed region rather than skipped. Skipping
      * it read as an empty line: the region simply was not there, and because the file is rewritten
-     * from what loaded, the next autosave erased it. Failing the world's load instead leaves the
-     * stored file alone, which is what the caller's {@code failedLoads} guard is for.
+     * from what loaded, the next autosave erased it. Failing the world's load instead locks the world
+     * and leaves the stored file alone.
      */
     private ProtectedRegion readRegion(final String id, final ConfigurationSection sec) {
         final String type = sec.getString("type", "cuboid");

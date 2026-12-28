@@ -84,7 +84,6 @@ public final class UniverseRegionStore implements RegionStore, RegionLifecycleLi
     private final ThreadLocal<Boolean> applyingExternal = ThreadLocal.withInitial(() -> Boolean.FALSE);
     private final Map<String, Set<String>> pendingDeletes = new ConcurrentHashMap<>();
     private final Set<String> unsavableIds = ConcurrentHashMap.newKeySet();
-    private final Set<String> brokenMirrors = ConcurrentHashMap.newKeySet();
     /**
      * uSpigot keys by {@link Flag#getIndex()}, or {@link #NO_KEY} for a flag it cannot resolve.
      */
@@ -126,9 +125,12 @@ public final class UniverseRegionStore implements RegionStore, RegionLifecycleLi
         return store;
     }
 
+    /**
+     * Throws when our own copy cannot be read, although uSpigot holds nearly everything. Only that copy
+     * has the regions uSpigot cannot store, and which ones those are cannot be known without it.
+     */
     @Override
     public void load(final String worldName, final RegionManager manager) throws Exception {
-        brokenMirrors.remove(worldName);
         for (final Region region : stored(worldName)) {
             final ProtectedRegion converted = codec.toProtected(region, manager);
             if (converted != null) {
@@ -141,15 +143,7 @@ public final class UniverseRegionStore implements RegionStore, RegionLifecycleLi
             return;
         }
         final RegionManager mirror = new RegionManager();
-        try {
-            legacy.load(worldName, mirror);
-        } catch (final Exception e) {
-            brokenMirrors.add(worldName);
-            log.log(Level.WARNING, "Could not read uWorldGuard's own copy of world '" + worldName + "'."
-                + " Regions still load from UniverseSpigot, but that copy is not written until the next"
-                + " restart reads it cleanly.", e);
-            return;
-        }
+        legacy.load(worldName, mirror);
         final List<ProtectedRegion> carried = new ArrayList<>();
         for (final ProtectedRegion region : mirror.getRegions()) {
             if (!storable(region) && !manager.hasRegion(region.getId())) {
@@ -173,8 +167,8 @@ public final class UniverseRegionStore implements RegionStore, RegionLifecycleLi
     }
 
     /**
-     * Throws, leaving the world unrecorded, when our own store cannot be read. The container then
-     * disables saving for the world, so neither copy is overwritten, and the next boot tries again.
+     * Throws, leaving the world unrecorded, when our own store cannot be read. The container then locks
+     * the world, so neither copy is overwritten, and tries again later.
      */
     private void migrate(final String world, final RegionManager manager) throws Exception {
         final RegionManager old = new RegionManager();
@@ -243,15 +237,13 @@ public final class UniverseRegionStore implements RegionStore, RegionLifecycleLi
         } catch (final RuntimeException e) {
             failure = e;
         }
-        if (!brokenMirrors.contains(world)) {
-            try {
-                legacy.save(world, manager);
-            } catch (final Exception e) {
-                if (failure == null) {
-                    failure = e;
-                } else {
-                    failure.addSuppressed(e);
-                }
+        try {
+            legacy.save(world, manager);
+        } catch (final Exception e) {
+            if (failure == null) {
+                failure = e;
+            } else {
+                failure.addSuppressed(e);
             }
         }
         if (failure != null) {
@@ -449,6 +441,11 @@ public final class UniverseRegionStore implements RegionStore, RegionLifecycleLi
         inFlight.keySet().removeIf(key -> key.startsWith(prefix));
         lastSaved.keySet().removeIf(key -> key.startsWith(prefix));
         unsavableIds.removeIf(key -> key.startsWith(prefix));
+    }
+
+    @Override
+    public String location(final String worldName) {
+        return legacy.location(worldName) + ", or UniverseSpigot's own region files";
     }
 
     @Override

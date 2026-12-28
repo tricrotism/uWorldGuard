@@ -9,7 +9,8 @@ import org.jspecify.annotations.NullMarked;
 
 /**
  * Fired when a world's regions are unloaded along with the world. From here on
- * {@code RegionContainer.get(world)} answers {@code null}. Drop anything cached for the world: the
+ * {@code RegionContainer.get(world)} answers with a {@linkplain RegionManager#isLocked() locked}
+ * manager. Does not fire for a world whose regions never loaded. Drop anything cached for the world: the
  * manager and its regions are no longer the live ones, and holding them keeps the world reachable.
  *
  * <p>The regions are still being saved when this fires, so the manager is safe to read but must not

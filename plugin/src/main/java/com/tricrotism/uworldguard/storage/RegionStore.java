@@ -15,9 +15,18 @@ import org.jspecify.annotations.Nullable;
 public interface RegionStore {
 
     /**
-     * Load all regions for a world into {@code manager}, which must be empty.
+     * Load all regions for a world into {@code manager}, which must be empty. A world nothing is stored
+     * for has no regions. Anything that is stored and cannot be read completely has to throw, since the
+     * world is then locked instead of opened without the missing regions, and never saved over them.
      */
     void load(String worldName, RegionManager manager) throws Exception;
+
+    /**
+     * Where a world's regions are stored, in words for a server admin who has to repair them.
+     */
+    default String location(final String worldName) {
+        return "the region storage";
+    }
 
     /**
      * Persist all regions currently in {@code manager}. A backend may skip a write that would store
