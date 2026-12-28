@@ -1,12 +1,12 @@
 plugins {
     id("java-library")
-    alias(libs.plugins.paperweight.userdev)
     alias(libs.plugins.run.paper)
     alias(libs.plugins.shadow)
 }
 
 repositories {
     mavenCentral()
+    maven("https://repo.papermc.io/repository/maven-public/")
     maven("https://repo.codemc.io/repository/maven-releases/")
     maven("https://maven.enginehub.org/repo/")
     maven("https://repo.extendedclip.com/releases/")
@@ -32,7 +32,8 @@ repositories {
 val universe: SourceSet = sourceSets.create("universe")
 
 dependencies {
-    paperweight.paperDevBundle(libs.versions.paper.api.get())
+    // Paper API only (no NMS).
+    compileOnly(libs.paper.api)
 
     // Our own API — compiled against and bundled into the plugin jar (see the jar task).
     implementation(project(":api"))
@@ -67,16 +68,8 @@ dependencies {
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
     testImplementation(libs.mockbukkit)
-    testImplementation("io.papermc.paper:paper-api:${libs.versions.paper.api.get()}")
+    testImplementation(libs.paper.api)
     testRuntimeOnly(libs.junit.platform.launcher)
-}
-
-// MockBukkit has to be the only Bukkit implementation the tests can see. With paperweight's
-// mojang-mapped server on the test classpath, org.bukkit.Registry initialises against the real
-// server's registry access and every mock fails before the first assertion, so the server jar
-// stays on compileOnly and the tests compile and run against paper-api.
-paperweight {
-    addServerDependencyTo = setOf(configurations.compileOnly.get())
 }
 
 java {
@@ -86,6 +79,11 @@ java {
 tasks {
     test {
         useJUnitPlatform()
+    }
+
+    // Tells Paper the classes need no remapping.
+    withType<Jar>().configureEach {
+        manifest.attributes("paperweight-mappings-namespace" to "mojang")
     }
 
     // Bundle the API module's classes into the plugin jar so dependent plugins resolve

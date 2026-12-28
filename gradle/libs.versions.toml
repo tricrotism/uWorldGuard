@@ -2,7 +2,6 @@
 paper-api = "1.21.11-R0.1-SNAPSHOT"
 minecraft = "1.21.11"
 
-paperweight-userdev = "2.0.0-beta.21"
 run-task = "3.0.2"
 shadow = "9.3.1"
 
@@ -18,6 +17,7 @@ universespigot = "26.2.local-SNAPSHOT"
 jmh = "1.37"
 
 [libraries]
+paper-api = { module = "io.papermc.paper:paper-api", version.ref = "paper-api" }
 packetevents-spigot = { module = "com.github.retrooper:packetevents-spigot", version.ref = "packetevents" }
 worldedit-bukkit = { module = "com.sk89q.worldedit:worldedit-bukkit", version.ref = "worldedit" }
 worldedit-core = { module = "com.sk89q.worldedit:worldedit-core", version.ref = "worldedit" }
@@ -33,7 +33,6 @@ jmh-core = { module = "org.openjdk.jmh:jmh-core", version.ref = "jmh" }
 jmh-generator = { module = "org.openjdk.jmh:jmh-generator-annprocess", version.ref = "jmh" }
 
 [plugins]
-paperweight-userdev = { id = "io.papermc.paperweight.userdev", version.ref = "paperweight-userdev" }
 run-paper = { id = "xyz.jpenilla.run-paper", version.ref = "run-task" }
 shadow = { id = "com.gradleup.shadow", version.ref = "shadow" }
 vanniktech-publish = { id = "com.vanniktech.maven.publish", version.ref = "vanniktech-publish" }
