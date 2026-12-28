@@ -280,6 +280,29 @@ public final class RegionContainerImpl implements RegionContainer {
     }
 
     /**
+     * The worlds held here that the server no longer has, because it let go of them without an event.
+     * Only for the global thread, on which worlds come and go. Compared by id, so a world the server
+     * still has is never among them.
+     *
+     * @param arriving a world being loaded right now, or {@code null}. An earlier copy of it that is
+     *                 still held is gone too, although the server has a world of that id
+     */
+    public List<World> goneWorlds(final @Nullable World arriving) {
+        final Set<UUID> present = new HashSet<>();
+        for (final World world : Bukkit.getWorlds()) {
+            present.add(world.getUID());
+        }
+        final List<World> gone = new ArrayList<>();
+        loaded.forEach((uid, held) -> {
+            final boolean replaced = arriving != null && arriving != held.world() && uid.equals(arriving.getUID());
+            if (replaced || !present.contains(uid)) {
+                gone.add(held.world());
+            }
+        });
+        return gone;
+    }
+
+    /**
      * Persist every dirty world off-thread.
      */
     public void saveAll() {
