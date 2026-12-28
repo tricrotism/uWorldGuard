@@ -150,12 +150,6 @@ public final class RegionCommands {
     private static final List<String> STARTERS = List.of("/uwg define <id>", "/uwg here", "/uwg menu");
 
     /**
-     * Marks a member or owner argument as a permission group rather than a player, matching what
-     * WorldGuard accepts: {@code /uwg addmember spawn g:staff}.
-     */
-    private static final String GROUP_PREFIX = "g:";
-
-    /**
      * Gap left between regions renumbered by {@code /uwg priority a>b}. Wide enough that slotting one
      * region between two of them afterwards is a plain number, not another reorder.
      */
@@ -1469,8 +1463,9 @@ public final class RegionCommands {
         final RegionMembershipChangeEvent.Role role =
             owner ? RegionMembershipChangeEvent.Role.OWNER : RegionMembershipChangeEvent.Role.MEMBER;
 
-        if (playerName.regionMatches(true, 0, GROUP_PREFIX, 0, GROUP_PREFIX.length())) {
-            group(sender, editor, region, playerName.substring(GROUP_PREFIX.length()), role, add);
+        final String groupName = RegionEditorImpl.groupName(playerName);
+        if (groupName != null) {
+            group(sender, editor, region, groupName, role, add);
             return;
         }
 

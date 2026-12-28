@@ -18,8 +18,19 @@ import java.util.*;
 @NullMarked
 public final class RegionEditorImpl implements RegionEditor {
 
+    private static final String GROUP_PREFIX = "g:";
+
     private final World world;
     private final RegionManager manager;
+
+    /**
+     * The permission group {@code typed} names, or {@code null} when it names a player. The {@code g:}
+     * mark is WorldGuard's: {@code /uwg addmember spawn g:staff}.
+     */
+    public static @Nullable String groupName(final String typed) {
+        return typed.regionMatches(true, 0, GROUP_PREFIX, 0, GROUP_PREFIX.length())
+            ? typed.substring(GROUP_PREFIX.length()) : null;
+    }
 
     public RegionEditorImpl(final World world, final RegionManager manager) {
         this.world = world;
