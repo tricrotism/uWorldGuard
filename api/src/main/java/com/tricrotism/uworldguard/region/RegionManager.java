@@ -620,6 +620,7 @@ public final class RegionManager {
      * rebuild when the index was already stale.
      */
     private void recount(final @Nullable ProtectedRegion gone, final @Nullable ProtectedRegion added) {
+        ProtectedRegion.chunkUnloadEdited(gone, added);
         final long before = flagIndexBuiltAt;
         final long now = FLAG_EDITS.incrementAndGet(this);
         if (before != now - 1) {
