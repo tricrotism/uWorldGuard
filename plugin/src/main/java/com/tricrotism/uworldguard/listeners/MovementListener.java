@@ -20,7 +20,6 @@ import com.tricrotism.uworldguard.service.PlayerTickService;
 import com.tricrotism.uworldguard.text.ChatTags;
 import com.tricrotism.uworldguard.text.DenyDebug;
 import com.tricrotism.uworldguard.text.MessageService;
-import com.tricrotism.uworldguard.text.Messages;
 import com.tricrotism.uworldguard.util.Locations;
 import com.tricrotism.uworldguard.wgcompat.SessionDispatch;
 import io.papermc.paper.event.entity.EntityMoveEvent;
@@ -1323,8 +1322,7 @@ public final class MovementListener implements Listener {
     public void onJoinAutoBypass(final PlayerJoinEvent event) {
         final Player joiner = event.getPlayer();
         if (Bypass.armOnJoin(joiner)) {
-            joiner.sendMessage(Messages.format("<gray>Bypass <green>on</green>, from <aqua>"
-                + Bypass.AUTO_NODE + "</aqua>. Run <aqua>/uwg bypass</aqua> to turn it off."));
+            messages.send(joiner, "bypass-auto");
         }
     }
 

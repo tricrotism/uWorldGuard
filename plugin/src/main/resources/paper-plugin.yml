@@ -42,11 +42,11 @@ permissions:
     uworldguard.bypass:
         description: Allows ignoring region protection. Off by default, including for operators.
             Holding this node alone does nothing. The holder must also run /uwg bypass to arm it,
-            and it turns itself off again when they log out.
+            or hold uworldguard.bypass.auto, and it turns itself off again when they log out.
         default: false
     uworldguard.bypass.auto:
-        description: Arms the bypass at login for a holder of uworldguard.bypass, with a message
-            saying so. Off by default, including for operators, so it must be granted explicitly.
+        description: Turns bypass on automatically when the holder joins. Off by default, including for
+            operators. Does nothing without uworldguard.bypass.
         default: false
     uworldguard.compat:
         description: View WorldGuard API compatibility layer diagnostics (/uwg compat).

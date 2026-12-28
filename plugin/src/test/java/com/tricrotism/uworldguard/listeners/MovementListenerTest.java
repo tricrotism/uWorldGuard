@@ -22,6 +22,8 @@ import org.bukkit.command.CommandSender;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Boat;
 import org.bukkit.entity.Pig;
+import org.bukkit.event.EventPriority;
+import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerMoveEvent;
 import org.bukkit.event.player.PlayerTeleportEvent;
@@ -41,6 +43,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -77,7 +80,8 @@ class MovementListenerTest {
         final File dataFolder = plugin.getDataFolder();
         assertTrue(dataFolder.exists() || dataFolder.mkdirs());
         Files.writeString(new File(dataFolder, "messages.yml").toPath(),
-            "cooldown-seconds: 0\nmessages:\n  entry-denied: \"<red>You may not enter.\"\n",
+            "cooldown-seconds: 0\nmessages:\n  entry-denied: \"<red>You may not enter.\"\n"
+                + "  bypass-auto: \"Bypass on.\"\n",
             StandardCharsets.UTF_8);
 
         container = new RegionContainerImpl(plugin, NO_STORE);
@@ -186,36 +190,6 @@ class MovementListenerTest {
         }
     }
 
-    private boolean bypassAfterJoin(final String... nodes) {
-        for (final String node : nodes) {
-            player.addAttachment(plugin, node, true);
-        }
-        try {
-            listener(new Settings()).onJoinAutoBypass(new PlayerJoinEvent(player, Component.empty()));
-            return Bypass.has(player);
-        } finally {
-            Bypass.clear(player.getUniqueId());
-        }
-    }
-
-    @Test
-    void autoBypassArmsAtLoginAndSaysSo() {
-        assertTrue(bypassAfterJoin(Bypass.NODE, Bypass.AUTO_NODE));
-        assertNotNull(player.nextComponentMessage(), "the player is told bypass is on");
-    }
-
-    @Test
-    void autoBypassAloneDoesNotArm() {
-        assertFalse(bypassAfterJoin(Bypass.AUTO_NODE));
-        assertNull(player.nextComponentMessage());
-    }
-
-    @Test
-    void bypassAloneDoesNotArmAtLogin() {
-        assertFalse(bypassAfterJoin(Bypass.NODE));
-        assertNull(player.nextComponentMessage());
-    }
-
     /**
      * MockBukkit has no {@code teleportAsync}, and a test that reaches it is skipped, not failed.
      */
@@ -290,6 +264,48 @@ class MovementListenerTest {
             movement.refresh(player);
             server.getScheduler().performTicks(1);
             assertFalse(player.getAllowFlight(), "disarming it takes flight away again in place");
+        } finally {
+            Bypass.clear(player.getUniqueId());
+        }
+    }
+
+    @Test
+    void joiningWithTheAutoNodeArmsBypass() {
+        player.addAttachment(plugin, Bypass.NODE, true);
+        player.addAttachment(plugin, Bypass.AUTO_NODE, true);
+        final AtomicBoolean armedForOthers = new AtomicBoolean();
+        server.getPluginManager().registerEvent(PlayerJoinEvent.class, new Listener() {}, EventPriority.LOW,
+            (_, _) -> armedForOthers.set(Bypass.has(player)), plugin);
+        register();
+
+        try {
+            server.getPluginManager().callEvent(new PlayerJoinEvent(player, Component.empty()));
+            assertTrue(Bypass.has(player));
+            assertTrue(armedForOthers.get(), "armed before other join handlers run");
+            assertEquals(Component.text("Bypass on."), player.nextComponentMessage());
+
+            assertFalse(Bypass.toggle(player), "the command still turns an automatic bypass off");
+            assertFalse(Bypass.has(player));
+        } finally {
+            Bypass.clear(player.getUniqueId());
+        }
+    }
+
+    @Test
+    void joiningWithOnlyOneOfTheNodesLeavesBypassOff() {
+        final PermissionAttachment held = player.addAttachment(plugin, Bypass.NODE, true);
+        register();
+
+        try {
+            server.getPluginManager().callEvent(new PlayerJoinEvent(player, Component.empty()));
+            assertFalse(Bypass.has(player), "without the auto node, bypass waits for the command");
+
+            held.setPermission(Bypass.NODE, false);
+            held.setPermission(Bypass.AUTO_NODE, true);
+            server.getPluginManager().callEvent(new PlayerJoinEvent(player, Component.empty()));
+            held.setPermission(Bypass.NODE, true);
+            assertFalse(Bypass.has(player), "the auto node alone arms nothing to be unlocked later");
+            assertNull(player.nextComponentMessage());
         } finally {
             Bypass.clear(player.getUniqueId());
         }
