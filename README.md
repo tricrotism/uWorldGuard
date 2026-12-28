@@ -1026,7 +1026,8 @@ Parts and holes are ordinary regions used for their shape only, and can nest. Al
 
 Output: `plugin/build/libs/uWorldGuard-<version>.jar`. Requires JDK 25. The InvUI fork comes from GitHub Packages,
 which needs a token to read, so put `gpr.username` and `gpr.password` (a token with `read:packages`) in
-`~/.gradle/gradle.properties` first.
+`~/.gradle/gradle.properties` first. Gradle itself runs on JDK 25 too (`gradle/gradle-daemon-jvm.properties`), so it
+compiles in its own process instead of starting extra ones.
 
 ```bash
 ./gradlew runServer     # test server on the target Minecraft version
