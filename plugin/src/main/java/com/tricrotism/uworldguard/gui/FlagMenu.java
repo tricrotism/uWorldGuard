@@ -114,10 +114,10 @@ public final class FlagMenu {
                     .addLoreLines(
                         cards.counts()[index],
                         Messages.format("<!i><dark_gray>Click to view")))
-                .addClickHandler((item, click) -> openList(click.player(),
+                .addClickHandler(MenuItems.once((item, click) -> openList(click.player(),
                     Messages.format("<dark_gray><name>",
                         Placeholder.unparsed("name", category.getDisplayName())),
-                    flag -> flag.getCategory() == category, 0))
+                    flag -> flag.getCategory() == category, 0)))
                 .build());
         }
         return items;
@@ -169,9 +169,9 @@ public final class FlagMenu {
                     Messages.format("<!i><gray><white><count></white> set on this region",
                         Placeholder.unparsed("count", Integer.toString(region.getFlags().size()))),
                     Messages.format("<!i><dark_gray>Click to view only the flags you've set")))
-            .addClickHandler((item, click) -> openList(click.player(),
+            .addClickHandler(MenuItems.once((item, click) -> openList(click.player(),
                 Messages.format("<dark_gray>Active flags"),
-                flag -> region.getFlags().get(flag) != null, 0))
+                flag -> region.getFlags().get(flag) != null, 0)))
             .build();
     }
 
@@ -182,7 +182,7 @@ public final class FlagMenu {
                 .addLoreLines(
                     Messages.format("<!i><gray>Find a flag by name across all categories"),
                     Messages.format("<!i><dark_gray>Click, then type a query")))
-            .addClickHandler((_, click) -> promptSearch(click.player()))
+            .addClickHandler(MenuItems.once((_, click) -> promptSearch(click.player())))
             .build();
     }
 
@@ -238,7 +238,7 @@ public final class FlagMenu {
                 Placeholder.unparsed("hint", typeHint(flag)));
             items.add(Item.builder()
                 .setItemProvider(_ -> provider(flag, name, accepts))
-                .addClickHandler((item, click) -> onClick(flag, click.player(), click.clickType(), item))
+                .addClickHandler(MenuItems.once((item, click) -> onClick(flag, click.player(), click.clickType(), item)))
                 .build());
         }
         return items;
