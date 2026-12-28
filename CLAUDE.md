@@ -19,6 +19,19 @@ Bias toward caution over speed. Use judgment on trivial tasks.
 
 ---
 
+## Compute
+
+Test servers and builds are the expensive part of working here. Run every check the change needs, but don't pay twice for the same answer.
+
+- **Scope tests while iterating** (`./gradlew :plugin:test --tests '*MovementListenerTest'`), then run `./gradlew build` once at the end.
+- **Let Gradle reuse work.** No `clean`, `--rerun-tasks` or `--no-build-cache` unless you suspect the cache. Results are shared between worktrees.
+- **At most two Gradle builds at once.**
+- **In game, rerun only the check that failed** until it passes, then do one full pass per server on the final jar.
+- **Restart a test server only when its jar or config changed.** Batch fixes into one restart.
+- **Never search a whole drive or home folder.** Dependency jars are in `~/.gradle/caches/modules-2/files-2.1/<group>/<artifact>/`. If a jar is not where you expect, ask or download it.
+
+---
+
 ## Performance — Always First
 
 This is the top priority. Every hot path (per-tick, per-block, per-entity, per-player, event handlers) is scrutinized for allocations and lookups.
