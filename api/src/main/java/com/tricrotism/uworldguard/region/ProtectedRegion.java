@@ -697,9 +697,7 @@ public abstract class ProtectedRegion {
     }
 
     private static void copyDomain(final DefaultDomain from, final DefaultDomain to) {
-        for (final UUID uuid : from.getPlayers()) {
-            to.addPlayer(uuid);
-        }
+        to.addPlayers(from.getPlayers());
         for (final String group : from.getGroups()) {
             to.addGroup(group);
         }

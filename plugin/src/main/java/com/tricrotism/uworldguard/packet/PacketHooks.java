@@ -1,10 +1,9 @@
 package com.tricrotism.uworldguard.packet;
 
-import org.bukkit.entity.Player;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
 
-import java.util.Collection;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -29,23 +28,25 @@ public final class PacketHooks {
     public interface Sink {
 
         /**
-         * Publish the no-collision state of the player named {@code entry} to the clients that the
-         * server-side scoreboard team does not reach. Must be called on the global region thread: it
-         * reads every online player's scoreboard, which is server-wide state.
+         * Publishes who has no collision to the clients that the server-side scoreboard team does not
+         * reach. Must be called on the global region thread. The lists are read later from other
+         * threads, so they must not change afterwards.
+         *
+         * @param entered  names of the players whose collision is now off
+         * @param left     names of the players whose collision is back on
+         * @param inside   everyone whose collision is off, for the clients that were not told yet
+         * @param everyone send to viewers on the main scoreboard too, for servers where the server-side
+         *                 team cannot be created
          */
-        void collision(String entry, boolean disabled, boolean everyone);
+        void collision(List<String> entered, List<String> left, List<String> inside, boolean everyone);
 
         /**
-         * Sends {@code viewer} the no-collision team for every entry in {@code entries}, from that
-         * viewer's own thread. For a viewer who joined after the teams went out.
+         * Withdraws every no-collision team from every online viewer, with nothing scheduled through
+         * the server. For disable.
+         *
+         * @param inside everyone whose collision is off
          */
-        void collisionTo(Player viewer, Collection<String> entries);
-
-        /**
-         * Withdraws the no-collision team for the player named {@code entry} at once, from every
-         * online viewer. For disable, when no task can be scheduled any more.
-         */
-        void clearCollisionNow(String entry);
+        void clearCollision(List<String> inside);
     }
 
     /**
@@ -109,29 +110,23 @@ public final class PacketHooks {
     }
 
     /**
-     * @param entry    the player name the team holds
-     * @param disabled whether collision is now off for them
-     * @param everyone send to viewers on the main scoreboard too, for servers where the server-side
-     *                 team cannot be created
+     * See {@link Sink#collision}.
      */
-    public static void collision(final String entry, final boolean disabled, final boolean everyone) {
+    public static void collision(final List<String> entered, final List<String> left, final List<String> inside,
+        final boolean everyone) {
         final Sink current = sink;
         if (current != null) {
-            current.collision(entry, disabled, everyone);
+            current.collision(entered, left, inside, everyone);
         }
     }
 
-    public static void collisionTo(final Player viewer, final Collection<String> entries) {
+    /**
+     * See {@link Sink#clearCollision}.
+     */
+    public static void clearCollision(final List<String> inside) {
         final Sink current = sink;
         if (current != null) {
-            current.collisionTo(viewer, entries);
-        }
-    }
-
-    public static void clearCollisionNow(final String entry) {
-        final Sink current = sink;
-        if (current != null) {
-            current.clearCollisionNow(entry);
+            current.clearCollision(inside);
         }
     }
 }

@@ -33,6 +33,7 @@ import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
 public final class RegionManager {
 
     private final Map<String, ProtectedRegion> regions = new ConcurrentHashMap<>();
+    private final RegionOrder order = new RegionOrder(regions);
     /**
      * Regions whose id is not all lower case, by that exact id. Storage backends hand ids back as
      * written, and without this a mixed-case id was lowercased into a new string on every lookup. An
@@ -345,6 +346,23 @@ public final class RegionManager {
 
     public Collection<ProtectedRegion> getRegions() {
         return Collections.unmodifiableCollection(regions.values());
+    }
+
+    /**
+     * Internal (commands and menus): every region in id order, ignoring case, as an unmodifiable list
+     * that later edits do not change. The first call sorts the world, later ones only move what was
+     * edited since. Plugins should not call this.
+     */
+    public List<ProtectedRegion> uwgRegionsById() {
+        return order.snapshot();
+    }
+
+    /**
+     * Internal (menus): the same list ordered by the ids in lower case, which places a few letters
+     * outside ASCII differently. Plugins should not call this.
+     */
+    public List<ProtectedRegion> uwgRegionsByLowerCaseId() {
+        return order.lowerCaseSnapshot();
     }
 
     public int size() {
@@ -1269,6 +1287,7 @@ public final class RegionManager {
      * is published cannot miss it. A global region reaches every chunk, as shared sets hold it.
      */
     private void geometryChanged(final @Nullable ProtectedRegion gone, final @Nullable ProtectedRegion added) {
+        order.edited(gone, added);
         synchronized (gridLock) {
             final RegionGrid cells = grid;
             if (cells != null) {
