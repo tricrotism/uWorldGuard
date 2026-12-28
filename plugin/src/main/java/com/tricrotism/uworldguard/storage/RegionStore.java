@@ -20,10 +20,18 @@ public interface RegionStore {
     void load(String worldName, RegionManager manager) throws Exception;
 
     /**
-     * Persist all regions currently in {@code manager}. A backend may skip a write that would store
-     * what it already holds.
+     * Persist all regions currently in {@code manager}, whatever the backend holds already.
      */
     void save(String worldName, RegionManager manager) throws Exception;
+
+    /**
+     * The same for a world nobody marked as edited. A backend may skip the write when it holds exactly
+     * these regions already. It has to compare them, since an edit made directly on a region's members
+     * leaves no mark.
+     */
+    default void saveIfChanged(final String worldName, final RegionManager manager) throws Exception {
+        save(worldName, manager);
+    }
 
     /**
      * The index that should answer {@code manager}'s point lookups, or {@code null} to keep its own

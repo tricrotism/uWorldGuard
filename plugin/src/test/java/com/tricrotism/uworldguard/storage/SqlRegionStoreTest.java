@@ -73,12 +73,12 @@ class SqlRegionStoreTest {
     void anUnchangedWorldIsSentOnce() throws Exception {
         final RegionManager manager = regions(500);
         store.save("world", manager);
-        store.save("world", manager);
+        store.saveIfChanged("world", manager);
         assertEquals(1, db.count("INSERT"));
 
         final SqlRegionStore next = open();
         final RegionManager again = loaded(next);
-        next.save("world", again);
+        next.saveIfChanged("world", again);
         assertEquals(1, db.count("INSERT"), "a load alone must be enough to know the row");
         next.close();
     }
@@ -92,8 +92,24 @@ class SqlRegionStoreTest {
         manager.getRegion("region7919").getMembers().addPlayer(member);
 
         assertFalse(manager.clearDirty(), "this edit is known not to set the dirty bit");
-        store.save("world", manager);
+        store.saveIfChanged("world", manager);
         assertTrue(loaded(open()).getRegion("region7919").getMembers().getPlayers().contains(member));
+    }
+
+    /**
+     * Another server on the same database can have replaced the row since, and an admin who makes the
+     * edit again has to get it stored.
+     */
+    @Test
+    void anEditMadeAgainIsWrittenOverARowThatChangedSince() throws Exception {
+        final RegionManager manager = regions(3);
+        manager.getRegion("region0").setPriority(5);
+        store.save("world", manager);
+        db.rows.put("world", "regions: {}\n");
+
+        manager.getRegion("region0").setPriority(5);
+        store.save("world", manager);
+        assertEquals(content(manager), content(loaded(open())));
     }
 
     @Test
@@ -106,7 +122,7 @@ class SqlRegionStoreTest {
             db.fail("UPDATE", fault);
             assertThrows(SQLException.class, () -> store.save("world", manager));
             final long before = db.count("INSERT");
-            store.save("world", manager);
+            store.saveIfChanged("world", manager);
             assertEquals(before + 1, db.count("INSERT"), fault.name());
             assertEquals(content(manager), content(loaded(open())));
         }
@@ -121,7 +137,7 @@ class SqlRegionStoreTest {
         db.fail("UPDATE", Fault.LOST);
         assertThrows(SQLException.class, () -> store.save("world", manager));
         manager.getRegion("region0").setPriority(0);
-        store.save("world", manager);
+        store.saveIfChanged("world", manager);
         assertEquals(0, loaded(open()).getRegion("region0").getPriority());
     }
 
@@ -132,7 +148,7 @@ class SqlRegionStoreTest {
         store.startupDone();
         db.fail("SELECT", Fault.LOST);
         assertThrows(SQLException.class, () -> store.load("world", new RegionManager()));
-        store.save("world", manager);
+        store.saveIfChanged("world", manager);
         assertEquals(2, db.count("INSERT"));
     }
 
@@ -141,7 +157,7 @@ class SqlRegionStoreTest {
         final RegionManager manager = regions(3);
         store.save("world", manager);
         store.unload("world");
-        store.save("world", manager);
+        store.saveIfChanged("world", manager);
         assertEquals(2, db.count("INSERT"));
     }
 
@@ -150,10 +166,10 @@ class SqlRegionStoreTest {
         final RegionManager manager = regions(3);
         store.save("world", manager);
         db.rows.put("world", "regions: {}\n");
-        store.save("world", manager);
+        store.saveIfChanged("world", manager);
         assertEquals("regions: {}\n", db.rows.get("world"));
         db.rows.remove("world");
-        store.save("world", manager);
+        store.saveIfChanged("world", manager);
         assertNull(db.rows.get("world"));
 
         manager.getRegion("region0").setPriority(4);
@@ -186,7 +202,7 @@ class SqlRegionStoreTest {
                 default -> {}
             }
             try {
-                store.save("world", manager);
+                store.saveIfChanged("world", manager);
             } catch (final SQLException _) {
                 continue;
             }

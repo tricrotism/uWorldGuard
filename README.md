@@ -494,11 +494,14 @@ storage:
         url: "jdbc:sqlite:plugins/uWorldGuard/regions.db"
 ```
 
+Give each server its own database: two servers sharing one overwrite each other's regions, which is not supported.
+
 If the database can't be opened at startup, uWorldGuard disables itself instead of running unprotected on empty YAML
 files.
 
 A MySQL or MariaDB server that stops answering makes a load or save fail after `storage.sql.read-timeout-seconds` (120).
-Autosaves try again at the next one. When the server stops, the final saves get `storage.shutdown-save-limit-seconds`
+Autosaves try again at the next one. A world that was unloaded meanwhile stays in memory and is tried again, less and
+less often, until it is stored. If it is loaded again first, its regions load once they are saved. When the server stops, the final saves get `storage.shutdown-save-limit-seconds`
 (180) in total. A world that could not be saved by then is named in the console and keeps what its last save stored.
 
 On UniverseSpigot, uWorldGuard detects the server and keeps regions in its built-in region service.

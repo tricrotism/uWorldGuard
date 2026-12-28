@@ -85,11 +85,70 @@ public final class RegionContainerImpl implements RegionContainer {
     private static final int STORE_LOCKS = 16;
     private final Object[] storeLocks = newStoreLocks();
     /**
-     * Each unloaded world's save, by name, until it has finished. A load of the same name waits for
-     * it, and the shutdown save waits for all of them, since the stripe lock alone serializes the two
+     * Each unloaded world's save, by name, until it has gone through. A load of the same name waits for
+     * it, and the shutdown takes over whatever is left, since the stripe lock alone serializes the two
      * but does not decide which goes first.
      */
-    private final Map<String, CompletableFuture<Void>> unloadSaves = new ConcurrentHashMap<>();
+    private final Map<String, UnloadSave> unloadSaves = new ConcurrentHashMap<>();
+
+    private static final class UnloadSave {
+        final String name;
+        final RegionManager manager;
+        final CompletableFuture<Void> done = new CompletableFuture<>();
+        /**
+         * Open while a try runs, and before the first.
+         */
+        volatile CountDownLatch attempt = new CountDownLatch(1);
+        /**
+         * Guarded by the world's store lock.
+         */
+        boolean stored;
+        /**
+         * Guarded by this, as is the next field.
+         */
+        int failures;
+        /**
+         * Whether the world has been loaded again and waits for this save.
+         */
+        boolean awaited;
+
+        UnloadSave(final String name, final RegionManager manager) {
+            this.name = name;
+            this.manager = manager;
+        }
+    }
+
+    private interface SaveCall {
+        void run() throws Exception;
+    }
+
+    /**
+     * One world's save at the shutdown. The failure is written by the thread and read once it has ended.
+     */
+    private static final class FinalSave {
+        final String name;
+        final SaveCall call;
+        Thread thread = Thread.currentThread();
+        @Nullable Throwable failure;
+
+        FinalSave(final String name, final SaveCall call) {
+            this.name = name;
+            this.call = call;
+        }
+    }
+
+    /**
+     * Seconds until a failed unload save is tried again, by how often it has failed. The last one repeats.
+     */
+    private static final long[] UNLOAD_RETRY_SECONDS = {5, 15, 30, 60, 120, 300};
+    /**
+     * The pauses before failed final saves are tried again.
+     */
+    private final long[] finalRetryMillis;
+    /**
+     * Set when the final saves begin, which take over from the planned tries.
+     */
+    private volatile boolean stopping;
     /**
      * True until the server's first tick. This plugin enables at {@code STARTUP}, before any world
      * exists, so every startup world arrives through {@link #load}. Those load in place, the way
@@ -120,8 +179,13 @@ public final class RegionContainerImpl implements RegionContainer {
     }
 
     public RegionContainerImpl(final Plugin plugin, final RegionStore store) {
+        this(plugin, store, 3_000, 7_000);
+    }
+
+    RegionContainerImpl(final Plugin plugin, final RegionStore store, final long... finalRetryMillis) {
         this.plugin = plugin;
         this.store = store;
+        this.finalRetryMillis = finalRetryMillis;
     }
 
     /**
@@ -175,7 +239,8 @@ public final class RegionContainerImpl implements RegionContainer {
      * "not loaded" answer callers already handle. While the server is still starting the load runs in
      * place instead, so there is no such window for startup worlds.
      *
-     * <p>A world unloaded a moment ago is read only once its unload save has written.
+     * <p>A world unloaded a moment ago is read only once its unload save has written, however long that
+     * takes. What is stored until then lacks the last edits, and saving over it would lose them.
      */
     public RegionManager load(final World world) {
         final RegionManager manager = new RegionManager();
@@ -210,9 +275,18 @@ public final class RegionContainerImpl implements RegionContainer {
             warnAboutUnenforcedGroups(name, manager);
             Bukkit.getPluginManager().callEvent(new RegionsLoadedEvent(world, manager));
         };
-        final CompletableFuture<Void> unloadSave = unloadSaves.get(name);
+        final UnloadSave unloadSave = unloadSaves.get(name);
         if (unloadSave != null) {
-            unloadSave.whenComplete((_, _) -> plugin.getServer().getAsyncScheduler().runNow(plugin, _ -> populate.run()));
+            final boolean failing;
+            synchronized (unloadSave) {
+                unloadSave.awaited = true;
+                failing = unloadSave.failures > 0;
+            }
+            if (failing) {
+                plugin.getLogger().warning("The last changes to the regions of world " + name + " are not saved yet. "
+                    + awaitsUnloadSave(name));
+            }
+            unloadSave.done.whenComplete((_, _) -> plugin.getServer().getAsyncScheduler().runNow(plugin, _ -> populate.run()));
         } else if (starting) {
             populate.run();
         } else {
@@ -254,6 +328,9 @@ public final class RegionContainerImpl implements RegionContainer {
      * Saves the world's regions off-thread, then lets the store drop the world. Dropping it first
      * cost the universe store its record of what was already saved, so the unload save resent every
      * region and refilled that record for a world nobody manages any more.
+     *
+     * <p>Nothing else saves an unloaded world later, so a save that fails is tried again until it
+     * works or the server stops, see {@link #trySave}.
      */
     public void unload(final World world) {
         final Loaded removed;
@@ -268,26 +345,73 @@ public final class RegionContainerImpl implements RegionContainer {
         final String name = removed.name();
         final RegionManager manager = removed.manager();
         Bukkit.getPluginManager().callEvent(new RegionsUnloadedEvent(world, manager));
-        final CompletableFuture<Void> done = new CompletableFuture<>();
-        unloadSaves.put(name, done);
-        plugin.getServer().getAsyncScheduler().runNow(plugin, _ -> {
-            try {
-                if (failedLoads.contains(name)) {
-                    plugin.getLogger().warning("Skipping region save for world " + name
-                        + ": its regions failed to load and saving would overwrite the stored data.");
-                } else {
-                    saveLast(name, manager);
-                }
-            } catch (final Exception e) {
-                plugin.getLogger().log(Level.WARNING, "Failed to save regions for world " + name, e);
-            } finally {
-                synchronized (storeLock(name)) {
-                    store.unload(name);
-                }
-                unloadSaves.remove(name, done);
-                done.complete(null);
+        final UnloadSave save = new UnloadSave(name, manager);
+        unloadSaves.put(name, save);
+        plugin.getServer().getAsyncScheduler().runNow(plugin, _ -> trySave(save));
+    }
+
+    /**
+     * Tries an unload save once. After a failure the regions stay in memory and another try is planned,
+     * later each time, so no thread waits and the store lock is free in between.
+     */
+    private void trySave(final UnloadSave save) {
+        if (save.attempt.getCount() == 0) {
+            save.attempt = new CountDownLatch(1);
+        }
+        try {
+            storeUnloaded(save);
+        } catch (final Exception | Error e) {
+            planAnotherTry(save, e);
+        } finally {
+            save.attempt.countDown();
+        }
+    }
+
+    private void planAnotherTry(final UnloadSave save, final Throwable failure) {
+        final long seconds;
+        final boolean awaited;
+        synchronized (save) {
+            seconds = UNLOAD_RETRY_SECONDS[Math.min(save.failures, UNLOAD_RETRY_SECONDS.length - 1)];
+            save.failures++;
+            awaited = save.awaited;
+        }
+        if (stopping) {
+            return;
+        }
+        plugin.getLogger().log(Level.WARNING, "Failed to save regions for world " + save.name + ", which has been"
+            + " unloaded. They are kept in memory, so nothing is lost while the server runs. Next try in " + seconds
+            + " seconds, and a last one when the server stops." + (awaited ? " " + awaitsUnloadSave(save.name) : ""), failure);
+        try {
+            plugin.getServer().getAsyncScheduler().runDelayed(plugin, _ -> trySave(save), seconds, TimeUnit.SECONDS);
+        } catch (final RuntimeException e) {
+            plugin.getLogger().log(Level.WARNING, "The next try to save regions for world " + save.name
+                + " could not be planned, so it comes when the server stops.", e);
+        }
+    }
+
+    private static String awaitsUnloadSave(final String name) {
+        return "World " + name + " has been loaded again, and its regions load once they are saved.";
+    }
+
+    /**
+     * Stores an unloaded world and lets go of it, unless another try already has.
+     */
+    private void storeUnloaded(final UnloadSave save) throws Exception {
+        synchronized (storeLock(save.name)) {
+            if (closed || save.stored) {
+                return;
             }
-        });
+            if (failedLoads.contains(save.name)) {
+                plugin.getLogger().warning("Skipping region save for world " + save.name
+                    + ": its regions failed to load and saving would overwrite the stored data.");
+            } else {
+                write(save.name, save.manager);
+            }
+            save.stored = true;
+            store.unload(save.name);
+        }
+        unloadSaves.remove(save.name, save);
+        save.done.complete(null);
     }
 
     /**
@@ -303,39 +427,16 @@ public final class RegionContainerImpl implements RegionContainer {
     }
 
     /**
-     * Writes a world for the last time, as nothing comes later to try again. A failure is therefore
-     * retried once, which for SQL means on a new connection. The lock is let go in between, so worlds
-     * sharing it are not held up twice as long.
-     */
-    private void saveLast(final String name, final RegionManager manager) throws Exception {
-        try {
-            saveUnlessClosed(name, manager);
-        } catch (final Exception e) {
-            if (closed) {
-                throw e;
-            }
-            plugin.getLogger().log(Level.WARNING, "Failed to save regions for world " + name + ", trying once more", e);
-            saveUnlessClosed(name, manager);
-        }
-    }
-
-    private void saveUnlessClosed(final String name, final RegionManager manager) throws Exception {
-        synchronized (storeLock(name)) {
-            if (!closed) {
-                store.save(name, manager);
-            }
-        }
-    }
-
-    /**
      * Persist every world and wait for it, for plugin shutdown, where the async scheduler is stopping.
-     * Unload saves still running are waited for first, up to {@code waitSeconds} in total, so none of
-     * them writes after the store closes.
+     * Unload saves still running are waited for first, up to {@code waitSeconds} in total. Those not
+     * through by then, or waiting for their next try, are among the final saves like any world.
      *
      * <p>All of it ends after {@code limitSeconds}, since a database that has gone silent would
      * otherwise keep the server from stopping. Worlds are written one after another, and one that
      * takes long only delays the next for a while, so a single stuck world does not cost the others
-     * their save. A world not written in time keeps what its last successful save stored.
+     * their save. The ones that failed are tried again after a pause they share, long enough for a
+     * database that is restarting. A world not written in time keeps what its last successful save
+     * stored.
      *
      * <p>Each save has a virtual thread because interrupting one closes the socket it is blocked on.
      * Nothing else ends an upload the database has stopped reading, and left alone it could still
@@ -344,66 +445,102 @@ public final class RegionContainerImpl implements RegionContainer {
      * @param limitSeconds 0 for no limit
      */
     public void saveAllBlocking(final int waitSeconds, final int limitSeconds) {
+        stopping = true;
         final long limit = limitSeconds > 0 ? TimeUnit.SECONDS.toNanos(limitSeconds) : Long.MAX_VALUE / 2;
         final long end = System.nanoTime() + limit;
         final long deadline = System.nanoTime() + Math.min(limit, TimeUnit.SECONDS.toNanos(waitSeconds));
-        for (final Map.Entry<String, CompletableFuture<Void>> entry : unloadSaves.entrySet()) {
-            try {
-                entry.getValue().get(Math.max(0L, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
-            } catch (final TimeoutException e) {
-                plugin.getLogger().warning("Gave up waiting for the unload save of world " + entry.getKey()
-                    + " after " + waitSeconds + " seconds.");
-            } catch (final InterruptedException e) {
-                Thread.currentThread().interrupt();
-                break;
-            } catch (final ExecutionException e) {
-                plugin.getLogger().log(Level.WARNING, "Unload save of world " + entry.getKey() + " failed", e);
+        for (final UnloadSave save : unloadSaves.values()) {
+            waitThrough(wait -> save.attempt.await(wait, TimeUnit.NANOSECONDS), deadline - System.nanoTime());
+        }
+        final List<FinalSave> open = new ArrayList<>();
+        for (final UnloadSave save : unloadSaves.values()) {
+            open.add(new FinalSave(save.name, () -> storeUnloaded(save)));
+        }
+        for (final Loaded world : loaded.values()) {
+            if (!failedLoads.contains(world.name())) {
+                open.add(new FinalSave(world.name(), () -> saveLoaded(world.name(), world.manager())));
             }
         }
-        final List<Loaded> worlds = new ArrayList<>(loaded.values());
-        worlds.removeIf(world -> failedLoads.contains(world.name()));
-        final Map<String, Thread> saves = new LinkedHashMap<>();
-        for (int i = 0; i < worlds.size(); i++) {
-            final Loaded world = worlds.get(i);
-            final Thread save = Thread.ofVirtual().name("uWorldGuard final save " + world.name())
-                .start(() -> saveFinal(world.name(), world.manager()));
-            saves.put(world.name(), save);
-            join(save, Math.min(HEAD_START_NANOS, (end - System.nanoTime()) / (worlds.size() - i + 1)));
+        for (int round = 0; ; round++) {
+            runFinalSaves(open, end);
+            open.removeIf(save -> !save.thread.isAlive() && save.failure == null);
+            final boolean failed = open.stream().anyMatch(save -> save.failure != null);
+            if (!failed || round == finalRetryMillis.length
+                || end - System.nanoTime() <= TimeUnit.MILLISECONDS.toNanos(finalRetryMillis[round])) {
+                break;
+            }
+            for (final FinalSave save : open) {
+                plugin.getLogger().log(Level.WARNING, "Failed to save regions for world " + save.name
+                    + " before stopping, trying again in " + finalRetryMillis[round] / 1000 + " seconds", save.failure);
+            }
+            waitThrough(TimeUnit.NANOSECONDS::sleep, TimeUnit.MILLISECONDS.toNanos(finalRetryMillis[round]));
         }
-        saves.values().removeIf(save -> join(save, end - System.nanoTime()));
         closed = true;
-        saves.forEach((name, save) -> {
-            save.interrupt();
-            plugin.getLogger().severe("Gave up saving regions for world " + name + ": the final saves did not"
-                + " finish within " + limitSeconds + " seconds (storage.shutdown-save-limit-seconds)."
-                + " Changes made there since its last successful save are lost.");
-        });
-    }
-
-    private void saveFinal(final String name, final RegionManager manager) {
-        try {
-            saveLast(name, manager);
-        } catch (final Exception | Error e) {
-            if (!closed) {
-                plugin.getLogger().log(Level.SEVERE, "Failed to save regions for world " + name
-                    + ". Changes made there since its last successful save are lost.", e);
+        for (final FinalSave save : open) {
+            if (save.thread.isAlive()) {
+                save.thread.interrupt();
+                plugin.getLogger().severe("Gave up saving regions for world " + save.name + ": the final saves did not"
+                    + " finish within " + limitSeconds + " seconds (storage.shutdown-save-limit-seconds)."
+                    + " Changes made there since its last successful save are lost.");
+            } else {
+                plugin.getLogger().log(Level.SEVERE, "Failed to save regions for world " + save.name
+                    + ". Changes made there since its last successful save are lost.", save.failure);
             }
         }
     }
 
     /**
-     * Waits through interrupts, which are handed back afterwards. Giving up on one would cost the
-     * world its save.
-     *
-     * @return whether {@code save} has ended
+     * Runs each of {@code saves} once, on threads of their own, and returns when all have ended or the
+     * time is up.
      */
-    private static boolean join(final Thread save, final long nanos) {
+    private static void runFinalSaves(final List<FinalSave> saves, final long end) {
+        for (int i = 0; i < saves.size(); i++) {
+            final FinalSave save = saves.get(i);
+            save.failure = null;
+            save.thread = Thread.ofVirtual().name("uWorldGuard final save " + save.name).start(() -> {
+                try {
+                    save.call.run();
+                } catch (final Exception | Error e) {
+                    save.failure = e;
+                }
+            });
+            join(save.thread, Math.min(HEAD_START_NANOS, (end - System.nanoTime()) / (saves.size() - i + 1)));
+        }
+        for (final FinalSave save : saves) {
+            join(save.thread, end - System.nanoTime());
+        }
+    }
+
+    private void saveLoaded(final String name, final RegionManager manager) throws Exception {
+        synchronized (storeLock(name)) {
+            if (!closed) {
+                write(name, manager);
+            }
+        }
+    }
+
+    /**
+     * Giving up on a save because of an interrupt would cost the world its save.
+     */
+    private static void join(final Thread save, final long nanos) {
+        waitThrough(wait -> save.join(Duration.ofNanos(wait)), nanos);
+    }
+
+    private interface Wait {
+        void upTo(long nanos) throws InterruptedException;
+    }
+
+    /**
+     * Waits through interrupts, which are handed back afterwards.
+     */
+    private static void waitThrough(final Wait wait, final long nanos) {
         final long end = System.nanoTime() + nanos;
         boolean interrupted = false;
         try {
             while (true) {
                 try {
-                    return save.join(Duration.ofNanos(Math.max(0L, end - System.nanoTime())));
+                    wait.upTo(Math.max(0L, end - System.nanoTime()));
+                    return;
                 } catch (final InterruptedException _) {
                     interrupted = true;
                 }
@@ -412,6 +549,23 @@ public final class RegionContainerImpl implements RegionContainer {
             if (interrupted) {
                 Thread.currentThread().interrupt();
             }
+        }
+    }
+
+    /**
+     * Stores a world whether or not it is marked as edited. An edited one is always written, any other
+     * only if the store finds a difference. The mark comes back when the write fails.
+     */
+    private void write(final String name, final RegionManager manager) throws Exception {
+        if (!manager.clearDirty()) {
+            store.saveIfChanged(name, manager);
+            return;
+        }
+        try {
+            store.save(name, manager);
+        } catch (final Exception | Error e) {
+            manager.uwgMarkUnsaved();
+            throw e;
         }
     }
 
@@ -429,7 +583,11 @@ public final class RegionContainerImpl implements RegionContainer {
         }
         plugin.getServer().getAsyncScheduler().runNow(plugin, task -> {
             try {
-                saveUnlessClosed(name, manager);
+                synchronized (storeLock(name)) {
+                    if (!closed) {
+                        store.save(name, manager);
+                    }
+                }
             } catch (final Exception e) {
                 onFailure.run();
                 plugin.getLogger().log(Level.WARNING, "Failed to save regions for world " + name, e);

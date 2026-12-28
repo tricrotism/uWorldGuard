@@ -299,9 +299,26 @@ public final class SqlRegionStore implements RegionStore {
     }
 
     /**
-     * Writes the world's document, inserting the row if it is not there yet. A document equal to the
-     * last one read or written is not sent, so a row changed or deleted from outside stays that way
-     * until this world is edited in game.
+     * Sends nothing when the document equals the last one read or written, so a row changed or deleted
+     * from outside stays that way until this world is edited in game.
+     */
+    @Override
+    public void saveIfChanged(final String worldName, final RegionManager manager) throws Exception {
+        final String data = serializer.toYaml(manager);
+        final byte[] hash = hash(data);
+        if (!Arrays.equals(hash, storedHashes.get(worldName))) {
+            write(worldName, data, hash);
+        }
+    }
+
+    @Override
+    public void save(final String worldName, final RegionManager manager) throws Exception {
+        final String data = serializer.toYaml(manager);
+        write(worldName, data, hash(data));
+    }
+
+    /**
+     * Writes the world's document, inserting the row if it is not there yet.
      *
      * <p>One statement rather than UPDATE-then-INSERT: split in two, two saves for the same world
      * that both found no row would both go on to insert one, and the second would fail on the
@@ -310,13 +327,7 @@ public final class SqlRegionStore implements RegionStore {
      * than the race. A lost connection does not take it, as that would wait out the read timeout a
      * second time and report the second failure instead of the first.
      */
-    @Override
-    public void save(final String worldName, final RegionManager manager) throws Exception {
-        final String data = serializer.toYaml(manager);
-        final byte[] hash = hash(data);
-        if (Arrays.equals(hash, storedHashes.get(worldName))) {
-            return;
-        }
+    private void write(final String worldName, final String data, final byte[] hash) throws SQLException {
         storedHashes.remove(worldName);
         try (Connection connection = connect()) {
             try (PreparedStatement upsert = connection.prepareStatement(upsertSql)) {
