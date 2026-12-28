@@ -24,7 +24,7 @@ final class FakeDatabase implements Driver, AutoCloseable {
         UNSUPPORTED
     }
 
-    final String url = "jdbc:mysql://fake-" + UUID.randomUUID();
+    final String url;
     final Map<String, String> rows = new ConcurrentHashMap<>();
     final List<String> statements = new CopyOnWriteArrayList<>();
     final List<Properties> connects = new CopyOnWriteArrayList<>();
@@ -33,6 +33,11 @@ final class FakeDatabase implements Driver, AutoCloseable {
     private final Map<String, Fault> faults = new ConcurrentHashMap<>();
 
     FakeDatabase() throws SQLException {
+        this("jdbc:mysql:");
+    }
+
+    FakeDatabase(final String scheme) throws SQLException {
+        url = scheme + "//fake-" + UUID.randomUUID();
         DriverManager.registerDriver(this);
     }
 

@@ -33,6 +33,7 @@ public final class Settings {
     private Material wandItem = Material.WOODEN_AXE;
     private int autoSaveMinutes = 5;
     private int unloadSaveWaitSeconds = 10;
+    private int shutdownSaveLimitSeconds = 180;
 
     private MovementMode movementMode = MovementMode.EVENT;
     private int movementTaskTicks = 4;
@@ -50,11 +51,14 @@ public final class Settings {
     private String sqlUser = "";
     private String sqlPassword = "";
     private int sqlConnectTimeoutSeconds = 10;
+    private int sqlReadTimeoutSeconds = 120;
 
     public void load(final FileConfiguration config) {
         storageType = config.getString("storage.type", storageType);
         autoSaveMinutes = config.getInt("storage.auto-save-minutes", autoSaveMinutes);
         unloadSaveWaitSeconds = Math.max(0, config.getInt("storage.unload-save-wait-seconds", unloadSaveWaitSeconds));
+        shutdownSaveLimitSeconds = Math.max(0,
+            config.getInt("storage.shutdown-save-limit-seconds", shutdownSaveLimitSeconds));
 
         final String mode = config.getString("movement.mode", movementMode.name());
         try {
@@ -88,6 +92,8 @@ public final class Settings {
         sqlPassword = config.getString("storage.sql.password", sqlPassword);
         sqlConnectTimeoutSeconds = Math.max(0,
             config.getInt("storage.sql.connect-timeout-seconds", sqlConnectTimeoutSeconds));
+        sqlReadTimeoutSeconds = Math.max(0,
+            config.getInt("storage.sql.read-timeout-seconds", sqlReadTimeoutSeconds));
     }
 
     public boolean verboseLogging() {
@@ -146,6 +152,13 @@ public final class Settings {
         return unloadSaveWaitSeconds;
     }
 
+    /**
+     * Seconds the final saves may take in total before shutdown goes on without them, 0 for no limit.
+     */
+    public int shutdownSaveLimitSeconds() {
+        return shutdownSaveLimitSeconds;
+    }
+
     public MovementMode movementMode() {
         return movementMode;
     }
@@ -168,5 +181,9 @@ public final class Settings {
 
     public int sqlConnectTimeoutSeconds() {
         return sqlConnectTimeoutSeconds;
+    }
+
+    public int sqlReadTimeoutSeconds() {
+        return sqlReadTimeoutSeconds;
     }
 }

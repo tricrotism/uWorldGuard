@@ -497,6 +497,10 @@ storage:
 If the database can't be opened at startup, uWorldGuard disables itself instead of running unprotected on empty YAML
 files.
 
+A MySQL or MariaDB server that stops answering makes a load or save fail after `storage.sql.read-timeout-seconds` (120).
+Autosaves try again at the next one. When the server stops, the final saves get `storage.shutdown-save-limit-seconds`
+(180) in total. A world that could not be saved by then is named in the console and keeps what its last save stored.
+
 On UniverseSpigot, uWorldGuard detects the server and keeps regions in its built-in region service.
 That service's files store them and its index answers lookups. Each world migrates automatically from the storage
 configured above the first time it loads there, and `universe-migrated.txt` lists the worlds that have moved. The

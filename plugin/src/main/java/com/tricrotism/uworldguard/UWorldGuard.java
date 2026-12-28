@@ -396,7 +396,8 @@ public final class UWorldGuard extends com.sk89q.worldguard.bukkit.WorldGuardPlu
         if (settings.isSqlEnabled()) {
             try {
                 getLogger().info("Using SQL storage backend.");
-                return new SqlRegionStore(settings.sqlUrl(), settings.sqlUser(), settings.sqlPassword(), settings.sqlConnectTimeoutSeconds());
+                return new SqlRegionStore(settings.sqlUrl(), settings.sqlUser(), settings.sqlPassword(),
+                    settings.sqlConnectTimeoutSeconds(), settings.sqlReadTimeoutSeconds());
             } catch (final Exception e) {
                 getLogger().log(Level.SEVERE, "Failed to initialise SQL storage. uWorldGuard is disabling"
                     + " itself rather than run without its regions. Fix storage.sql and restart.", e);
@@ -478,7 +479,7 @@ public final class UWorldGuard extends com.sk89q.worldguard.bukkit.WorldGuardPlu
         }
         final Settings current = this.settings;
         if (container != null && current != null) {
-            container.saveAllBlocking(current.unloadSaveWaitSeconds());
+            container.saveAllBlocking(current.unloadSaveWaitSeconds(), current.shutdownSaveLimitSeconds());
         }
         if (store != null) {
             store.close();
