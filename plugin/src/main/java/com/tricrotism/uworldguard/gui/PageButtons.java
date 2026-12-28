@@ -33,7 +33,7 @@ import xyz.xenondevs.invui.item.ItemProvider;
         @Override
         public void handleClick(final ClickType clickType, final Player player, final Click click) {
             final PagedGui<?> gui = getGui();
-            if (gui.getPage() > 0) {
+            if (gui.getPage() > 0 && MenuItems.accepts(player.getUniqueId(), clickType, System.nanoTime())) {
                 gui.setPage(gui.getPage() - 1);
             }
         }
@@ -52,7 +52,7 @@ import xyz.xenondevs.invui.item.ItemProvider;
         @Override
         public void handleClick(final ClickType clickType, final Player player, final Click click) {
             final PagedGui<?> gui = getGui();
-            if (gui.getPage() + 1 < gui.getPageCount()) {
+            if (gui.getPage() + 1 < gui.getPageCount() && MenuItems.accepts(player.getUniqueId(), clickType, System.nanoTime())) {
                 gui.setPage(gui.getPage() + 1);
             }
         }

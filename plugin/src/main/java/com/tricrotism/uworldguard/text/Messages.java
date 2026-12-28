@@ -38,6 +38,13 @@ import java.util.concurrent.ConcurrentHashMap;
 @NullMarked
 public final class Messages {
 
+    /**
+     * What a command or menu answers about a locked world, with {@code <world>} for its name.
+     */
+    public static final String WORLD_LOCKED = "<aqua><world></aqua> is locked, because its regions are not loaded."
+        + " They cannot be shown or changed until they are. The console says why, and <aqua>/uwg reload</aqua> tries"
+        + " again.";
+
     private static final MiniMessage MM = MiniMessage.miniMessage();
     /**
      * Enough for every template a configuration realistically defines, small enough that a
