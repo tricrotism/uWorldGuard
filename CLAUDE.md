@@ -26,6 +26,9 @@ Test servers and builds are the expensive part of working here. Run every check 
 - **Scope tests while iterating** (`./gradlew :plugin:test --tests '*MovementListenerTest'`), then run `./gradlew build` once at the end.
 - **Let Gradle reuse work.** No `clean`, `--rerun-tasks` or `--no-build-cache` unless you suspect the cache. Results are shared between worktrees.
 - **At most two Gradle builds at once.**
+- **Send independent lookups together.** Reads, searches and git queries that don't depend on each other go in one turn.
+- **Run different test servers side by side**, two at a time if memory allows, each with its own port and folder. Never two passes on one server.
+- **Put anything over a minute in the background** and carry on with work that doesn't need its result.
 - **In game, rerun only the check that failed** until it passes, then do one full pass per server on the final jar.
 - **Restart a test server only when its jar or config changed.** Batch fixes into one restart.
 - **Never search a whole drive or home folder.** Dependency jars are in `~/.gradle/caches/modules-2/files-2.1/<group>/<artifact>/`. If a jar is not where you expect, ask or download it.
