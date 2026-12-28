@@ -122,18 +122,25 @@ public final class SqlRegionStore implements RegionStore {
         }
     }
 
+    /**
+     * Parses only after the connection is closed, because a driver can hold its own copy of the whole
+     * document for as long as the result is open.
+     */
     @Override
     public void load(final String worldName, final RegionManager manager) throws Exception {
+        final String data;
         try (Connection connection = connect();
              PreparedStatement statement = connection.prepareStatement(
                  "SELECT data FROM uwg_regions WHERE world = ?")) {
             statement.setString(1, worldName);
             try (ResultSet rs = statement.executeQuery()) {
-                if (rs.next()) {
-                    serializer.fromYaml(rs.getString(1), manager);
+                if (!rs.next()) {
+                    return;
                 }
+                data = rs.getString(1);
             }
         }
+        serializer.fromYaml(data, manager);
     }
 
     /**
