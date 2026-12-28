@@ -13,8 +13,13 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockbukkit.mockbukkit.MockBukkit;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.sql.SQLException;
 import java.util.*;
+import java.util.logging.Handler;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -268,5 +273,115 @@ class SqlRegionStoreTest {
         store.save("world", regions(1));
         assertEquals(1, db.count("UPDATE"));
         assertEquals(2, loaded(open()).size());
+    }
+
+    private static List<String> warnings(final Executable body) throws Exception {
+        final List<String> lines = new ArrayList<>();
+        final Logger logger = Logger.getLogger("uWorldGuard");
+        final Handler handler = new Handler() {
+            @Override
+            public void publish(final LogRecord entry) {
+                lines.add(entry.getMessage());
+            }
+
+            @Override
+            public void flush() {}
+
+            @Override
+            public void close() {}
+        };
+        logger.addHandler(handler);
+        try {
+            body.run();
+        } finally {
+            logger.removeHandler(handler);
+        }
+        return lines;
+    }
+
+    private interface Executable {
+        void run() throws Exception;
+    }
+
+    @Test
+    void aWorldOverTheLimitIsUploadedAsTheSameRow() throws Exception {
+        final RegionManager manager = regions(500);
+        store.save("small", manager);
+        db.packetLimit = 20_000;
+        store = open();
+        store.save("world", manager);
+
+        assertEquals(1, db.count("LOAD"));
+        assertEquals(1, db.count("INSERT"));
+        assertEquals(db.rows.get("small"), db.rows.get("world"));
+        final Path folder = Path.of(db.connects.getLast().getProperty("allowLoadLocalInfileInPath"));
+        assertFalse(Files.exists(folder), "the uploaded file must not be left behind");
+        assertEquals(1, db.connects.stream().filter(info -> info.containsKey("allowLoadLocalInfileInPath")).count());
+    }
+
+    @Test
+    void anUploadThatReadsBackDifferentIsNotCommitted() throws Exception {
+        db.packetLimit = 20_000;
+        store = open();
+        final RegionManager manager = regions(500);
+        store.save("world", manager);
+        final String before = db.rows.get("world");
+        manager.getRegion("region0").setPriority(5);
+        for (final Fault fault : new Fault[]{Fault.CUT_SHORT, Fault.LOST, Fault.UNCONFIRMED}) {
+            db.fail("LOAD", fault);
+            final SQLException e = assertThrows(SQLException.class, () -> store.save("world", manager));
+            assertTrue(e.getMessage().contains("max_allowed_packet"), e.getMessage());
+            assertEquals(before, db.rows.get("world"), fault.name());
+        }
+        store.save("world", manager);
+        assertEquals(content(manager), content(loaded(open())));
+    }
+
+    @Test
+    void withoutUploadsTheErrorSaysWhatToRaise() throws Exception {
+        db.packetLimit = 20_000;
+        db.uploads = false;
+        store = open();
+        final RegionManager manager = regions(500);
+        final SQLException e = assertThrows(SQLException.class, () -> store.save("world", manager));
+        assertTrue(e.getMessage().contains("World 'world' was not saved"), e.getMessage());
+        assertTrue(e.getMessage().contains("SET GLOBAL max_allowed_packet="), e.getMessage());
+        assertNull(db.rows.get("world"));
+
+        db.packetLimit = 16 << 20;
+        store.save("world", manager);
+        assertEquals(content(manager), content(loaded(open())), "a raised limit must be noticed without a restart");
+    }
+
+    @Test
+    void aLimitThatFellBackIsNoticed() throws Exception {
+        final RegionManager manager = regions(8000);
+        store.save("world", manager);
+        assertTrue(db.rows.get("world").length() > 1 << 20);
+        db.packetLimit = 1 << 20;
+        manager.getRegion("region0").setPriority(6);
+        store.save("world", manager);
+        assertEquals(1, db.count("LOAD"));
+        assertEquals(content(manager), content(loaded(open())));
+    }
+
+    @Test
+    void aWorldPastHalfTheLimitIsWarnedAboutOnce() throws Exception {
+        final RegionManager manager = regions(500);
+        store.save("world", manager);
+        db.uploads = false;
+        db.packetLimit = db.rows.get("world").length() * 3L / 2;
+        store = open();
+        final List<String> lines = warnings(() -> {
+            final RegionManager again = loaded(store);
+            again.getRegion("region0").setPriority(3);
+            store.save("world", again);
+        });
+        assertEquals(1, lines.size(), lines.toString());
+        assertTrue(lines.getFirst().contains("World 'world'") && lines.getFirst().contains("max_allowed_packet="));
+
+        db.uploads = true;
+        store = open();
+        assertEquals(List.of(), warnings(() -> loaded(store)));
     }
 }
