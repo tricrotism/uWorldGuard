@@ -33,7 +33,6 @@ import org.bukkit.event.entity.EntityExplodeEvent;
 import org.bukkit.event.player.PlayerBucketEmptyEvent;
 import org.bukkit.event.player.PlayerBucketFillEvent;
 import org.bukkit.event.world.ChunkUnloadEvent;
-import org.bukkit.event.world.WorldUnloadEvent;
 import org.bukkit.persistence.PersistentDataContainer;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.Plugin;
@@ -569,9 +568,12 @@ public final class PlacedBlocks implements Listener {
         }
     }
 
-    @EventHandler(priority = EventPriority.MONITOR)
-    public void onWorldUnload(final WorldUnloadEvent event) {
-        cached.remove(event.getWorld().getUID());
+    /**
+     * Drops the records held in memory for {@code world}. A world can come back under the same id with
+     * other blocks in it, as an arena does that is reset from a copy.
+     */
+    public void forgetWorld(final World world) {
+        cached.remove(world.getUID());
     }
 
     /**

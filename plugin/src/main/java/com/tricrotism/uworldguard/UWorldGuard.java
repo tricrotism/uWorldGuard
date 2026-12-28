@@ -58,6 +58,7 @@ public final class UWorldGuard extends com.sk89q.worldguard.bukkit.WorldGuardPlu
     private @Nullable FlagLifecycle flagLifecycle;
     private @Nullable PlayerTickService playerTick;
     private @Nullable ChunkUnloadService chunkUnload;
+    private @Nullable WorldListener worlds;
     private @Nullable PendingRestores restores;
     private @Nullable BlacklistService blacklist;
     private @Nullable SafezoneListener safezone;
@@ -229,7 +230,8 @@ public final class UWorldGuard extends com.sk89q.worldguard.bukkit.WorldGuardPlu
         final BuildProtectionListener buildProtection = new BuildProtectionListener(query, messages, settings.stopGhostClimb());
         this.buildProtection = buildProtection;
         getServer().getPluginManager().registerEvents(buildProtection, this);
-        getServer().getPluginManager().registerEvents(new PlacedBlocks(this, query, messages), this);
+        final PlacedBlocks placedBlocks = new PlacedBlocks(this, query, messages);
+        getServer().getPluginManager().registerEvents(placedBlocks, this);
         final ChunkUnloadService chunkUnload = new ChunkUnloadService(this, regionContainer);
         this.chunkUnload = chunkUnload;
         final PlayerTickService playerTick = new PlayerTickService(this, regionContainer, query, chunkUnload);
@@ -258,8 +260,10 @@ public final class UWorldGuard extends com.sk89q.worldguard.bukkit.WorldGuardPlu
         getServer().getPluginManager().registerEvents(new PearlListener(regionContainer, pearls), this);
         getServer().getPluginManager().registerEvents(new ChatInputListener(this, chatInput), this);
         final WandSelectionProvider wand = selection.wandListener();
-        getServer().getPluginManager().registerEvents(
-            new WorldListener(regionContainer, chunkUnload, movement, wand), this);
+        final WorldListener worlds = new WorldListener(regionContainer, chunkUnload, movement, placedBlocks, wand);
+        this.worlds = worlds;
+        getServer().getPluginManager().registerEvents(worlds, this);
+        worlds.start(this);
         getServer().getPluginManager().registerEvents(new ChatListener(chatTags), this);
         getServer().getPluginManager().registerEvents(new CommandListener(query, messages), this);
         getServer().getPluginManager().registerEvents(new PistonListener(regionContainer), this);
@@ -500,6 +504,10 @@ public final class UWorldGuard extends com.sk89q.worldguard.bukkit.WorldGuardPlu
         if (chunkUnload != null) {
             chunkUnload.stop();
             chunkUnload = null;
+        }
+        if (worlds != null) {
+            worlds.stop();
+            worlds = null;
         }
         if (restores != null) {
             restores.stop();
