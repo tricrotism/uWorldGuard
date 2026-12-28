@@ -7,6 +7,7 @@ import org.jspecify.annotations.Nullable;
 
 import java.io.File;
 import java.io.IOException;
+import java.net.URLEncoder;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.charset.CharacterCodingException;
@@ -17,9 +18,11 @@ import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.util.List;
+import java.util.logging.Logger;
 
 /**
- * Stores each world's regions in {@code <dataFolder>/regions/<world>.yml}.
+ * Stores each world's regions in {@code <dataFolder>/regions/<world>.yml}, and never outside that folder.
  *
  * <p>The document sits between two comment lines. One that lost its end, to a full disk or a broken
  * upload, is usually still valid YAML with fewer regions, so without the last line it could not be told
@@ -34,6 +37,9 @@ public final class YamlRegionStore implements RegionStore {
         "# uWorldGuard regions. Keep the last line of this file, it shows that nothing is missing.";
     private static final String LAST_LINE = "# end of regions";
     private static final String NO_REGIONS = "regions: {}\n";
+    private static final String OUTSIDE_NAME = ".yaml";
+    private static final List<String> OWN_FILES = List.of("config.yml", "messages.yml", "pending-restores.yml");
+    private static final Logger LOG = Logger.getLogger("uWorldGuard");
 
     private final File regionsDir;
     private final RegionSerializer serializer = new RegionSerializer();
@@ -48,12 +54,12 @@ public final class YamlRegionStore implements RegionStore {
      */
     @Override
     public void load(final String worldName, final RegionManager manager) throws Exception {
-        final Path file = new File(regionsDir, worldName + ".yml").toPath();
+        refuseDeadLink(fileOf(worldName));
         final String text;
         try {
-            text = Files.readString(file);
+            final String read = Files.readString(fileToRead(worldName));
+            text = read.startsWith("\ufeff") ? read.substring(1) : read;
         } catch (final NoSuchFileException _) {
-            refuseDeadLink(file);
             return;
         } catch (final CharacterCodingException e) {
             throw new IOException("the file is not readable as text, so it is damaged", e);
@@ -72,27 +78,25 @@ public final class YamlRegionStore implements RegionStore {
         }
         final String between = text.substring(start, end);
         final String document = holdsNoRegions(between) ? NO_REGIONS : between;
-        if (holdsOnlyComments(text, end)) {
-            serializer.fromYaml(document, manager);
+        final boolean above = !holdsOnlyComments(text.substring(0, first));
+        final boolean below = !holdsOnlyComments(text.substring(end));
+        if (above || below) {
+            loadWithWhatIsOutside(text, document, manager, above ? below ? "above its first line or below its last line"
+                : "above its first line" : "below its last line ('" + LAST_LINE + "')");
         } else {
-            loadWithWhatIsBelow(text, document, manager);
+            serializer.fromYaml(document, manager);
         }
     }
 
     /**
-     * Where the first line is, which may have comments, blank lines or a byte order mark above it, or -1
-     * for a file without one.
+     * Where the first line is, or -1 for a file without one.
      */
     private static int firstLine(final String text) {
-        for (int start = 0; start < text.length(); start = nextLine(text, start)) {
-            if (text.startsWith(FIRST_LINE, start) || start == 0 && text.startsWith("\ufeff" + FIRST_LINE)) {
-                return start;
-            }
-            if (text.startsWith("regions:", start)) {
-                return -1;
-            }
+        int at = text.indexOf(FIRST_LINE);
+        while (at > 0 && text.charAt(at - 1) != '\n') {
+            at = text.indexOf(FIRST_LINE, at + 1);
         }
-        return -1;
+        return at;
     }
 
     /**
@@ -128,8 +132,8 @@ public final class YamlRegionStore implements RegionStore {
         return true;
     }
 
-    private static boolean holdsOnlyComments(final String text, final int from) {
-        for (int start = from; start < text.length(); start = nextLine(text, start)) {
+    private static boolean holdsOnlyComments(final String text) {
+        for (int start = 0; start < text.length(); start = nextLine(text, start)) {
             final String line = text.substring(start, nextLine(text, start)).strip();
             if (!line.isEmpty() && line.charAt(0) != '#') {
                 return false;
@@ -139,18 +143,19 @@ public final class YamlRegionStore implements RegionStore {
     }
 
     /**
-     * Both lines are comments, so with something below the last one the whole file is one document.
+     * Both lines are comments, so with something outside them the whole file is one document.
      *
-     * @param above the document without what stands below, to tell in which part a mistake is
+     * @param between the document without what stands outside, to tell in which part a mistake is
+     * @param where   where something stands
      */
-    private void loadWithWhatIsBelow(final String text, final String above, final RegionManager manager)
-        throws InvalidConfigurationException {
+    private void loadWithWhatIsOutside(
+        final String text, final String between, final RegionManager manager, final String where
+    ) throws InvalidConfigurationException {
         try {
             serializer.fromYaml(text, manager);
         } catch (final InvalidConfigurationException e) {
-            serializer.fromYaml(above, new RegionManager());
-            throw new InvalidConfigurationException("what stands below its last line ('" + LAST_LINE + "') is wrong: "
-                + e.getMessage(), e);
+            serializer.fromYaml(between, new RegionManager());
+            throw new InvalidConfigurationException("what stands " + where + " is wrong: " + e.getMessage(), e);
         }
     }
 
@@ -174,7 +179,59 @@ public final class YamlRegionStore implements RegionStore {
 
     @Override
     public String location(final String worldName) {
-        return "the file " + new File(regionsDir, worldName + ".yml").getPath();
+        try {
+            return "the file " + fileToRead(worldName);
+        } catch (final IOException _) {
+            return "the file " + fileOf(worldName);
+        }
+    }
+
+    /**
+     * A world in a subfolder has a slash in its name, and its file sits in a subfolder here too. A name
+     * that leads out of the regions folder, as {@code ../arena} does for a world beside the server
+     * folder, becomes one file name in it. That one ends in {@code .yaml}, which no other name can give.
+     */
+    private Path fileOf(final String worldName) {
+        final Path relative = Path.of(".", worldName + ".yml").normalize();
+        if (!relative.startsWith("..")) {
+            return regionsDir.toPath().resolve(relative);
+        }
+        final String name = relative.toString().replace(File.separatorChar, '/');
+        return new File(regionsDir, URLEncoder.encode(name.substring(0, name.length() - ".yml".length()),
+            StandardCharsets.UTF_8) + OUTSIDE_NAME).toPath();
+    }
+
+    /**
+     * The world's file, or for a name that leads out of the regions folder the place outside it where
+     * earlier versions kept the regions, until the world has been saved once. Nothing is ever written
+     * there, and a file there that is not about regions is not read.
+     */
+    private Path fileToRead(final String worldName) throws IOException {
+        final Path file = fileOf(worldName);
+        if (!file.toString().endsWith(OUTSIDE_NAME) || !Files.notExists(file)) {
+            return file;
+        }
+        final Path outside = new File(regionsDir, worldName + ".yml").toPath();
+        refuseDeadLink(outside);
+        if (!Files.isRegularFile(outside) || isOwnFile(outside)) {
+            return file;
+        }
+        if (Files.readString(outside).lines().noneMatch(line -> line.startsWith("regions:"))) {
+            LOG.warning("World '" + worldName + "' has no regions yet. " + outside.normalize() + " is where an earlier"
+                + " version would have kept them, but that file has no 'regions:' section, so it was not read.");
+            return file;
+        }
+        return outside;
+    }
+
+    private boolean isOwnFile(final Path file) throws IOException {
+        for (final String name : OWN_FILES) {
+            final Path own = regionsDir.toPath().resolveSibling(name);
+            if (Files.exists(own) && Files.isSameFile(own, file)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -188,10 +245,10 @@ public final class YamlRegionStore implements RegionStore {
      */
     @Override
     public void save(final String worldName, final RegionManager manager) throws Exception {
-        final Path target = new File(regionsDir, worldName + ".yml").toPath();
+        final Path target = fileOf(worldName);
         refuseDeadLink(target);
-        Files.createDirectories(regionsDir.toPath());
-        final Path tmp = new File(regionsDir, worldName + ".yml.tmp").toPath();
+        final Path tmp = target.resolveSibling(target.getFileName() + ".tmp");
+        Files.createDirectories(target.getParent());
         final String document = serializer.toYaml(manager);
         try (FileChannel channel = FileChannel.open(tmp, StandardOpenOption.CREATE, StandardOpenOption.WRITE,
             StandardOpenOption.TRUNCATE_EXISTING)) {

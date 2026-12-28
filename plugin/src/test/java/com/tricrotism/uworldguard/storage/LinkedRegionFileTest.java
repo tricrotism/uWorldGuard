@@ -90,6 +90,21 @@ class LinkedRegionFileTest {
     }
 
     @Test
+    void aWorldWhoseNameLeadsOutIsNoticedToo() throws Exception {
+        final Path folder = Files.createDirectories(data.resolve("regions"));
+        final Path old = data.resolve("w_out.yml");
+        link(old, drive.resolve("w_out.yml"));
+        assertThrows(IOException.class, () -> store.load("../w_out", new RegionManager()), "the old place");
+        Files.delete(old);
+
+        final Path link = folder.resolve("..%2Fw_out.yaml");
+        link(link, drive.resolve("w_out.yml"));
+        assertThrows(IOException.class, () -> store.load("../w_out", new RegionManager()));
+        assertThrows(IOException.class, () -> store.save("../w_out", one()));
+        assertTrue(Files.isSymbolicLink(link), "the link was replaced");
+    }
+
+    @Test
     void aWholePluginFolderLinkedToAMissingDriveIsNoticedToo() throws Exception {
         final Path link = root.resolve("linked");
         link(link, drive);

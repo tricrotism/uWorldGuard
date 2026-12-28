@@ -19,6 +19,7 @@ import java.lang.management.ManagementFactory;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
@@ -271,7 +272,8 @@ class YamlRegionStoreTest {
     @ParameterizedTest
     @ValueSource(strings = {"regions:\n" + SHOP + "  spawn:\n" + CLAIM + SHOP, "regions:\n" + SHOP + "  \"shop\":\n" + CLAIM,
         "regions:\n" + SHOP + "  Shop:\n" + CLAIM, "regions: {a: {type: global}, a: {type: global}}\n",
-        "regions:\n" + SHOP + "  \"sh\\u006fp\":\n" + CLAIM})
+        "regions:\n" + SHOP + "  \"sh\\u006fp\":\n" + CLAIM, "regions:\n  yes:\n" + CLAIM + "  true:\n" + CLAIM,
+        "regions:\n  7:\n" + CLAIM + "  07:\n" + CLAIM, "regions:\n  7:\n" + CLAIM + "  \"7\":\n" + CLAIM})
     void twoRegionsOfOneNameAreRefused(final String text, @TempDir final Path folder) throws Exception {
         final Path file = Files.createDirectories(folder.resolve("regions")).resolve("world.yml");
         Files.writeString(file, text);
@@ -279,6 +281,65 @@ class YamlRegionStoreTest {
         final Exception refused = assertThrows(InvalidConfigurationException.class,
             () -> new YamlRegionStore(folder.toFile()).load("world", new RegionManager()));
         assertTrue(refused.getMessage().contains("is there twice"), refused.getMessage());
+    }
+
+    @Test
+    void aNameThatIsThereTwiceInARegionIsRefusedAndNamed(@TempDir final Path folder) throws Exception {
+        final Path file = Files.createDirectories(folder.resolve("regions")).resolve("world.yml");
+        final String part = "        type: cuboid\n        min: [0, 0, 0]\n        max: [9, 9, 9]\n";
+        final String shop = "regions:\n" + SHOP;
+        final Map<String, String> twice = Map.of(
+            "flags", shop + "    flags:\n      pvp: deny\n    flags:\n      use: deny\n",
+            "owners", shop + "    owners: {groups: [a]}\n    owners: {groups: [b]}\n",
+            "members", shop + "    members:\n      groups: [a]\n    priority: 1\n    members:\n      groups: [b]\n",
+            "pvp", shop + "    flags:\n      pvp: deny\n      use: deny\n      pvp: allow\n",
+            "PVP", shop + "    flags:\n      pvp: deny\n      PVP: allow\n",
+            "max", shop + "    max: [5, 5, 5]\n",
+            "groups", shop + "    owners:\n      groups: [a]\n      groups: [b]\n",
+            "b", shop + "    flags:\n      custom:\n        b: 1\n        b: 2\n",
+            "a", "regions:\n  shop:\n    type: composite\n    parts:\n      a:\n" + part + "      a:\n" + part);
+
+        for (final Map.Entry<String, String> each : twice.entrySet()) {
+            Files.writeString(file, each.getValue());
+            final Exception refused = assertThrows(InvalidConfigurationException.class,
+                () -> new YamlRegionStore(folder.toFile()).load("world", new RegionManager()), each.getKey());
+            assertTrue(refused.getMessage().startsWith("'" + each.getKey() + "' is there twice in region 'shop'"),
+                refused.getMessage());
+        }
+    }
+
+    /**
+     * Shared parts and merged ones load completely, also when a region sets again what it merges.
+     */
+    @Test
+    void anchorsAndMergesAreNotTakenForRepeatedNames(@TempDir final Path folder) throws Exception {
+        final YamlRegionStore store = new YamlRegionStore(folder.toFile());
+        final Path file = Files.createDirectories(folder.resolve("regions")).resolve("world.yml");
+        final String merged = "base: &base\n  type: cuboid\n  min: [0, 0, 0]\nmore: &more\n  priority: 3\nregions:\n"
+            + "  one:\n    <<: *base\n    max: [9, 9, 9]\n    flags: &rules\n      pvp: deny\n"
+            + "  two:\n    <<: *base\n    <<: *more\n    min: [5, 0, 5]\n    max: [9, 9, 9]\n    flags: *rules\n"
+            + "  three:\n    <<: [*base, *more]\n    max: [9, 9, 9]\n    flags:\n      <<: *rules\n      pvp: allow\n";
+        Files.writeString(file, merged);
+        final RegionManager loaded = new RegionManager();
+        store.load("world", loaded);
+
+        assertEquals(3, loaded.size());
+        assertEquals(State.DENY, loaded.getRegion("two").getFlag(Flags.PVP));
+        assertEquals(5, loaded.getRegion("two").getMinimumPoint().x());
+        assertEquals(State.ALLOW, loaded.getRegion("three").getFlag(Flags.PVP));
+        assertEquals(3, loaded.getRegion("three").getPriority());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"  spawn:\n" + CLAIM, "\"regions\":\n  spawn:\n" + CLAIM, "\ufeffregions:\n  spawn:\n" + CLAIM,
+        "hello world\n", "\ufeff  spawn:\n" + CLAIM})
+    void aRegionAboveTheFirstLineIsNotDroppedWithoutAWord(final String above, @TempDir final Path folder) throws Exception {
+        final YamlRegionStore store = new YamlRegionStore(folder.toFile());
+        store.save("world", threeClaims());
+        final Path file = folder.resolve("regions").resolve("world.yml");
+        Files.writeString(file, above + Files.readString(file));
+
+        assertThrows(InvalidConfigurationException.class, () -> store.load("world", new RegionManager()));
     }
 
     /**

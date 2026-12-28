@@ -11,15 +11,7 @@ import org.bukkit.configuration.InvalidConfigurationException;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
-import org.yaml.snakeyaml.LoaderOptions;
-import org.yaml.snakeyaml.Yaml;
-import org.yaml.snakeyaml.events.CollectionEndEvent;
-import org.yaml.snakeyaml.events.CollectionStartEvent;
-import org.yaml.snakeyaml.events.Event;
-import org.yaml.snakeyaml.events.NodeEvent;
-import org.yaml.snakeyaml.events.ScalarEvent;
 
-import java.io.StringReader;
 import java.util.*;
 import java.util.function.Function;
 import java.util.logging.Logger;
@@ -422,8 +414,8 @@ public final class RegionSerializer {
         final YamlConfiguration yaml = new YamlConfiguration();
         yaml.options().pathSeparator(SEPARATOR);
         yaml.loadFromString(text);
+        RegionNames.check(text);
         final ConfigurationSection root = yaml.getConfigurationSection("regions");
-        refuseLostRegions(text, yaml.getKeys(false).size(), root == null ? 0 : root.getKeys(false).size());
         if (root == null) {
             throw new InvalidConfigurationException("it holds nothing under 'regions:', so its regions may have been"
                 + " lost. If the world is meant to have none, write 'regions: {}' instead");
@@ -436,7 +428,7 @@ public final class RegionSerializer {
                 throw new InvalidConfigurationException("Region '" + id + "' has no content");
             }
             if (manager.hasRegion(id)) {
-                throw twice(id);
+                throw RegionNames.regionTwice(id);
             }
 
             final ProtectedRegion region;
@@ -518,159 +510,6 @@ public final class RegionSerializer {
             }
             manager.clearDirty();
         }
-    }
-
-    private static InvalidConfigurationException twice(final String id) {
-        return new InvalidConfigurationException("region '" + id
-            + "' is there twice, and only one of the two could be loaded. Rename or delete one of them");
-    }
-
-    /**
-     * Refuses what Bukkit leaves out without a word, so that the next save would drop it: a region's name
-     * with nothing under it, and all but the last of several {@code regions:} sections or of several
-     * regions with one name. An explicit {@code null} is taken as meant.
-     *
-     * <p>The parser decides, as a line that looks like a name can be part of a text or a comment. It reads
-     * the document a second time, so that only happens when some line does look like one too many.
-     *
-     * @param sections how many top level sections Bukkit found
-     * @param regions  how many regions Bukkit found
-     */
-    private static void refuseLostRegions(final String text, final int sections, final int regions)
-        throws InvalidConfigurationException {
-        if (mayHoldEmptyName(text) || mayRepeatNames(text, sections, regions)) {
-            readNames(text);
-        }
-    }
-
-    /**
-     * Goes through the document's events rather than its nodes, which would hold it in memory twice. A
-     * scalar, an alias or the end of a collection completes one node, and in a mapping those are a key
-     * and its value in turn.
-     */
-    private static void readNames(final String text) throws InvalidConfigurationException {
-        final Set<String> names = new HashSet<>();
-        boolean found = false;
-        final LoaderOptions options = new LoaderOptions();
-        options.setCodePointLimit(Integer.MAX_VALUE);
-        int depth = 0;
-        String section = null;
-        String region = null;
-        for (final Event event : new Yaml(options).parse(new StringReader(text))) {
-            if (event instanceof CollectionStartEvent) {
-                depth++;
-                continue;
-            }
-            if (event instanceof CollectionEndEvent) {
-                depth--;
-            } else if (!(event instanceof NodeEvent)) {
-                continue;
-            }
-            final ScalarEvent scalar = event instanceof final ScalarEvent s ? s : null;
-            final String value = scalar == null ? "" : scalar.getValue();
-            if (depth == 1) {
-                section = section == null ? value : null;
-                if ("regions".equals(section)) {
-                    if (found) {
-                        throw new InvalidConfigurationException("it has more than one 'regions:' section, and only the"
-                            + " last one could be loaded. Put all regions under one 'regions:' line");
-                    }
-                    found = true;
-                }
-            } else if (depth == 2 && "regions".equals(section)) {
-                if (region == null) {
-                    region = value;
-                    if (scalar != null && !names.add(value.toLowerCase(Locale.ROOT))) {
-                        throw twice(value);
-                    }
-                    continue;
-                }
-                if (scalar != null && scalar.isPlain() && value.isEmpty()) {
-                    throw new InvalidConfigurationException("region '" + region
-                        + "' has nothing under its name. Restore it, or delete that line if the region is not wanted");
-                }
-                region = null;
-            }
-        }
-    }
-
-    /**
-     * Whether there are more lines at the indent of the sections, or of the regions, than names were
-     * found there. Always true for a document that is not laid out line by line, or that merges mappings.
-     */
-    private static boolean mayRepeatNames(final String text, final int sections, final int regions) {
-        int sectionLines = 0;
-        int regionLines = 0;
-        boolean inRegions = false;
-        int regionIndent = 0;
-        for (int start = 0, end; start < text.length(); start = end + 1) {
-            end = text.indexOf('\n', start);
-            if (end < 0) {
-                end = text.length();
-            }
-            int first = start;
-            while (first < end && text.charAt(first) == ' ') {
-                first++;
-            }
-            if (first == end || text.charAt(first) == '#' || text.charAt(first) == '\r') {
-                continue;
-            }
-            final int indent = first - start;
-            if (indent == 0) {
-                sectionLines++;
-                inRegions |= text.startsWith("regions:", start) && endsInName(text, start, end);
-            } else if (inRegions && (regionIndent == 0 || indent == regionIndent)) {
-                regionIndent = indent;
-                regionLines++;
-            }
-        }
-        return !inRegions || sectionLines > sections || regionLines > regions || text.contains("<<");
-    }
-
-    /**
-     * Whether a line that is a name alone is followed by nothing indented deeper and no list.
-     */
-    private static boolean mayHoldEmptyName(final String text) {
-        int nameIndent = -1;
-        for (int start = 0, end; start < text.length(); start = end + 1) {
-            end = text.indexOf('\n', start);
-            if (end < 0) {
-                end = text.length();
-            }
-            int first = start;
-            while (first < end && text.charAt(first) == ' ') {
-                first++;
-            }
-            if (first == end || text.charAt(first) == '#' || text.charAt(first) == '\r') {
-                continue;
-            }
-            final int indent = first - start;
-            if (indent <= nameIndent && text.charAt(first) != '-') {
-                return true;
-            }
-            nameIndent = endsInName(text, first, end) ? indent : -1;
-        }
-        return nameIndent >= 0;
-    }
-
-    /**
-     * Whether the line is a key alone, with no value after the colon except a comment.
-     */
-    private static boolean endsInName(final String text, final int from, final int to) {
-        final int colon = text.indexOf(':', from);
-        if (colon < 0 || colon >= to) {
-            return false;
-        }
-        for (int i = colon + 1; i < to; i++) {
-            final char c = text.charAt(i);
-            if (c == '#') {
-                return true;
-            }
-            if (c != ' ' && c != '\t' && c != '\r') {
-                return false;
-            }
-        }
-        return true;
     }
 
     /**

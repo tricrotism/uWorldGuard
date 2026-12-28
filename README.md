@@ -500,6 +500,19 @@ If the database can't be opened at startup, every world is locked until it can, 
 is wrong, and nothing falls back to YAML files. Once the database runs, the worlds unlock without a restart. A change to
 `storage.sql` itself still needs one.
 
+The same happens when `config.yml` has a typo and may say that the regions are in a database: every world is locked, and
+the console names the line. Repair it and run `/wg reload`. If the file clearly selects YAML, the server runs on with
+every setting at its default until then. A typo that turns up at `/wg reload` changes nothing, the settings in force stay.
+
+**Moving regions between YAML and SQL.** Changing `storage.type` moves nothing. A world without regions in the new
+storage is open like a new one, and the console warns if its regions are still in the other one. From SQL to YAML it can
+only see that for an SQLite file. To move a world by hand, stop the server first. Its region file and its row in the table
+`uwg_regions` hold the same text:
+
+- YAML to SQL: put the whole text of `regions/<world>.yml` into the column `data` of the row whose `world` is the world's
+  name. Make the row if there is none.
+- SQL to YAML: save the text from `data` as `regions/<world>.yml`.
+
 A MySQL or MariaDB server that stops answering makes a load or save fail after `storage.sql.read-timeout-seconds` (120).
 Autosaves try again at the next one. A world that was unloaded meanwhile stays in memory and is tried again, less and
 less often, until it is stored. If it is loaded again first, it stays locked until then. When the server stops, the
@@ -525,9 +538,10 @@ uWorldGuard tries again after 10 seconds and then less and less often, up to eve
 and is open as usual.
 
 A region file ends with `# end of regions`. If its first line is there and that last line isn't, the file was cut off
-and the world is locked, so keep both when you edit it by hand. Add regions between them. Regions below the last line are
-read too, and a mistake there locks the world like one above it. So does a second `regions:` line, or two regions with the
-same name, since only one of them could be loaded. With both lines there, a file may be left without any regions. In a file
+and the world is locked, so keep both when you edit it by hand. Add regions between them. Whatever stands outside of them
+is read as part of the file too, and a mistake there locks the world like one in between. So does anything that is there
+twice, since only one of the two could be loaded: a second `regions:` line, two regions with the same name, or a second
+`flags:` in one region. The console names it. With both lines there, a file may be left without any regions. In a file
 without them, write `regions: {}` for that.
 
 The `regions` folder or a single region file can be a link to another drive. While that drive is missing, the worlds

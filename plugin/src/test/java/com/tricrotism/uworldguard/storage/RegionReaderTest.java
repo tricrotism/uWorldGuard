@@ -209,7 +209,8 @@ class RegionReaderTest {
             home.replaceFirst("players: \\[]", "players:\n      - 1-2-3-4-5"),
             home.replaceFirst("players: \\[]", "players:\n      - 51460127-E567-461A-8379-1E3AD4C403F1"),
             home.replaceFirst("players: \\[]", "players:"), home.replaceFirst("groups: \\[]", "groups:\n      - 12"),
-            home + "      pvp: allow\n", home.replace("pvp: deny", "pvp: &a deny"), home.replace("pvp: deny", "pvp: yes"),
+            home + "      pvp: allow\n", home + "      PVP: allow\n",
+            home.replace("pvp: deny", "pvp: &a deny"), home.replace("pvp: deny", "pvp: yes"),
             home.replace("pvp: deny", "pvp: 'deny'"), home.replace("pvp: deny", "pvp: \"\\x41\""),
             home.replace("pvp: deny", "pvp:"), home.replace("pvp: deny", "greeting: |\n        hi\n        there"),
             home.replace("pvp: deny", "greeting: hi\n        there"), home.replace("pvp: deny", "custom: -Infinity"),
@@ -220,7 +221,7 @@ class RegionReaderTest {
         for (final String read : new String[]{
             home.replace("    owners", "    parent: ghost\n    owners"),
             home.replace("    owners", "    parent: home\n    owners"), home.replace("deny", "maybe"),
-            home.replace("deny", "5"), home + "      PVP: allow\n", home + "      pvp-group: nobodyknows\n",
+            home.replace("deny", "5"), home + "      pvp-group: nobodyknows\n",
             home + "      other-group: members\n",
         }) {
             assertTrue(sameBothWays("hand edit", read), read);
