@@ -25,10 +25,11 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 import java.util.function.BiConsumer;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -323,19 +324,18 @@ class FailedLoadTest {
     void repairingTheFileAndReloadingUnlocksTheWorld() throws Exception {
         Files.writeString(file, "regions: [broken");
         boot();
-        final Map<String, String> answers = new ConcurrentHashMap<>();
-        final BiConsumer<String, String> answer = (name, reason) -> answers.put(name, String.valueOf(reason));
+        final BlockingQueue<String> answers = new LinkedBlockingQueue<>();
+        final BiConsumer<String, String> answer = (name, reason) -> answers.add(name + " " + reason);
         container.retryLocked(answer);
         server.getScheduler().performTicks(2);
-        server.getScheduler().waitAsyncTasksFinished();
-        assertTrue(answers.get("world").contains("line 1"), answers.toString());
+        final String damaged = answers.poll(10, TimeUnit.SECONDS);
+        assertTrue(damaged != null && damaged.startsWith("world ") && damaged.contains("line 1"), damaged);
         assertLocked();
 
         Files.writeString(file, good);
         container.retryLocked(answer);
         server.getScheduler().performTicks(2);
-        server.getScheduler().waitAsyncTasksFinished();
-        assertEquals("null", answers.get("world"));
+        assertEquals("world null", answers.poll(10, TimeUnit.SECONDS));
         assertUnlocked();
         saveEverywhere();
         assertTrue(Files.readString(file).contains("claim19"));

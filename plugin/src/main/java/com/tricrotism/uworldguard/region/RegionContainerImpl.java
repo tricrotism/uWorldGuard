@@ -309,6 +309,7 @@ public final class RegionContainerImpl implements RegionContainer {
                 names.add(lock.name);
                 synchronized (lock) {
                     lock.waiting.add(done);
+                    lock.loadAgain = lock.loading;
                 }
                 startLoad(lock);
             }
