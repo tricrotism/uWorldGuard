@@ -137,13 +137,25 @@ class FinalSaveTest {
         }
     }
 
+    /**
+     * Lets the clock run until the store has been asked {@code calls} times since the worlds loaded, as
+     * an async task can start late on a busy machine.
+     */
+    private void untilAsked(final int calls) throws InterruptedException {
+        for (int i = 0; i < 5000 && store.order.size() < 4 + calls; i++) {
+            seconds(1);
+        }
+        assertEquals(4 + calls, store.order.size(), store.order.toString());
+    }
+
     @Test
     void anUnloadSaveIsTriedUntilItGoesThrough() throws Exception {
         store.failures.put("spawn", 6);
         container.unload(server.getWorld("spawn"));
-        seconds(4);
+        untilAsked(1);
+        seconds(3);
         assertEquals(List.of("failed spawn"), store.order.subList(4, store.order.size()), "a real pause comes first");
-        seconds(700);
+        untilAsked(7);
 
         assertEquals(1, store.written.get("spawn"));
         assertTrue(log.stream().anyMatch(line -> line.contains("spawn") && line.contains("kept in memory")), log.toString());
@@ -158,12 +170,13 @@ class FinalSaveTest {
         store.failures.put("spawn", 3);
         final World spawn = server.getWorld("spawn");
         container.unload(spawn);
-        seconds(1);
+        untilAsked(1);
         container.load(spawn);
         seconds(3);
         assertNull(container.get(spawn), "its stored regions are not the last ones");
         assertTrue(log.stream().anyMatch(line -> line.contains("spawn") && line.contains("loaded again")), log.toString());
-        seconds(600);
+        untilAsked(5);
+        seconds(1);
 
         assertNotNull(container.get(spawn));
         assertEquals(List.of("failed spawn", "failed spawn", "failed spawn", "saved spawn", "load spawn"),
@@ -174,7 +187,7 @@ class FinalSaveTest {
     void anUnloadSaveStillWaitingAtTheStopIsOneOfTheFinalSaves() throws Exception {
         store.failures.put("spawn", 2);
         container.unload(server.getWorld("spawn"));
-        seconds(1);
+        untilAsked(1);
         assertNull(store.written.get("spawn"));
         container.saveAllBlocking(0, 30);
         assertEquals(1, store.written.get("spawn"));
@@ -184,7 +197,7 @@ class FinalSaveTest {
     void anUnloadSaveThatNeverWorksIsNamedAsLostAtTheStop() throws Exception {
         store.failures.put("spawn", 1000);
         container.unload(server.getWorld("spawn"));
-        seconds(60);
+        untilAsked(3);
         assertFalse(log.stream().anyMatch(line -> line.contains("are lost")), log.toString());
         container.saveAllBlocking(0, 30);
         assertEquals(1, log.stream().filter(line -> line.startsWith("SEVERE") && line.contains("spawn")
