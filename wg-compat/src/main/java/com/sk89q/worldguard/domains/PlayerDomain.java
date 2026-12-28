@@ -29,9 +29,7 @@ public class PlayerDomain implements Domain, ChangeTracked {
 
     public PlayerDomain(final PlayerDomain domain) {
         this();
-        for (final UUID uniqueId : domain.getUniqueIds()) {
-            backing.addPlayer(uniqueId);
-        }
+        backing.addPlayers(domain.getUniqueIds());
     }
 
     /**

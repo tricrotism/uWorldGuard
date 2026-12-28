@@ -21,8 +21,8 @@ import xyz.xenondevs.invui.item.Item;
 import xyz.xenondevs.invui.item.ItemBuilder;
 import xyz.xenondevs.invui.window.Window;
 
+import java.util.AbstractList;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 
@@ -33,9 +33,6 @@ import java.util.Locale;
  */
 @NullMarked
 public final class RegionMenu {
-
-    private static final Comparator<ProtectedRegion> BY_NAME =
-        Comparator.comparing(region -> region.getId().toLowerCase(Locale.ROOT));
 
     private final Plugin plugin;
     private final World world;
@@ -84,21 +81,45 @@ public final class RegionMenu {
             .open();
     }
 
+    /**
+     * The regions as they stood when the menu opened, so none move between pages while it is open. An
+     * item is built when its page is shown, as a world can hold far more regions than anyone pages to.
+     */
     private List<Item> listItems() {
-        final List<ProtectedRegion> regions = new ArrayList<>(manager.getRegions());
-        if (!search.isEmpty()) {
-            regions.removeIf(region -> !region.getId().toLowerCase(Locale.ROOT).contains(search));
+        final List<ProtectedRegion> regions = listed(manager, search);
+        return new AbstractList<>() {
+            @Override
+            public Item get(final int index) {
+                final ProtectedRegion region = regions.get(index);
+                return Item.builder()
+                    .setItemProvider(_ -> summary(region).addLoreLines(Component.empty(),
+                        Messages.format("<!i><dark_gray>Click to manage")))
+                    .addClickHandler((_, click) -> openRegion(click.player(), region))
+                    .build();
+            }
+
+            @Override
+            public int size() {
+                return regions.size();
+            }
+        };
+    }
+
+    /**
+     * The regions whose id contains {@code search}, by name.
+     */
+    static List<ProtectedRegion> listed(final RegionManager manager, final String search) {
+        final List<ProtectedRegion> all = manager.uwgRegionsByLowerCaseId();
+        if (search.isEmpty()) {
+            return all;
         }
-        regions.sort(BY_NAME);
-        final List<Item> items = new ArrayList<>(regions.size());
-        for (final ProtectedRegion region : regions) {
-            items.add(Item.builder()
-                .setItemProvider(_ -> summary(region).addLoreLines(Component.empty(),
-                    Messages.format("<!i><dark_gray>Click to manage")))
-                .addClickHandler((_, click) -> openRegion(click.player(), region))
-                .build());
+        final List<ProtectedRegion> matching = new ArrayList<>();
+        for (final ProtectedRegion region : all) {
+            if (region.getId().toLowerCase(Locale.ROOT).contains(search)) {
+                matching.add(region);
+            }
         }
-        return items;
+        return matching;
     }
 
     /**
