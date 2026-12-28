@@ -14,6 +14,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLongFieldUpdater;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
+import java.util.concurrent.locks.StampedLock;
 
 /**
  * Holds all regions for a single world. Thread-safe: queried from region threads and
@@ -95,13 +96,15 @@ public final class RegionManager {
     private static final int RECENT_EDITS = 64;
     private final AtomicReferenceArray<@Nullable GeometryEdit> recentEdits = new AtomicReferenceArray<>(RECENT_EDITS);
     /**
-     * Built by the first chunk fill that needs it and then kept in step with every add and remove.
+     * Built by the first query that needs it and then kept in step with every add and remove.
      */
     private volatile @Nullable RegionGrid grid;
     /**
-     * Serializes grid edits and the grid's first build, so neither can lose a region to the other.
+     * Held for writing by grid edits and the grid's first build, so neither can lose a region to the
+     * other. A box query reads without it and then checks its stamp, which tells it whether an edit was
+     * under way at any point of its walk.
      */
-    private final Object gridLock = new Object();
+    private final StampedLock gridLock = new StampedLock();
 
     /**
      * Internal (storage backends): fill the chunk cache and answer box queries from {@code index}, or
@@ -110,9 +113,12 @@ public final class RegionManager {
      */
     public void uwgUseIndex(final @Nullable SpatialIndex index) {
         spatialIndex = index;
-        synchronized (gridLock) {
+        final long stamp = gridLock.writeLock();
+        try {
             grid = null;
             logEdit(EVERYWHERE);
+        } finally {
+            gridLock.unlockWrite(stamp);
         }
     }
 
@@ -142,7 +148,6 @@ public final class RegionManager {
      *     is changed in that case.
      */
     public void addRegion(final ProtectedRegion region) {
-        final ProtectedRegion replaced;
         synchronized (this) {
             final String id = region.getId();
             final String key = id.toLowerCase(Locale.ROOT);
@@ -156,7 +161,7 @@ public final class RegionManager {
                 }
             }
             region.uwgOwnedBy(this);
-            replaced = regions.put(key, region);
+            final ProtectedRegion replaced = regions.put(key, region);
             trackCase(id, key, region);
             if (region instanceof GlobalProtectedRegion g) {
                 global = g;
@@ -181,9 +186,9 @@ public final class RegionManager {
                 recount(replaced, region);
             }
             indexPut(region);
-        }
-        if (replaced != region) {
-            geometryChanged(replaced, region);
+            if (replaced != region) {
+                geometryChanged(replaced, region);
+            }
         }
     }
 
@@ -227,8 +232,8 @@ public final class RegionManager {
             dirty.set(true);
             recount(null, region);
             indexPut(region);
+            geometryChanged(null, region);
         }
-        geometryChanged(null, region);
         return null;
     }
 
@@ -280,8 +285,8 @@ public final class RegionManager {
             dirty.set(true);
             recount(replaced, replacement);
             indexPut(replacement);
+            geometryChanged(replaced, replacement);
         }
-        geometryChanged(replaced, replacement);
         return replaced;
     }
 
@@ -317,8 +322,8 @@ public final class RegionManager {
             if (index != null) {
                 index.remove(removed);
             }
+            geometryChanged(removed, null);
         }
-        geometryChanged(removed, null);
         return removed;
     }
 
@@ -360,8 +365,11 @@ public final class RegionManager {
      * may overlap. Test {@link ProtectedRegion#contains} on the blocks that matter when that
      * difference counts.
      *
-     * <p>Without a backend index a box wider than four chunks walks every region in the world, so
-     * run it when a claim is made, not per move.
+     * <p>The cost follows the size of the box and the regions near it, not how many the world holds.
+     * Only a box covering more 64-block cells than the world has regions tests every region.
+     *
+     * <p>A region another thread is redefining is found in its old or its new shape, never missed
+     * because it was between the two.
      */
     public List<ProtectedRegion> getRegionsIntersecting(final BlockVector3 a, final BlockVector3 b) {
         final int minX = Math.min(a.x(), b.x());
@@ -372,15 +380,32 @@ public final class RegionManager {
         final int maxZ = Math.max(a.z(), b.z());
         final SpatialIndex index = spatialIndex;
         if (index != null && (long) ((maxX >> 4) - (minX >> 4) + 1) * ((maxZ >> 4) - (minZ >> 4) + 1) > 4) {
-            final List<ProtectedRegion> hits = new ArrayList<>(index.intersecting(minX, minY, minZ, maxX, maxY, maxZ));
-            hits.sort(PRIORITY_DESC);
-            return hits;
+            return indexedIntersecting(index, minX, minY, minZ, maxX, maxY, maxZ);
         }
         return intersectingWithoutIndex(minX, minY, minZ, maxX, maxY, maxZ);
     }
 
     /**
-     * Kept apart from the indexed path above so that path stays small enough for C2 to inline.
+     * Tests the index's answer again: a backend may still report the global region or a shape that was
+     * redefined a moment ago.
+     */
+    private static List<ProtectedRegion> indexedIntersecting(
+        final SpatialIndex index,
+        final int minX, final int minY, final int minZ, final int maxX, final int maxY, final int maxZ
+    ) {
+        final List<ProtectedRegion> hits = new ArrayList<>();
+        addIntersecting(hits, index.intersecting(minX, minY, minZ, maxX, maxY, maxZ), minX, minY, minZ, maxX, maxY, maxZ);
+        hits.sort(PRIORITY_DESC);
+        return hits;
+    }
+
+    /**
+     * Kept apart from the indexed path above so that path stays small enough for C2 to inline, and in
+     * one piece so C2 does not pull it in there.
+     *
+     * <p>A walk of the chunk cache or the grid counts only if no edit ran during it. Otherwise a region
+     * moving from a cell not yet read to one already read would be missed, so the region map is
+     * scanned instead, where a redefine swaps the old shape for the new in one step.
      */
     private List<ProtectedRegion> intersectingWithoutIndex(
         final int minX, final int minY, final int minZ, final int maxX, final int maxY, final int maxZ
@@ -390,41 +415,100 @@ public final class RegionManager {
         final int minCz = minZ >> 4;
         final int maxCz = maxZ >> 4;
         final List<ProtectedRegion> hits = new ArrayList<>();
-        if ((long) (maxCx - minCx + 1) * (maxCz - minCz + 1) <= 4) {
-            final boolean several = minCx != maxCx || minCz != maxCz;
-            for (int cx = minCx; cx <= maxCx; cx++) {
-                for (int cz = minCz; cz <= maxCz; cz++) {
-                    final List<ProtectedRegion> candidates = chunkCandidates(((long) cx << 32) | (cz & 0xFFFFFFFFL)).regions();
-                    for (int i = 0, n = candidates.size(); i < n; i++) {
-                        final ProtectedRegion region = candidates.get(i);
-                        final BlockVector3 min = region.getMinimumPoint();
-                        final BlockVector3 max = region.getMaximumPoint();
-                        if (max.x() >= minX && min.x() <= maxX
-                            && max.y() >= minY && min.y() <= maxY
-                            && max.z() >= minZ && min.z() <= maxZ
-                            && (!several || !containsSame(hits, region))) {
-                            hits.add(region);
+        final long stamp = gridLock.tryOptimisticRead();
+        if (stamp != 0L) {
+            boolean walked = true;
+            if ((long) (maxCx - minCx + 1) * (maxCz - minCz + 1) <= 4) {
+                final boolean several = minCx != maxCx || minCz != maxCz;
+                for (int cx = minCx; cx <= maxCx; cx++) {
+                    for (int cz = minCz; cz <= maxCz; cz++) {
+                        final List<ProtectedRegion> candidates = chunkCandidates(((long) cx << 32) | (cz & 0xFFFFFFFFL)).regions();
+                        for (int i = 0, n = candidates.size(); i < n; i++) {
+                            final ProtectedRegion region = candidates.get(i);
+                            final BlockVector3 min = region.getMinimumPoint();
+                            final BlockVector3 max = region.getMaximumPoint();
+                            if (max.x() >= minX && min.x() <= maxX
+                                && max.y() >= minY && min.y() <= maxY
+                                && max.z() >= minZ && min.z() <= maxZ
+                                && (!several || !containsSame(hits, region))) {
+                                hits.add(region);
+                            }
                         }
                     }
                 }
+            } else {
+                walked = addFromGrid(hits, minX, minY, minZ, maxX, maxY, maxZ);
             }
-            hits.sort(PRIORITY_DESC);
-            return hits;
+            if (walked && gridLock.validate(stamp)) {
+                hits.sort(PRIORITY_DESC);
+                return hits;
+            }
+            hits.clear();
         }
-        for (final ProtectedRegion region : regions.values()) {
-            if (region instanceof GlobalProtectedRegion) {
-                continue;
+        addIntersecting(hits, regions.values(), minX, minY, minZ, maxX, maxY, maxZ);
+        hits.sort(PRIORITY_DESC);
+        return hits;
+    }
+
+    /**
+     * Adds the regions touching the box from the grid cells it covers, or returns {@code false} when
+     * those outnumber the world's regions and testing every region is less work.
+     *
+     * <p>A region in several cells is taken from the first of them the walk reaches, so none is added
+     * twice and nothing has to remember what was.
+     */
+    private boolean addFromGrid(
+        final List<ProtectedRegion> hits,
+        final int minX, final int minY, final int minZ, final int maxX, final int maxY, final int maxZ
+    ) {
+        final int x0 = minX >> RegionGrid.CELL_SHIFT;
+        final int x1 = maxX >> RegionGrid.CELL_SHIFT;
+        final int z0 = minZ >> RegionGrid.CELL_SHIFT;
+        final int z1 = maxZ >> RegionGrid.CELL_SHIFT;
+        if ((long) (x1 - x0 + 1) * (z1 - z0 + 1) > regions.size()) {
+            return false;
+        }
+        final RegionGrid cells = grid();
+        for (int cx = x0; cx <= x1; cx++) {
+            for (int cz = z0; cz <= z1; cz++) {
+                for (final ProtectedRegion region : cells.at(cx, cz)) {
+                    final BlockVector3 min = region.getMinimumPoint();
+                    if (Math.max(min.x() >> RegionGrid.CELL_SHIFT, x0) == cx
+                        && Math.max(min.z() >> RegionGrid.CELL_SHIFT, z0) == cz
+                        && intersects(region, minX, minY, minZ, maxX, maxY, maxZ)) {
+                        hits.add(region);
+                    }
+                }
             }
-            final BlockVector3 min = region.getMinimumPoint();
-            final BlockVector3 max = region.getMaximumPoint();
-            if (max.x() >= minX && min.x() <= maxX
-                && max.y() >= minY && min.y() <= maxY
-                && max.z() >= minZ && min.z() <= maxZ) {
+        }
+        for (final ProtectedRegion region : cells.large) {
+            if (intersects(region, minX, minY, minZ, maxX, maxY, maxZ)) {
                 hits.add(region);
             }
         }
-        hits.sort(PRIORITY_DESC);
-        return hits;
+        return true;
+    }
+
+    private static void addIntersecting(
+        final List<ProtectedRegion> hits, final Collection<ProtectedRegion> regions,
+        final int minX, final int minY, final int minZ, final int maxX, final int maxY, final int maxZ
+    ) {
+        for (final ProtectedRegion region : regions) {
+            if (!(region instanceof GlobalProtectedRegion) && intersects(region, minX, minY, minZ, maxX, maxY, maxZ)) {
+                hits.add(region);
+            }
+        }
+    }
+
+    private static boolean intersects(
+        final ProtectedRegion region,
+        final int minX, final int minY, final int minZ, final int maxX, final int maxY, final int maxZ
+    ) {
+        final BlockVector3 min = region.getMinimumPoint();
+        final BlockVector3 max = region.getMaximumPoint();
+        return max.x() >= minX && min.x() <= maxX
+            && max.y() >= minY && min.y() <= maxY
+            && max.z() >= minZ && min.z() <= maxZ;
     }
 
     /**
@@ -1108,19 +1192,28 @@ public final class RegionManager {
             hits.removeIf(region -> region instanceof GlobalProtectedRegion);
             return hits.isEmpty() ? List.of() : hits;
         }
-        RegionGrid cells = grid;
-        if (cells == null) {
-            synchronized (gridLock) {
-                cells = grid;
-                if (cells == null) {
-                    cells = new RegionGrid(regions.values());
-                    grid = cells;
-                }
-            }
-        }
+        final RegionGrid cells = grid();
         List<ProtectedRegion> list = overlapping(cells.cell(minBx, minBz), minBx, maxBx, minBz, maxBz, null);
         list = overlapping(cells.large, minBx, maxBx, minBz, maxBz, list);
         return list == null ? List.of() : list;
+    }
+
+    private RegionGrid grid() {
+        final RegionGrid current = grid;
+        if (current != null) {
+            return current;
+        }
+        final long stamp = gridLock.writeLock();
+        try {
+            RegionGrid cells = grid;
+            if (cells == null) {
+                cells = new RegionGrid(regions.values());
+                grid = cells;
+            }
+            return cells;
+        } finally {
+            gridLock.unlockWrite(stamp);
+        }
     }
 
     private static @Nullable List<ProtectedRegion> overlapping(
@@ -1265,10 +1358,13 @@ public final class RegionManager {
      * The rest of the cache stands.
      *
      * <p>Called after the storage index has the edit, so a fill that reads the index after the count
-     * is published cannot miss it. A global region reaches every chunk, as shared sets hold it.
+     * is published cannot miss it. Also called holding this manager's monitor, so racing edits of one
+     * id reach the grid in the order they reached the map. Out of order, the grid would keep a region
+     * the world no longer holds. A global region reaches every chunk, as shared sets hold it.
      */
     private void geometryChanged(final @Nullable ProtectedRegion gone, final @Nullable ProtectedRegion added) {
-        synchronized (gridLock) {
+        final long stamp = gridLock.writeLock();
+        try {
             final RegionGrid cells = grid;
             if (cells != null) {
                 if (gone != null) {
@@ -1288,6 +1384,8 @@ public final class RegionManager {
             if (added != null) {
                 logEdit(GeometryEdit.of(added));
             }
+        } finally {
+            gridLock.unlockWrite(stamp);
         }
     }
 
@@ -1342,9 +1440,9 @@ public final class RegionManager {
     }
 
     /**
-     * The world's regions by 64-block cell, so filling a chunk tests the regions near it instead of
-     * every region in the world. A region wider than {@link #LARGE_CELLS} cells either way would sit
-     * in a great many cells, so it goes in one list every fill tests instead.
+     * The world's regions by 64-block cell, so filling a chunk or checking a box tests the regions near
+     * it instead of every region in the world. A region wider than {@link #LARGE_CELLS} cells either way
+     * would sit in a great many cells, so it goes in one list every query tests instead.
      *
      * <p>Edited in place under the manager's grid lock and read without it: a cell's array and the
      * large list are replaced whole, never written into.
@@ -1393,7 +1491,11 @@ public final class RegionManager {
          * The regions in the cell holding block {@code x}, {@code z}. A chunk never straddles a cell.
          */
         ProtectedRegion[] cell(final int x, final int z) {
-            final ProtectedRegion[] found = cells.get(key(x >> CELL_SHIFT, z >> CELL_SHIFT));
+            return at(x >> CELL_SHIFT, z >> CELL_SHIFT);
+        }
+
+        ProtectedRegion[] at(final int cx, final int cz) {
+            final ProtectedRegion[] found = cells.get(key(cx, cz));
             return found != null ? found : NONE;
         }
 

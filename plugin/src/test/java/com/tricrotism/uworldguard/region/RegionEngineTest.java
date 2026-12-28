@@ -658,7 +658,7 @@ class RegionEngineTest {
         final List<ProtectedRegion> scanned = manager.getRegionsIntersecting(
             BlockVector3.at(-30, 64, -4), BlockVector3.at(30, 66, 4));
         assertEquals(List.of(manager.getRegion("east"), manager.getRegion("wide")), scanned,
-            "a box wider than four chunks scans and agrees");
+            "a box wider than four chunks reads the grid and agrees");
     }
 
     @Test

@@ -21,6 +21,7 @@ paper-api = { module = "io.papermc.paper:paper-api", version.ref = "paper-api" }
 packetevents-spigot = { module = "com.github.retrooper:packetevents-spigot", version.ref = "packetevents" }
 worldedit-bukkit = { module = "com.sk89q.worldedit:worldedit-bukkit", version.ref = "worldedit" }
 worldedit-core = { module = "com.sk89q.worldedit:worldedit-core", version.ref = "worldedit" }
+worldedit-libs = { module = "com.sk89q.worldedit.worldedit-libs:core", version = "7.3.16" }
 placeholderapi = { module = "me.clip:placeholderapi", version.ref = "placeholderapi" }
 invui = { module = "xyz.xenondevs.invui:invui", version.ref = "invui" }
 bstats-bukkit = { module = "org.bstats:bstats-bukkit", version.ref = "bstats" }

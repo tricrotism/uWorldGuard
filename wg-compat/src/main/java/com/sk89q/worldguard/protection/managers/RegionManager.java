@@ -84,14 +84,16 @@ public final class RegionManager {
     /**
      * The regions whose bounding box overlaps {@code region}, highest priority first. uWorldGuard
      * indexes by bounding box, so this is a bounding-box test rather than an exact shape
-     * intersection.
+     * intersection. As under WorldGuard, the global region is not one of them and only supplies the
+     * set's fallback flags.
      */
     public ApplicableRegionSet getApplicableRegions(final ProtectedRegion region) {
-        final List<ProtectedRegion> overlapping = new ArrayList<>();
-        for (final com.tricrotism.uworldguard.region.ProtectedRegion candidate : backing.getRegions()) {
+        final List<com.tricrotism.uworldguard.region.ProtectedRegion> hits = touching(region);
+        final List<ProtectedRegion> overlapping = new ArrayList<>(hits.size());
+        for (int i = 0, n = hits.size(); i < n; i++) {
             final ProtectedRegion shim =
-                com.tricrotism.uworldguard.wgcompat.RegionAdapters.region(candidate, backing);
-            if (shim != region && overlaps(shim, region)) {
+                com.tricrotism.uworldguard.wgcompat.RegionAdapters.region(hits.get(i), backing);
+            if (shim != region) {
                 overlapping.add(shim);
             }
         }
@@ -135,19 +137,17 @@ public final class RegionManager {
 
     /**
      * Whether {@code region} overlaps any region {@code player} does not own — the claim check.
-     * Bounding-box based, like every other overlap test in this layer.
+     * Bounding-box based, like every other overlap test in this layer. The global region never counts.
      */
     public boolean overlapsUnownedRegion(
         final ProtectedRegion region, final com.sk89q.worldguard.LocalPlayer player
     ) {
         final java.util.UUID uniqueId = player.getUniqueId();
-        for (final com.tricrotism.uworldguard.region.ProtectedRegion candidate : backing.getRegions()) {
-            if (candidate.isOwner(uniqueId)) {
-                continue;
-            }
-            final ProtectedRegion shim =
-                com.tricrotism.uworldguard.wgcompat.RegionAdapters.region(candidate, backing);
-            if (shim != region && overlaps(shim, region)) {
+        final List<com.tricrotism.uworldguard.region.ProtectedRegion> hits = touching(region);
+        for (int i = 0, n = hits.size(); i < n; i++) {
+            final com.tricrotism.uworldguard.region.ProtectedRegion candidate = hits.get(i);
+            if (!candidate.isOwner(uniqueId)
+                && com.tricrotism.uworldguard.wgcompat.RegionAdapters.region(candidate, backing) != region) {
                 return true;
             }
         }
@@ -326,13 +326,11 @@ public final class RegionManager {
             : com.tricrotism.uworldguard.wgcompat.RegionAdapters.region(global, backing);
     }
 
-    private static boolean overlaps(final ProtectedRegion a, final ProtectedRegion b) {
-        final BlockVector3 aMin = a.getMinimumPoint();
-        final BlockVector3 aMax = a.getMaximumPoint();
-        final BlockVector3 bMin = b.getMinimumPoint();
-        final BlockVector3 bMax = b.getMaximumPoint();
-        return aMax.x() >= bMin.x() && aMin.x() <= bMax.x()
-            && aMax.y() >= bMin.y() && aMin.y() <= bMax.y()
-            && aMax.z() >= bMin.z() && aMin.z() <= bMax.z();
+    private List<com.tricrotism.uworldguard.region.ProtectedRegion> touching(final ProtectedRegion region) {
+        final BlockVector3 min = region.getMinimumPoint();
+        final BlockVector3 max = region.getMaximumPoint();
+        return backing.getRegionsIntersecting(
+            com.tricrotism.uworldguard.util.BlockVector3.at(min.x(), min.y(), min.z()),
+            com.tricrotism.uworldguard.util.BlockVector3.at(max.x(), max.y(), max.z()));
     }
 }
