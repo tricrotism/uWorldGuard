@@ -1479,6 +1479,15 @@ public final class RegionCommands {
                     Placeholder.unparsed("player", playerName));
                 return;
             }
+            final RegionManager current = managerIn(sender, editor.world());
+            if (current == null) {
+                return;
+            }
+            if (current != editor.manager()) {
+                error(sender, "The regions of <aqua><world></aqua> were loaded again meanwhile, so nothing was changed."
+                    + " Run the command again.", Placeholder.unparsed("world", editor.world().getName()));
+                return;
+            }
             final UUID uuid = target.getUniqueId();
             final EditResult result = add
                 ? editor.addPlayer(region, role, uuid, sender)
@@ -1859,9 +1868,7 @@ public final class RegionCommands {
     private @Nullable RegionManager managerIn(final CommandSender sender, final World world) {
         final RegionManager regionManager = container.get(world);
         if (regionManager.isLocked()) {
-            error(sender, "<aqua><world></aqua> is locked, because its regions are not loaded. They cannot be shown or"
-                    + " changed until they are. The console says why, and <aqua>/uwg reload</aqua> tries again.",
-                Placeholder.unparsed("world", world.getName()));
+            error(sender, Messages.WORLD_LOCKED, Placeholder.unparsed("world", world.getName()));
             return null;
         }
         return regionManager;

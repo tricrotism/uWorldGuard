@@ -1,11 +1,14 @@
 package com.tricrotism.uworldguard.gui;
 
+import com.tricrotism.uworldguard.UWorldGuardApi;
+import com.tricrotism.uworldguard.region.RegionManager;
 import com.tricrotism.uworldguard.text.Messages;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.event.ClickEvent;
 import net.kyori.adventure.text.event.HoverEvent;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 import org.bukkit.Material;
+import org.bukkit.World;
 import org.bukkit.entity.Player;
 import org.bukkit.event.inventory.ClickType;
 import org.jspecify.annotations.NullMarked;
@@ -62,6 +65,30 @@ import java.util.function.Consumer;
             return false;
         }
         player.sendMessage(Messages.format("<red>You don't have permission to do that."));
+        return true;
+    }
+
+    /**
+     * {@link #denied(Player, String)} for a menu that edits {@code manager}, refusing an outdated one too.
+     */
+    static boolean denied(final Player player, final String node, final World world, final RegionManager manager) {
+        return denied(player, node) || outdated(player, world, manager);
+    }
+
+    /**
+     * Whether {@code manager} no longer holds the world's regions, telling the player so. A chat prompt
+     * can be answered long after the world was unloaded and loaded again, and an edit would then go into
+     * regions nobody saves any more.
+     */
+    static boolean outdated(final Player player, final World world, final RegionManager manager) {
+        final RegionManager current = UWorldGuardApi.regionContainer().get(world);
+        if (current == manager) {
+            return false;
+        }
+        player.sendMessage(Messages.format(current.isLocked() ? "<red>" + Messages.WORLD_LOCKED
+                : "<red>The regions of <aqua><world></aqua> have been loaded again since this menu was opened, so"
+                + " nothing was changed. Open the menu again.",
+            Placeholder.unparsed("world", world.getName())));
         return true;
     }
 

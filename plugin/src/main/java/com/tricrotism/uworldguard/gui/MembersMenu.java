@@ -118,7 +118,7 @@ public final class MembersMenu {
                     : "<!i><gray>Member <dark_gray>(can build in the region)"),
                 Messages.format("<!i><dark_gray>Click twice to remove")),
             clicker -> {
-                if (MenuItems.denied(clicker, MenuItems.MEMBERS)) {
+                if (MenuItems.denied(clicker, MenuItems.MEMBERS, world, manager)) {
                     return;
                 }
                 if (remove.apply(new RegionEditorImpl(world, manager), clicker) == EditResult.NOT_FOUND) {
@@ -149,8 +149,8 @@ public final class MembersMenu {
         return owner ? RegionMembershipChangeEvent.Role.OWNER : RegionMembershipChangeEvent.Role.MEMBER;
     }
 
-    private void promptAdd(final Player player, final boolean owner) {
-        if (MenuItems.denied(player, MenuItems.MEMBERS)) {
+    void promptAdd(final Player player, final boolean owner) {
+        if (MenuItems.denied(player, MenuItems.MEMBERS, world, manager)) {
             return;
         }
         MenuItems.prompt(player, chatInput,
@@ -158,7 +158,7 @@ public final class MembersMenu {
                 : "<gray>Type the name of the player to add as a member")
                 + ", or <white>g:name</white> for a permission group."),
             null, name -> {
-            if (MenuItems.denied(player, MenuItems.MEMBERS)) {
+            if (MenuItems.denied(player, MenuItems.MEMBERS, world, manager)) {
                 return;
             }
             final String group = RegionEditorImpl.groupName(name.trim());
@@ -172,6 +172,9 @@ public final class MembersMenu {
                     player.sendMessage(Messages.format("<red>No player named <aqua><player></aqua> "
                         + "has played here.", Placeholder.unparsed("player", name)));
                     player.getScheduler().run(plugin, t -> open(player), null);
+                    return;
+                }
+                if (MenuItems.outdated(player, world, manager)) {
                     return;
                 }
                 final EditResult result = new RegionEditorImpl(world, manager)
