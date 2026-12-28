@@ -267,7 +267,7 @@ public final class RegionContainerImpl implements RegionContainer {
                         plugin.getLogger().warning("Skipping region save for world " + name
                             + ": its regions failed to load and saving would overwrite the stored data.");
                     } else {
-                        store.save(name, manager);
+                        write(name, manager);
                     }
                 }
             } catch (final Exception e) {
@@ -322,12 +322,29 @@ public final class RegionContainerImpl implements RegionContainer {
             final RegionManager manager = world.manager();
             try {
                 synchronized (storeLock(name)) {
-                    store.save(name, manager);
+                    write(name, manager);
                 }
             } catch (final Exception e) {
                 plugin.getLogger().log(Level.WARNING, "Failed to save regions for world " + name, e);
             }
         });
+    }
+
+    /**
+     * Stores a world whether or not it is marked as edited. An edited one is always written, any other
+     * only if the store finds a difference. The mark comes back when the write fails.
+     */
+    private void write(final String name, final RegionManager manager) throws Exception {
+        if (!manager.clearDirty()) {
+            store.saveIfChanged(name, manager);
+            return;
+        }
+        try {
+            store.save(name, manager);
+        } catch (final Exception | Error e) {
+            manager.uwgMarkUnsaved();
+            throw e;
+        }
     }
 
     /**
