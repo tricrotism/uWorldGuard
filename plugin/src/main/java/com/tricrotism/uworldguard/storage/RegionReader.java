@@ -98,7 +98,11 @@ final class RegionReader {
         }
         expect("\n");
         final Map<String, Object> flags = mapping(6);
+        final Set<String> names = new HashSet<>();
         for (final Map.Entry<String, Object> flag : flags.entrySet()) {
+            if (!names.add(flag.getKey().toLowerCase(Locale.ROOT))) {
+                throw new Refused();
+            }
             // a flag is handed Bukkit's section for a map, and may read it differently from a Map
             if (flag.getValue() instanceof Map && Flags.get(flag.getKey().replaceFirst("-group$", "")) != null) {
                 throw new Refused();

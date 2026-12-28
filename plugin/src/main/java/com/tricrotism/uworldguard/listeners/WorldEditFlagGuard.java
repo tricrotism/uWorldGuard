@@ -6,6 +6,7 @@ import com.sk89q.worldedit.WorldEditException;
 import com.sk89q.worldedit.bukkit.BukkitAdapter;
 import com.sk89q.worldedit.entity.BaseEntity;
 import com.sk89q.worldedit.entity.Entity;
+import com.sk89q.worldedit.event.Cancellable;
 import com.sk89q.worldedit.event.extent.EditSessionEvent;
 import com.sk89q.worldedit.extension.platform.Actor;
 import com.sk89q.worldedit.extent.AbstractDelegateExtent;
@@ -25,6 +26,7 @@ import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
 
 import java.util.UUID;
+import java.util.function.Consumer;
 
 /**
  * Enforces the worldedit flag: WorldEdit operations by a non-bypassing player are blocked block-by-
@@ -37,14 +39,22 @@ import java.util.UUID;
  * admin with bypass, pays nothing: the flag defaults to allow, so skipping the wrap there answers
  * exactly what every block would have. The world's manager is resolved once per session rather than
  * once per block, which on a million-block {@code //set} is a million map lookups saved.
+ *
+ * <p>In a locked world the whole edit is refused instead, which also reaches FastAsyncWorldEdit.
  */
 @NullMarked
 public final class WorldEditFlagGuard {
 
     private final RegionContainerImpl container;
+    private final Consumer<Player> tellLocked;
 
-    public WorldEditFlagGuard(final RegionContainerImpl container) {
+    /**
+     * @param tellLocked tells a player that an edit was refused because its world is locked. Called on
+     *                   whichever thread the edit runs
+     */
+    public WorldEditFlagGuard(final RegionContainerImpl container, final Consumer<Player> tellLocked) {
         this.container = container;
+        this.tellLocked = tellLocked;
     }
 
     public void register() {
@@ -63,7 +73,7 @@ public final class WorldEditFlagGuard {
 
     @Subscribe
     public void onEditSession(final EditSessionEvent event) {
-        if (event.getStage() != EditSession.Stage.BEFORE_CHANGE) {
+        if (event.getStage() != EditSession.Stage.BEFORE_CHANGE && !(event instanceof Cancellable)) {
             return;
         }
         if (event.getWorld() == null || !container.anyRegionUses(Flags.WORLDEDIT)) {
@@ -80,7 +90,15 @@ public final class WorldEditFlagGuard {
         }
         final World world = BukkitAdapter.adapt(event.getWorld());
         final RegionManager manager = container.get(world);
-        if (manager == null || !manager.anyRegionUses(Flags.WORLDEDIT)) {
+        if (manager.isLocked()) {
+            refuse(event, () -> {
+                if (player != null) {
+                    tellLocked.accept(player);
+                }
+            });
+            return;
+        }
+        if (event.getStage() != EditSession.Stage.BEFORE_CHANGE || !manager.anyRegionUses(Flags.WORLDEDIT)) {
             return;
         }
         event.setExtent(new AbstractDelegateExtent(event.getExtent()) {
@@ -107,6 +125,51 @@ public final class WorldEditFlagGuard {
                     return null;
                 }
                 return super.createEntity(location, entity);
+            }
+        });
+    }
+
+    /**
+     * Refuses a whole edit. FastAsyncWorldEdit throws away an extent it does not know, so there the event
+     * itself is cancelled, at every stage, as each one is asked for on its own. WorldEdit's event cannot be
+     * cancelled, and its edits only lose their changes, so that copying and counting still work.
+     *
+     * @param tell run once, when the edit is refused
+     */
+    static void refuse(final EditSessionEvent event, final Runnable tell) {
+        if (event instanceof final Cancellable whole) {
+            whole.setCancelled(true);
+            if (event.getStage() == EditSession.Stage.BEFORE_CHANGE) {
+                tell.run();
+            }
+            return;
+        }
+        event.setExtent(new AbstractDelegateExtent(event.getExtent()) {
+            private boolean told;
+
+            private void refused() {
+                if (!told) {
+                    told = true;
+                    tell.run();
+                }
+            }
+
+            @Override
+            public <B extends BlockStateHolder<B>> boolean setBlock(final BlockVector3 pos, final B block) {
+                refused();
+                return false;
+            }
+
+            @Override
+            public boolean setBiome(final BlockVector3 pos, final BiomeType biome) {
+                refused();
+                return false;
+            }
+
+            @Override
+            public @Nullable Entity createEntity(final Location location, final BaseEntity entity) {
+                refused();
+                return null;
             }
         });
     }

@@ -48,11 +48,11 @@ public final class RegionContainerImpl implements RegionContainer {
     private record Loaded(World world, String name, RegionManager manager, @Nullable Lock lock) {}
 
     /**
-     * A world waiting for its regions. The fields below the first three are guarded by this.
+     * A world waiting for its regions. The fields below the first two are guarded by this. It does not
+     * hold the world, since a load can wait for a failing save long after the world was unloaded.
      */
     private static final class Lock {
         final UUID uid;
-        final World world;
         final String name;
         boolean loading;
         boolean loadAgain;
@@ -63,7 +63,6 @@ public final class RegionContainerImpl implements RegionContainer {
 
         Lock(final World world) {
             this.uid = world.getUID();
-            this.world = world;
             this.name = world.getName();
         }
     }
@@ -409,6 +408,7 @@ public final class RegionContainerImpl implements RegionContainer {
      */
     private @Nullable Throwable tryLoad(final Lock lock) {
         final RegionManager manager;
+        final World world;
         try {
             manager = new RegionManager();
             if (!isWaiting(lock)) {
@@ -424,13 +424,13 @@ public final class RegionContainerImpl implements RegionContainer {
                     return null;
                 }
                 manager.uwgUseIndex(store.index(lock.name, manager));
-                publish(lock, manager);
+                world = publish(lock, manager);
             }
         } catch (final Throwable failure) {
             return failure;
         }
         try {
-            announce(lock, manager);
+            announce(lock, world, manager);
         } catch (final Exception | Error e) {
             plugin.getLogger().log(Level.WARNING, "The regions of world '" + lock.name + "' are loaded and in"
                 + " force, but a step after loading them failed.", e);
@@ -447,19 +447,22 @@ public final class RegionContainerImpl implements RegionContainer {
     }
 
     /**
-     * Swaps the locked manager for the real one, or leaves everything as it was.
+     * Swaps the locked manager for the real one, or leaves everything as it was. Called holding
+     * {@link #publishLock}, while {@code lock} still guards its world.
      */
-    private void publish(final Lock lock, final RegionManager manager) {
-        final Loaded locked = loaded.put(lock.uid, new Loaded(lock.world, lock.name, manager, null));
+    private World publish(final Lock lock, final RegionManager manager) {
+        final Loaded locked = Objects.requireNonNull(loaded.get(lock.uid));
+        loaded.put(lock.uid, new Loaded(locked.world(), lock.name, manager, null));
         try {
             republishManagers();
         } catch (final RuntimeException | Error e) {
-            loaded.put(lock.uid, Objects.requireNonNull(locked));
+            loaded.put(lock.uid, locked);
             throw e;
         }
+        return locked.world();
     }
 
-    private void announce(final Lock lock, final RegionManager manager) {
+    private void announce(final Lock lock, final World world, final RegionManager manager) {
         final boolean wasAnnounced;
         synchronized (lock) {
             wasAnnounced = lock.announced;
@@ -470,7 +473,7 @@ public final class RegionContainerImpl implements RegionContainer {
         }
         FlagLifecycle.resolvePending(manager);
         warnAboutUnenforcedGroups(lock.name, manager);
-        Bukkit.getPluginManager().callEvent(new RegionsLoadedEvent(lock.world, manager));
+        Bukkit.getPluginManager().callEvent(new RegionsLoadedEvent(world, manager));
     }
 
     /**
@@ -783,6 +786,29 @@ public final class RegionContainerImpl implements RegionContainer {
             unloadSaves.remove(save.name, save);
             save.done.complete(null);
         });
+    }
+
+    /**
+     * The worlds held here that the server no longer has, because it let go of them without an event.
+     * Only for the global thread, on which worlds come and go. Compared by id, so a world the server
+     * still has is never among them.
+     *
+     * @param arriving a world being loaded right now, or {@code null}. An earlier copy of it that is
+     *                 still held is gone too, although the server has a world of that id
+     */
+    public List<World> goneWorlds(final @Nullable World arriving) {
+        final Set<UUID> present = new HashSet<>();
+        for (final World world : Bukkit.getWorlds()) {
+            present.add(world.getUID());
+        }
+        final List<World> gone = new ArrayList<>();
+        loaded.forEach((uid, held) -> {
+            final boolean replaced = arriving != null && arriving != held.world() && uid.equals(arriving.getUID());
+            if (replaced || !present.contains(uid)) {
+                gone.add(held.world());
+            }
+        });
+        return gone;
     }
 
     /**

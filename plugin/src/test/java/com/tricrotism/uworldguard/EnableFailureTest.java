@@ -31,6 +31,8 @@ import org.bukkit.event.player.PlayerMoveEvent;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.ItemStack;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockbukkit.mockbukkit.MockBukkit;
 import org.mockbukkit.mockbukkit.ServerMock;
 import org.mockbukkit.mockbukkit.entity.PlayerMock;
@@ -89,6 +91,7 @@ class EnableFailureTest {
         Map.entry("PlayerTickService.start", Outcome.LOCKED),
         Map.entry("MovementListener.replayOnlineRestores", Outcome.LOCKED),
         Map.entry("ChunkUnloadService.start", Outcome.LOCKED),
+        Map.entry("WorldListener.start", Outcome.LOCKED),
         Map.entry("UWorldGuard.scheduleAutoSave", Outcome.LOCKED),
         Map.entry("RegionContainerImpl.watchLoad", Outcome.WORLD_LOCKED),
         Map.entry("RegionContainerImpl.announce", Outcome.CARRIED_ON),
@@ -164,6 +167,7 @@ class EnableFailureTest {
     private WorldMock world;
     private Path file;
     private int healthyListeners;
+    private String config;
 
     /**
      * The update check must not reach the internet from a test.
@@ -203,6 +207,9 @@ class EnableFailureTest {
         file = server.getPluginsFolder().toPath().resolve("uWorldGuard-1.2.3").resolve("regions").resolve("world.yml");
         Files.createDirectories(file.getParent());
         Files.writeString(file, REGIONS);
+        if (config != null) {
+            writeConfig(config);
+        }
         plugin = MockBukkit.loadWith(UWorldGuard.class, new org.bukkit.plugin.PluginDescriptionFile(
             "uWorldGuard", "1.2.3", UWorldGuard.class.getName()));
     }
@@ -377,6 +384,63 @@ class EnableFailureTest {
         assertFalse(query.testBuild(new Location(world, 500, 64, 500), null));
         assertFalse(query.getApplicableRegions(world, 500, 64, 500).testState(Flags.PVP));
         assertSame(container, server.getServicesManager().load(RegionContainer.class));
+    }
+
+    private void startWithConfig(final String config) throws Exception {
+        this.config = config;
+        start(-1);
+    }
+
+    private void writeConfig(final String text) throws Exception {
+        Files.writeString(file.getParent().resolveSibling("config.yml"), text);
+    }
+
+    /**
+     * Such a config counts as empty for Bukkit, which would select the files and open every world.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"regions: [\n", "password: !oops\n", "\t- x\n"})
+    void aTypoWithTheRegionsInADatabaseLocksEveryWorldUntilItIsRepaired(final String typo) throws Exception {
+        final String sql = "storage:\n  type: sql\n  sql:\n    enabled: true\n    url: jdbc:nobody:here\n";
+        startWithConfig(sql + typo);
+
+        assertTrue(plugin.isEnabled());
+        assertFalse(plugin.lockedUntilRestart(), "a restart is not needed to repair it");
+        assertTrue(plugin.runsOnDefaults());
+        assertEveryWorldIsLocked();
+        assertEquals(sql + typo, Files.readString(file.getParent().resolveSibling("config.yml")), "the file is left alone");
+        assertNotNull(plugin.reloadSettings(), "it is still broken");
+
+        writeConfig("storage:\n  type: yaml\n");
+        assertNull(plugin.reloadSettings());
+        assertFalse(plugin.runsOnDefaults());
+        final RegionContainerImpl container = (RegionContainerImpl) UWorldGuardApi.regionContainer();
+        container.retryLocked((name, reason) -> assertNull(reason, name));
+        for (int i = 0; i < 400 && container.get(world).isLocked(); i++) {
+            server.getScheduler().performTicks(1);
+            Thread.sleep(5);
+        }
+        assertProtectionLoadingAndSavingWork();
+    }
+
+    @Test
+    void aTypoWithTheRegionsInFilesLocksNothing() throws Exception {
+        startWithConfig("storage:\n  type: yaml\nregions: [\n");
+
+        assertTrue(plugin.runsOnDefaults());
+        assertProtectionLoadingAndSavingWork();
+    }
+
+    @Test
+    void aTypoFoundAtAReloadChangesNoSetting() throws Exception {
+        startWithConfig("storage:\n  type: yaml\nregions:\n  infinite-effects: true\n");
+        assertTrue(plugin.getConfig().getBoolean("regions.infinite-effects"));
+
+        writeConfig("storage:\n  type: yaml\nregions: [\n");
+        assertNotNull(plugin.reloadSettings());
+        assertTrue(plugin.getConfig().getBoolean("regions.infinite-effects"));
+        assertFalse(plugin.runsOnDefaults());
+        assertProtectionLoadingAndSavingWork();
     }
 
     @Test

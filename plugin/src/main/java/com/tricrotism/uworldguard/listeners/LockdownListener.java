@@ -126,7 +126,10 @@ public final class LockdownListener implements Listener {
         tell(player);
     }
 
-    private void tell(final @Nullable Player player) {
+    /**
+     * Tells a player that the world is locked. Safe from any thread.
+     */
+    public void tell(final @Nullable Player player) {
         if (player != null) {
             player.sendActionBar(message);
         }
