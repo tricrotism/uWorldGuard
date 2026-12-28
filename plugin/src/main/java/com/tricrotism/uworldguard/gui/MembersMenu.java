@@ -1,5 +1,6 @@
 package com.tricrotism.uworldguard.gui;
 
+import com.tricrotism.uworldguard.domain.DefaultDomain;
 import com.tricrotism.uworldguard.event.RegionMembershipChangeEvent;
 import com.tricrotism.uworldguard.region.EditResult;
 import com.tricrotism.uworldguard.region.ProtectedRegion;
@@ -24,11 +25,13 @@ import xyz.xenondevs.invui.window.Window;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.BiFunction;
 import java.util.function.Consumer;
 
 /**
- * InvUI owner/member editor for a region. Owners and members are listed as heads; clicking one twice
- * removes it. The two add buttons prompt for a name in chat. Domain edits are thread-safe.
+ * InvUI owner/member editor for a region. Players are listed as heads and permission groups as name
+ * tags; clicking one twice removes it. The two add buttons prompt for a player, or a group as
+ * {@code g:name}, in chat. Domain edits are thread-safe.
  */
 @NullMarked
 public final class MembersMenu {
@@ -87,18 +90,28 @@ public final class MembersMenu {
 
     private List<Item> entries() {
         final List<Item> items = new ArrayList<>();
-        for (final UUID uuid : region.getOwners().getPlayers()) {
-            items.add(entry(uuid, true));
-        }
-        for (final UUID uuid : region.getMembers().getPlayers()) {
-            items.add(entry(uuid, false));
-        }
+        addEntries(items, region.getOwners(), true);
+        addEntries(items, region.getMembers(), false);
         return items;
     }
 
-    private Item entry(final UUID uuid, final boolean owner) {
-        return MenuItems.confirm(Material.PLAYER_HEAD,
-            Messages.format("<!i><yellow><name>", Placeholder.unparsed("name", nameOf(uuid))),
+    private void addEntries(final List<Item> items, final DefaultDomain domain, final boolean owner) {
+        for (final String group : domain.getGroups()) {
+            items.add(entry(Material.NAME_TAG, "g:" + group, owner, (editor, clicker) ->
+                editor.setGroupTrusted(region, role(owner), group, false, clicker)));
+        }
+        for (final UUID uuid : domain.getPlayers()) {
+            items.add(entry(Material.PLAYER_HEAD, nameOf(uuid), owner, (editor, clicker) ->
+                editor.removePlayer(region, role(owner), uuid, clicker)));
+        }
+    }
+
+    private Item entry(
+        final Material icon, final String name, final boolean owner,
+        final BiFunction<RegionEditorImpl, Player, EditResult> remove
+    ) {
+        return MenuItems.confirm(icon,
+            Messages.format("<!i><yellow><name>", Placeholder.unparsed("name", name)),
             List.of(
                 Messages.format(owner
                     ? "<!i><gray>Owner <dark_gray>(can build and manage the region)"
@@ -108,9 +121,7 @@ public final class MembersMenu {
                 if (MenuItems.denied(clicker, MenuItems.MEMBERS)) {
                     return;
                 }
-                final EditResult result = new RegionEditorImpl(world, manager)
-                    .removePlayer(region, role(owner), uuid, clicker);
-                if (result == EditResult.NOT_FOUND) {
+                if (remove.apply(new RegionEditorImpl(world, manager), clicker) == EditResult.NOT_FOUND) {
                     clicker.sendMessage(Messages.format("<red>Region <aqua><id></aqua> no longer exists.",
                         Placeholder.unparsed("id", regionId)));
                     return;
@@ -129,8 +140,8 @@ public final class MembersMenu {
                     Messages.format(owner
                         ? "<!i><gray>Owners can build and manage the region"
                         : "<!i><gray>Members can build in the region"),
-                    Messages.format("<!i><dark_gray>Click, then type a player name")))
-            .addClickHandler((item, click) -> promptAdd(click.player(), owner))
+                    Messages.format("<!i><dark_gray>Click, then type a player name or g:group")))
+            .addClickHandler(MenuItems.once((item, click) -> promptAdd(click.player(), owner)))
             .build();
     }
 
@@ -143,10 +154,16 @@ public final class MembersMenu {
             return;
         }
         MenuItems.prompt(player, chatInput,
-            Messages.format(owner ? "<gray>Type the name of the player to add as an owner."
-                : "<gray>Type the name of the player to add as a member."),
+            Messages.format((owner ? "<gray>Type the name of the player to add as an owner"
+                : "<gray>Type the name of the player to add as a member")
+                + ", or <white>g:name</white> for a permission group."),
             null, name -> {
             if (MenuItems.denied(player, MenuItems.MEMBERS)) {
+                return;
+            }
+            final String group = RegionEditorImpl.groupName(name.trim());
+            if (group != null) {
+                addGroup(player, group, owner);
                 return;
             }
             Bukkit.getAsyncScheduler().runNow(plugin, task -> {
@@ -157,23 +174,45 @@ public final class MembersMenu {
                     player.getScheduler().run(plugin, t -> open(player), null);
                     return;
                 }
-                switch (new RegionEditorImpl(world, manager)
-                    .addPlayer(region, role(owner), target.getUniqueId(), player)) {
-                    case NOT_FOUND -> {
-                        player.sendMessage(Messages.format("<red>Region <aqua><id></aqua> no longer exists.",
-                            Placeholder.unparsed("id", regionId)));
-                        return;
-                    }
-                    case APPLIED, UNCHANGED -> player.sendMessage(Messages.format(
-                        "<green>Added <aqua><player></aqua> as <role>.",
-                        Placeholder.unparsed("player", name),
-                        Placeholder.unparsed("role", owner ? "owner" : "member")));
-                    default -> {
-                    }
+                final EditResult result = new RegionEditorImpl(world, manager)
+                    .addPlayer(region, role(owner), target.getUniqueId(), player);
+                if (reportAdded(player, result, name, owner)) {
+                    player.getScheduler().run(plugin, t -> open(player), null);
                 }
-                player.getScheduler().run(plugin, t -> open(player), null);
             });
             }, () -> open(player));
+    }
+
+    private void addGroup(final Player player, final String group, final boolean owner) {
+        if (group.isBlank() || group.indexOf(' ') >= 0) {
+            player.sendMessage(Messages.format("<red>Name one group after <aqua>g:</aqua>, for example <aqua>g:staff</aqua>."));
+            open(player);
+            return;
+        }
+        final EditResult result = new RegionEditorImpl(world, manager)
+            .setGroupTrusted(region, role(owner), group, true, player);
+        if (reportAdded(player, result, "g:" + group, owner)) {
+            open(player);
+        }
+    }
+
+    /**
+     * Tells the player what came of an addition. Returns whether the region is still there to show.
+     */
+    private boolean reportAdded(
+        final Player player, final EditResult result, final String name, final boolean owner
+    ) {
+        if (result == EditResult.NOT_FOUND) {
+            player.sendMessage(Messages.format("<red>Region <aqua><id></aqua> no longer exists.",
+                Placeholder.unparsed("id", regionId)));
+            return false;
+        }
+        if (result == EditResult.APPLIED || result == EditResult.UNCHANGED) {
+            player.sendMessage(Messages.format("<green>Added <aqua><name></aqua> as <role>.",
+                Placeholder.unparsed("name", name),
+                Placeholder.unparsed("role", owner ? "owner" : "member")));
+        }
+        return true;
     }
 
     /**
