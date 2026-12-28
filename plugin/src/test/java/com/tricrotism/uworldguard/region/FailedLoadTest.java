@@ -152,7 +152,13 @@ class FailedLoadTest {
         assertFalse(container.createQuery().getApplicableRegions(world, 5, 60, 5).testState(Flags.PVP));
     }
 
-    private void assertUnlocked() {
+    /**
+     * MockBukkit can come back from waiting for async tasks while the last one still runs.
+     */
+    private void assertUnlocked() throws InterruptedException {
+        for (int i = 0; i < 400 && container.get(world).isLocked(); i++) {
+            Thread.sleep(5);
+        }
         assertFalse(mayBreak(5), "the claim is back");
         assertTrue(mayBreak(-100), "wilderness is wilderness again");
         final RegionManager manager = container.get(world);
