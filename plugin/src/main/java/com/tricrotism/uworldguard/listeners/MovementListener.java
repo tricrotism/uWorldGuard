@@ -1260,8 +1260,7 @@ public final class MovementListener implements Listener {
                 savedFlySpeed.get(uuid), savedAllowFlight.get(uuid));
         }
 
-        collision.set(player, !bypass && toSet.worldUses(Flags.DISABLE_COLLISION)
-            && Boolean.TRUE.equals(toSet.queryValue(Flags.DISABLE_COLLISION, uuid)));
+        collision.set(player, !bypass && disablesCollision(toSet, uuid));
 
         if (toSet.worldUses(Flags.CHAT_PREFIX) || toSet.worldUses(Flags.CHAT_SUFFIX)) {
             chatTags.setPrefix(uuid, toSet.queryValue(Flags.CHAT_PREFIX, uuid));
@@ -1281,6 +1280,11 @@ public final class MovementListener implements Listener {
 
         applyHidePlayers(player, uuid, !bypass && toSet.worldUses(Flags.HIDE_PLAYERS)
             && Boolean.TRUE.equals(toSet.queryValue(Flags.HIDE_PLAYERS, uuid)));
+    }
+
+    private static boolean disablesCollision(final ApplicableRegionSet set, final UUID uuid) {
+        return set.worldUses(Flags.DISABLE_COLLISION)
+            && Boolean.TRUE.equals(set.queryValue(Flags.DISABLE_COLLISION, uuid));
     }
 
     /**
@@ -1329,7 +1333,8 @@ public final class MovementListener implements Listener {
     /**
      * On login, teleports the player out if they log in where the join-location flag is set, and
      * hides the newcomer from anyone currently inside a hide-players region so the late join does not
-     * leak into their view. Both run on the relevant player's own scheduler for Folia safety.
+     * leak into their view. Both run on the relevant player's own scheduler for Folia safety. Collision
+     * goes off at once in a {@code disable-collision} region, without waiting for the first step.
      *
      * <p>With {@code regions.bypass-join-location} on, a player whose bypass was armed at login is not
      * teleported.
@@ -1349,6 +1354,10 @@ public final class MovementListener implements Listener {
                     viewer.getScheduler().run(plugin, task -> viewer.hidePlayer(plugin, joiner), null);
                 }
             }
+        }
+        if (!Bypass.has(joiner) && !EventGate.disabled(joiner.getWorld(), "PlayerMoveEvent")
+            && disablesCollision(query.getApplicableRegions(joiner), joiner.getUniqueId())) {
+            collision.set(joiner, true);
         }
 
         if (bypassJoinLocation && Bypass.has(joiner)) {
