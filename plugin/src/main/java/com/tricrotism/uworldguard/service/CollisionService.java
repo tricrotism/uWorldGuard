@@ -40,12 +40,13 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *
  * <p>A player whose nametag the TAB plugin draws is never put in our team. {@link TabNametags} has TAB
  * change the team it already gave them. Who draws a player can change at any time, so the periodic
- * pass asks again.
+ * pass asks again. {@link #syncUnpushable} tells the server about these players without telling the clients.
  */
 @NullMarked
 public final class CollisionService {
 
     private static final String TEAM_NAME = "uwg_nocollision";
+    private static final String UNPUSHABLE_NAME = "uwg_nopush";
     private static final long RESYNC_TICKS = 40L;
     private static final long REDRAW_TICKS = 20L;
     private static final int TAB_PATIENCE = 3;
@@ -75,6 +76,7 @@ public final class CollisionService {
      */
     private final Set<String> redraws = new LinkedHashSet<>();
     private boolean redrawQueued;
+    private boolean unpushableReady;
     private int tabStarts;
     private final TabNametags tab;
     private volatile boolean reroute;
@@ -178,7 +180,67 @@ public final class CollisionService {
         if (!changes.entered.isEmpty() || !changes.left.isEmpty()) {
             publish(new ArrayList<>(changes.entered), new ArrayList<>(changes.left));
         }
+        syncUnpushable();
         queueRedraw();
+    }
+
+    /**
+     * Keeps the players TAB draws in a team of their own on the main scoreboard, for the server alone.
+     * TAB's teams exist only on the clients, while the server asks its own scoreboard whether a player
+     * pushes and is pushed by mobs, minecarts and boats. {@link PacketHooks#hideTeam} keeps this team
+     * from every client, so it can neither take a nametag nor disconnect anyone, whatever TAB does.
+     *
+     * <p>A player who is in another plugin's team on the main scoreboard stays there. Taking them out
+     * would be sent to the clients.
+     */
+    private void syncUnpushable() {
+        final ScoreboardManager manager = plugin.getServer().getScoreboardManager();
+        if (packetsOnly || manager == null || (drawnByTab.isEmpty() && !unpushableReady)) {
+            return;
+        }
+        final Scoreboard scoreboard = manager.getMainScoreboard();
+        final Team unpushable = unpushable(scoreboard);
+        if (unpushable == null) {
+            return;
+        }
+        final List<String> gone = new ArrayList<>(unpushable.getEntries());
+        gone.removeIf(drawnByTab::containsKey);
+        remove(unpushable, gone);
+        final List<String> missing = new ArrayList<>();
+        for (final String entry : drawnByTab.keySet()) {
+            if (scoreboard.getEntryTeam(entry) == null) {
+                missing.add(entry);
+            }
+        }
+        if (!missing.isEmpty()) {
+            unpushable.addEntries(missing);
+        }
+    }
+
+    /**
+     * Starts with an empty team on first use, as a crash leaves the last session's members in the saved
+     * scoreboard. Null where the server refuses teams or the team could not be kept from the clients.
+     */
+    private @Nullable Team unpushable(final Scoreboard scoreboard) {
+        Team unpushable = scoreboard.getTeam(UNPUSHABLE_NAME);
+        if (unpushableReady && unpushable != null) {
+            return unpushable;
+        }
+        if (!PacketHooks.hideTeam(UNPUSHABLE_NAME)) {
+            return null;
+        }
+        try {
+            if (unpushable != null) {
+                unpushable.unregister();
+            }
+            unpushable = scoreboard.registerNewTeam(UNPUSHABLE_NAME);
+            unpushable.setOption(Team.Option.COLLISION_RULE, Team.OptionStatus.NEVER);
+        } catch (final UnsupportedOperationException e) {
+            refused();
+            return null;
+        }
+        unpushableReady = true;
+        return unpushable;
     }
 
     private boolean idle() {
@@ -372,6 +434,7 @@ public final class CollisionService {
         reroute(changes, true);
         queueRedraw();
         if (inside.isEmpty() && changes.left.isEmpty()) {
+            syncUnpushable();
             return;
         }
         final Team resolved = team();
@@ -383,6 +446,7 @@ public final class CollisionService {
             }
         }
         publish(new ArrayList<>(changes.entered), new ArrayList<>(changes.left));
+        syncUnpushable();
     }
 
     /**
@@ -392,6 +456,9 @@ public final class CollisionService {
      *
      * <p>The packet teams are withdrawn through each viewer's connection, since nothing can be
      * scheduled once the plugin is disabling. TAB gets its players back the same way, on its own thread.
+     *
+     * <p>The hidden team is removed as a whole. A client may still be told of that once nothing hides it,
+     * and ignores the removal of a team it does not know.
      */
     public void shutdown() {
         final ScheduledTask running = resync;
@@ -404,6 +471,13 @@ public final class CollisionService {
         redraws.addAll(inside);
         redraws.forEach(tab::redraw);
         tab.stop();
+        if (unpushableReady) {
+            unpushableReady = false;
+            final Team unpushable = Bukkit.getScoreboardManager().getMainScoreboard().getTeam(UNPUSHABLE_NAME);
+            if (unpushable != null) {
+                unpushable.unregister();
+            }
+        }
         drawnByTab.clear();
         redraws.clear();
         if (PacketHooks.ACTIVE) {
@@ -446,16 +520,22 @@ public final class CollisionService {
             }
             resolved.setOption(Team.Option.COLLISION_RULE, Team.OptionStatus.NEVER);
         } catch (final UnsupportedOperationException e) {
-            // Folia and its forks refuse every change to the main scoreboard
-            packetsOnly = true;
-            plugin.getLogger().warning(PacketHooks.ACTIVE
-                ? "This server does not allow main scoreboard teams, so disable-collision is sent to"
-                    + " clients as packets only."
-                : "This server does not allow main scoreboard teams and PacketEvents is not active, so"
-                    + " disable-collision has no effect.");
+            refused();
             return null;
         }
         team = resolved;
         return resolved;
+    }
+
+    /**
+     * Folia and its forks refuse every change to the main scoreboard.
+     */
+    private void refused() {
+        packetsOnly = true;
+        plugin.getLogger().warning(PacketHooks.ACTIVE
+            ? "This server does not allow main scoreboard teams, so disable-collision is sent to"
+                + " clients as packets only."
+            : "This server does not allow main scoreboard teams and PacketEvents is not active, so"
+                + " disable-collision has no effect.");
     }
 }
