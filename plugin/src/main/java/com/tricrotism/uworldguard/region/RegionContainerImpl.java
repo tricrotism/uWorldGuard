@@ -9,6 +9,7 @@ import org.bukkit.World;
 import org.bukkit.configuration.InvalidConfigurationException;
 import org.bukkit.event.HandlerList;
 import org.bukkit.event.Listener;
+import org.bukkit.plugin.IllegalPluginAccessException;
 import org.bukkit.plugin.Plugin;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
@@ -519,13 +520,15 @@ public final class RegionContainerImpl implements RegionContainer {
                 + " stored regions stay as they are. What to do: " + remedy(lock.name, failure)
                 + " uWorldGuard also tries again by itself, next in " + seconds + " seconds.", failure);
         } catch (final RuntimeException | Error e) {
-            lockedWithoutRetry(lock, e);
+            if (!isRefusedByTheStop(e)) {
+                lockedWithoutRetry(lock, e);
+            }
         }
     }
 
     /**
      * Does nothing when a {@code /uwg reload} has tried and failed since this was planned, as that
-     * planned a later one.
+     * planned a later one, or when the server is stopping.
      */
     private void retry(final Lock lock, final int failures) {
         synchronized (lock) {
@@ -533,7 +536,25 @@ public final class RegionContainerImpl implements RegionContainer {
                 return;
             }
         }
-        startLoad(lock);
+        unlessStopping(() -> startLoad(lock));
+    }
+
+    /**
+     * Runs what plans a task from inside another one. The server refuses tasks once the plugin counts as
+     * disabled, but it cancels the planned ones only after the final saves, so one can still come round.
+     */
+    private void unlessStopping(final Runnable step) {
+        try {
+            step.run();
+        } catch (final IllegalPluginAccessException e) {
+            if (!isRefusedByTheStop(e)) {
+                throw e;
+            }
+        }
+    }
+
+    private boolean isRefusedByTheStop(final Throwable failure) {
+        return failure instanceof IllegalPluginAccessException && !plugin.isEnabled();
     }
 
     private void lockedWithoutRetry(final Lock lock, final Throwable cause) {
@@ -594,7 +615,7 @@ public final class RegionContainerImpl implements RegionContainer {
                     + " comes back, check " + store.location(lock.name) + ". An earlier save of this world that hangs"
                     + " also holds it up, until the server is restarted.");
             }
-            watchLoad(lock, load, RETRY_SECONDS[RETRY_SECONDS.length - 1]);
+            unlessStopping(() -> watchLoad(lock, load, RETRY_SECONDS[RETRY_SECONDS.length - 1]));
         }, seconds, TimeUnit.SECONDS);
     }
 
