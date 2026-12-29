@@ -25,9 +25,8 @@ people who do.
 1. Drop `uWorldGuard-1.2.3.jar` and [PacketEvents](https://modrinth.com/plugin/packetevents) into your `plugins/`
    folder. On 26.4, use PacketEvents 2.15 or newer.
 2. Restart the server. **Not** `/reload`, because this plugin loads at startup.
-3. On first start it downloads the SQLite driver. That's normal and only happens once.
 
-That's it. There's no database to set up.
+That's it. There's no database to set up, and nothing is downloaded.
 
 > **Java 25 is required.** If the server won't start and the log mentions `UnsupportedClassVersionError`,
 > your Java is too old. Nothing else will fix it.
@@ -1127,7 +1126,8 @@ compiles in its own process instead of starting extra ones.
 ```
 
 The project is two modules: `api/` (public, no NMS, published as `uworldguard-api`) and `plugin/`
-(implementation). The SQLite driver is **not** shaded, it is downloaded at boot by `UWorldGuardLoader`.
+(implementation). The SQLite and MySQL drivers are **not** shaded, the server brings both. Don't add a `PluginLoader`
+that downloads anything: when a download fails, the server starts without uWorldGuard and every region is open.
 bStats and InvUI are shaded and relocated out of the way. Commands use a small built-in library
 (`plugin/.../commands/framework`) that registers them through Paper's Brigadier API, so there is no
 command framework to download.

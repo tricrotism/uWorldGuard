@@ -28,7 +28,7 @@ import java.util.logging.Logger;
 /**
  * JDBC-backed store: one row per world holding the same YAML document {@link YamlRegionStore}
  * writes to disk, so the two backends are interchangeable. Disabled by default; intended for
- * SQLite (the driver is loaded at boot) but works with any JDBC URL whose driver is present.
+ * SQLite (the server brings the driver) but works with any JDBC URL whose driver is present.
  *
  * <p>Standard {@code java.sql} only — no compile-time driver dependency. All calls run on the
  * async scheduler, so blocking I/O here never touches a region thread.
