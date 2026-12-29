@@ -2,6 +2,7 @@ package com.tricrotism.uworldguard.region;
 
 import com.tricrotism.uworldguard.InlineAsync;
 import com.tricrotism.uworldguard.storage.RegionStore;
+import com.tricrotism.uworldguard.util.BlockVector3;
 import org.bukkit.World;
 import org.bukkit.plugin.Plugin;
 import org.junit.jupiter.api.AfterEach;
@@ -15,6 +16,7 @@ import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 import java.util.logging.Handler;
 import java.util.logging.LogRecord;
 
@@ -36,10 +38,19 @@ class FinalSaveTest {
         final Set<String> interrupted = ConcurrentHashMap.newKeySet();
 
         final List<String> order = Collections.synchronizedList(new ArrayList<>());
+        final Set<String> waiting = ConcurrentHashMap.newKeySet();
+        final Set<String> held = ConcurrentHashMap.newKeySet();
+        volatile Consumer<RegionManager> stored = _ -> {};
 
         @Override
         public void load(final String worldName, final RegionManager manager) {
             order.add("load " + worldName);
+            stored.accept(manager);
+        }
+
+        @Override
+        public boolean holds(final String worldName, final RegionManager manager) {
+            return held.contains(worldName);
         }
 
         @Override
@@ -50,6 +61,7 @@ class FinalSaveTest {
             }
             final CountDownLatch latch = stuck.get(worldName);
             if (latch != null) {
+                waiting.add(worldName);
                 try {
                     latch.await();
                 } catch (final InterruptedException e) {
@@ -106,6 +118,7 @@ class FinalSaveTest {
         store.failures.put("world", 1);
         store.failures.put("hub", 2);
         store.failures.put("spawn", 3);
+        edited("spawn");
         final long start = System.nanoTime();
         container.saveAllBlocking(0, 30);
         final long millis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
@@ -122,6 +135,7 @@ class FinalSaveTest {
         store.failures.put("spawn", 1);
         container = new RegionContainerImpl(plugin, store, 60_000);
         container.loadAll();
+        edited("spawn");
         final long start = System.nanoTime();
         container.saveAllBlocking(0, 2);
 
@@ -210,6 +224,7 @@ class FinalSaveTest {
     @Test
     void anUnloadSaveThatNeverWorksIsNamedAsLostAtTheStop() throws Exception {
         store.failures.put("spawn", 1000);
+        edited("spawn");
         container.unload(server.getWorld("spawn"));
         untilAsked(3);
         assertFalse(log.stream().anyMatch(line -> line.contains("are lost")), log.toString());
@@ -221,8 +236,87 @@ class FinalSaveTest {
         assertEquals(tries, store.order.size(), "nothing is tried after the stop");
     }
 
+    private RegionManager edited(final String world) {
+        final RegionManager manager = container.get(server.getWorld(world));
+        manager.addRegion(new ProtectedCuboidRegion("claim", BlockVector3.at(0, 0, 0), BlockVector3.at(9, 9, 9)));
+        return manager;
+    }
+
+    private List<String> lost() {
+        return log.stream().filter(line -> line.contains("are lost")).toList();
+    }
+
+    @Test
+    void onlyWorldsSomebodyEditedAreReportedAsLost() throws Exception {
+        for (final String name : List.of("world", "world_nether", "spawn", "hub")) {
+            store.failures.put(name, 1000);
+        }
+        edited("world");
+        final RegionManager emptied = edited("hub");
+        emptied.removeRegion("claim");
+        container.get(server.getWorld("world_nether")).getRegion(GlobalProtectedRegion.ID).getMembers()
+            .addPlayer(new UUID(1, 1));
+        container.saveAll();
+        container.saveAllBlocking(0, 30);
+
+        assertEquals(3, lost().size(), log.toString());
+        assertFalse(lost().toString().contains("spawn"), "nobody has ever edited it");
+        assertEquals(1, log.stream().filter(line -> line.contains("spawn") && line.contains("nothing is lost")).count(), log.toString());
+    }
+
+    @Test
+    void aStoreThatStillHoldsTheRegionsLosesNothing() throws Exception {
+        store.stored = manager -> manager.addRegion(new ProtectedCuboidRegion("claim", BlockVector3.at(0, 0, 0), BlockVector3.at(9, 9, 9)));
+        container = new RegionContainerImpl(plugin, store, 200);
+        container.loadAll();
+        store.failures.put("spawn", 1000);
+        store.failures.put("hub", 1000);
+        store.held.add("spawn");
+        container.saveAllBlocking(0, 30);
+
+        assertEquals(1, lost().size(), log.toString());
+        assertTrue(lost().getFirst().contains("hub"), "it differs from what is stored, or nobody knows");
+    }
+
+    @Test
+    void aStuckWorldNobodyEditedIsNotReportedAsLost() throws Exception {
+        store.stuck.put("world", new CountDownLatch(1));
+        store.stuck.put("hub", new CountDownLatch(1));
+        edited("hub");
+        container.saveAllBlocking(0, 1);
+
+        assertEquals(1, lost().size(), log.toString());
+        assertTrue(lost().getFirst().contains("hub"), lost().getFirst());
+    }
+
+    @Test
+    void aWorldLoadedAgainWhileItsSaveHangsStaysLockedUntilItIsThrough() throws Exception {
+        final CountDownLatch hanging = new CountDownLatch(1);
+        store.stuck.put("spawn", hanging);
+        final World spawn = server.getWorld("spawn");
+        edited("spawn");
+        final Thread save = Thread.ofPlatform().daemon().start(() -> container.unload(spawn));
+        for (int i = 0; i < 1000 && store.waiting.isEmpty(); i++) {
+            Thread.sleep(5);
+        }
+        container.load(spawn);
+        assertTrue(container.get(spawn).isLocked());
+        seconds(15);
+
+        assertTrue(container.get(spawn).isLocked());
+        assertFalse(store.order.subList(4, store.order.size()).contains("load spawn"), "what is stored lacks the last edits");
+        assertTrue(log.stream().anyMatch(line -> line.contains("World 'spawn' is LOCKED") && line.contains("last changes")
+            && line.contains("not saved yet")), log.toString());
+
+        hanging.countDown();
+        save.join(10_000);
+        assertFalse(container.get(spawn).isLocked());
+        assertEquals(List.of("saved spawn", "load spawn"), store.order.subList(4, store.order.size()));
+    }
+
     @Test
     void aStuckWorldEndsAtTheLimitAndOnlyItIsLost() throws Exception {
+        edited("world");
         store.stuck.put("world", new CountDownLatch(1));
         final long start = System.nanoTime();
         container.saveAllBlocking(0, 1);

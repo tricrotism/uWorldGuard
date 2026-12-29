@@ -43,6 +43,14 @@ public interface RegionStore {
     }
 
     /**
+     * Whether the backend is known to hold exactly these regions already, so nothing is lost with a save
+     * that failed. Only asked then, about a world nobody marked as edited.
+     */
+    default boolean holds(final String worldName, final RegionManager manager) throws Exception {
+        return false;
+    }
+
+    /**
      * The index that should answer {@code manager}'s point lookups, or {@code null} to keep its own
      * chunk cache. Asked once per world load, after {@link #load} has filled the manager.
      */

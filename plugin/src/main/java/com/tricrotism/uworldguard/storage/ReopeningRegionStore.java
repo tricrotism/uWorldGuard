@@ -203,6 +203,12 @@ public final class ReopeningRegionStore implements RegionStore {
     }
 
     @Override
+    public boolean holds(final String worldName, final RegionManager manager) throws Exception {
+        final RegionStore current = opened;
+        return current != null && current.holds(worldName, manager);
+    }
+
+    @Override
     public String location(final String worldName) {
         final RegionStore current = opened;
         return current != null ? current.location(worldName) : "the database set under storage.sql";
