@@ -68,7 +68,7 @@ public final class LockNotice implements Listener {
             }
         }
         final List<LockedWorld> news = new ArrayList<>(locked);
-        news.removeAll(told);
+        news.removeIf(world -> told.stream().anyMatch(world::isNoNewsAfter));
         told = locked;
         if (news.isEmpty() && opened.isEmpty()) {
             return;
@@ -106,7 +106,7 @@ public final class LockNotice implements Listener {
     private static void tell(final Player player, final List<LockedWorld> locked) {
         final Map<LockedWorld, List<String>> namesByProblem = new LinkedHashMap<>();
         for (final LockedWorld world : locked) {
-            namesByProblem.computeIfAbsent(new LockedWorld("", world.reason(), world.remedy()), _ -> new ArrayList<>())
+            namesByProblem.computeIfAbsent(new LockedWorld("", world.reason(), world.remedy(), 0), _ -> new ArrayList<>())
                 .add(world.name());
         }
         int lines = 0;

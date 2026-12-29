@@ -65,6 +65,7 @@ public final class RegionContainerImpl implements RegionContainer {
          * Why the world is locked, once there is something to tell the staff.
          */
         @Nullable LockedWorld problem;
+        int asked;
         /**
          * The file as the last load found it.
          */
@@ -89,8 +90,18 @@ public final class RegionContainerImpl implements RegionContainer {
      *
      * @param reason why, on one line
      * @param remedy what to do
+     * @param asked  how many loads an admin asked for have failed so far
      */
-    public record LockedWorld(String name, String reason, String remedy) {}
+    public record LockedWorld(String name, String reason, String remedy, int asked) {
+
+        /**
+         * Whether somebody who was told {@code before} needs no word about this. Another reason alone is
+         * none, since a database driver puts numbers into it that change with every try.
+         */
+        public boolean isNoNewsAfter(final LockedWorld before) {
+            return name.equals(before.name) && remedy.equals(before.remedy) && asked == before.asked;
+        }
+    }
 
     /**
      * Seconds until a failed load is tried again, by how often it has failed. The last one repeats.
@@ -423,6 +434,9 @@ public final class RegionContainerImpl implements RegionContainer {
                 lock.loadAgain = false;
                 waiting = List.copyOf(lock.waiting);
                 lock.waiting.clear();
+                if (failure != null && !waiting.isEmpty()) {
+                    lock.asked++;
+                }
             }
             if (failure != null) {
                 stayLocked(lock, failure);
@@ -574,7 +588,7 @@ public final class RegionContainerImpl implements RegionContainer {
             final String remedy = remedy(lock.name, failure);
             synchronized (lock) {
                 lock.problem = new LockedWorld(lock.name, reason(failure),
-                    store.isDown() ? "The console says what to do." : capitalized(remedy));
+                    store.isDown() ? "The console says what to do." : capitalized(remedy), lock.asked);
             }
             lockWatcher.run();
             if (store.isDown()) {
@@ -747,7 +761,7 @@ public final class RegionContainerImpl implements RegionContainer {
                 lock.announced = true;
                 if (lock.problem == null) {
                     lock.problem = new LockedWorld(lock.name, "its regions take long to load",
-                        "It opens by itself once they are there. If it does not, look into the console.");
+                        "It opens by itself once they are there. If it does not, look into the console.", lock.asked);
                 }
             }
             lockWatcher.run();

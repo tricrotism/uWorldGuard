@@ -95,7 +95,7 @@ class LockNoticeTest {
     }
 
     @Test
-    void staffOnlineAreToldOnceWhenAWorldLocksWhenTheReasonChangesAndWhenItOpens() throws Exception {
+    void staffOnlineAreToldOnceWhenAWorldLocksWhenAReloadFailsAndWhenItOpens() throws Exception {
         boot(new YamlRegionStore(folder.toFile()));
         final PlayerMock admin = staff();
         final PlayerMock guest = server.addPlayer();
@@ -162,6 +162,40 @@ class LockNoticeTest {
 
         final List<String> lines = told(admin);
         assertTrue(lines.size() == 1 && lines.getFirst().contains("Locked: world, world_nether."), lines.toString());
+    }
+
+    /**
+     * Database drivers say how long ago the last answer was.
+     */
+    @Test
+    void aReasonWithChangingNumbersIsToldOnceAndAgainAfterAFailedReload() {
+        final int[] tries = {0};
+        boot(new RegionStore() {
+            @Override
+            public void load(final String worldName, final RegionManager manager) throws Exception {
+                if (!worldName.equals("world")) {
+                    throw new IOException("the last answer was " + ++tries[0] + ",012 milliseconds ago");
+                }
+            }
+
+            @Override
+            public void save(final String worldName, final RegionManager manager) {}
+        });
+        final PlayerMock admin = staff();
+        container.load(server.addSimpleWorld("late"));
+        seconds(3);
+        assertEquals(1, told(admin).size());
+
+        seconds(1200);
+        assertTrue(tries[0] > 5, tries[0] + " tries");
+        assertEquals(List.of(), told(admin));
+
+        container.retryLocked((_, _) -> {});
+        seconds(3);
+        final List<String> lines = told(admin);
+        assertTrue(lines.size() == 1 && lines.getFirst().contains(tries[0] + ",012 milliseconds"), lines.toString());
+        seconds(1200);
+        assertEquals(List.of(), told(admin));
     }
 
     @Test
