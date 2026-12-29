@@ -244,7 +244,7 @@ public final class RegionContainerImpl implements RegionContainer {
     private final Set<String> autosaving = ConcurrentHashMap.newKeySet();
 
     /**
-     * The managers nothing was stored for when they loaded and that were never marked as edited since.
+     * The managers that held nothing when they loaded and that were never marked as edited since.
      * Weak, so none has to be taken out when its world goes.
      */
     private final Set<RegionManager> neverEdited = Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
@@ -1329,12 +1329,19 @@ public final class RegionContainerImpl implements RegionContainer {
      * Stores a world whether or not it is marked as edited. An edited one is always written, any other
      * only if the store finds a difference. The mark comes back when the write fails. A locked manager is
      * refused whatever a caller checked, since writing it would replace the stored regions.
+     *
+     * <p>A world that held nothing when it loaded, was never marked and still holds nothing is not
+     * written, or a server with a new world per match would keep an empty file or row for each. Members
+     * can be added without a mark, which is why its content counts as well.
      */
     private void write(final String name, final RegionManager manager) throws Exception {
         if (manager.isLocked()) {
             return;
         }
         if (!takeEdited(manager)) {
+            if (neverEdited.contains(manager) && holdsNothing(manager)) {
+                return;
+            }
             store.saveIfChanged(name, manager);
             return;
         }

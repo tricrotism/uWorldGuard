@@ -494,6 +494,8 @@ storage:
         url: "jdbc:sqlite:plugins/uWorldGuard/regions.db"
 ```
 
+A world gets its file or row with the first region or setting, so worlds nobody has edited leave nothing behind.
+
 Give each server its own database: two servers sharing one overwrite each other's regions, which is not supported.
 
 If the database can't be opened at startup, every world is locked until it can, as described below. The console says what
