@@ -81,6 +81,11 @@ final class OtherStorageNotice implements RegionStore {
     }
 
     @Override
+    public @Nullable Stamp stamp(final String worldName) {
+        return store.stamp(worldName);
+    }
+
+    @Override
     public void save(final String worldName, final RegionManager manager) throws Exception {
         store.save(worldName, manager);
     }

@@ -544,9 +544,15 @@ WorldEdit's folder before you start the server again.
 
 The console names the world, the reason and what to repair. Players who are refused see `world-locked` from
 `messages.yml`. Nothing is saved for a locked world and its regions can't be edited, so what is stored stays as it is.
-uWorldGuard tries again after 10 seconds and then less and less often, up to every 5 minutes. After a repair,
-`/wg reload` tries at once, and the world unlocks without a restart. A world with no stored regions at all is a new one,
-and is open as usual.
+Staff with `uworldguard.reload` get the reason and the remedy in chat, when a world locks, when they join while one is
+locked, and when it is open again.
+
+uWorldGuard tries again after 10 seconds and then less and less often, up to every 5 minutes. A repaired file that has
+its first and last line opens its world within about 10 seconds. One without them, from an older version, waits for its
+turn and until nobody has written to it for a minute, since a half uploaded one can't be told from a complete one. Once
+your upload is through, `/wg reload` tries at once. No restart is needed. If you delete a damaged file, its world stays
+locked until you put another one there or run `/wg reload`, which then opens it without regions. A world that never had
+stored regions is a new one, and is open as usual.
 
 If uWorldGuard itself fails while starting, every world is locked in the same way until the server is restarted, and the
 console shows the error. `/wg reload` can't undo that.
