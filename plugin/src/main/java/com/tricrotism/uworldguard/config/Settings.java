@@ -5,8 +5,10 @@ import com.tricrotism.uworldguard.util.VerboseLogging;
 import org.bukkit.Material;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.jspecify.annotations.NullMarked;
+import org.jspecify.annotations.Nullable;
 
 import java.util.Locale;
+import java.util.regex.Pattern;
 
 /**
  * Plugin configuration, loaded from {@code config.yml}.
@@ -29,7 +31,14 @@ public final class Settings {
         TASK
     }
 
+    /**
+     * What may be repeated to an admin. A misplaced line can put the address or password of the database here.
+     */
+    private static final Pattern HARMLESS = Pattern.compile("[^:/=@]{1,20}");
+    private static final Pattern YES = Pattern.compile("true|True|TRUE|yes|Yes|YES|on|On|ON");
+
     private String storageType = "yaml";
+    private @Nullable String storageProblem;
     private Material wandItem = Material.WOODEN_AXE;
     private int autoSaveMinutes = 5;
     private int unloadSaveWaitSeconds = 10;
@@ -55,6 +64,7 @@ public final class Settings {
 
     public void load(final FileConfiguration config) {
         storageType = config.getString("storage.type", storageType);
+        storageProblem = storageProblem(config.get("storage.type", null), config.get("storage.sql.enabled", null));
         autoSaveMinutes = config.getInt("storage.auto-save-minutes", autoSaveMinutes);
         unloadSaveWaitSeconds = Math.max(0, config.getInt("storage.unload-save-wait-seconds", unloadSaveWaitSeconds));
         shutdownSaveLimitSeconds = Math.max(0,
@@ -134,6 +144,44 @@ public final class Settings {
      */
     public boolean storageSettingsDisagree() {
         return sqlEnabled != "sql".equalsIgnoreCase(storageType);
+    }
+
+    /**
+     * Why nobody can tell whether the regions are in a database, or {@code null} when it is clear. That is
+     * the case when one of the two storage settings selects SQL and the other holds a word that means
+     * nothing. A setting that is missing or selects YAML is clear.
+     */
+    public @Nullable String storageProblem() {
+        return storageProblem;
+    }
+
+    private static @Nullable String storageProblem(final @Nullable Object type, final @Nullable Object enabled) {
+        if (Boolean.TRUE.equals(enabled) && type != null && !isStorageType(String.valueOf(type))) {
+            return "storage.type is " + quote(type) + ", but has to be yaml or sql";
+        }
+        if ("sql".equalsIgnoreCase(String.valueOf(type)) && enabled != null && !(enabled instanceof Boolean)
+            && !"false".equalsIgnoreCase(String.valueOf(enabled).trim())) {
+            return "storage.sql.enabled is " + quote(enabled) + (YES.matcher(String.valueOf(enabled)).matches()
+                ? " in quotes" : "") + ", but has to be true or false";
+        }
+        return null;
+    }
+
+    private static boolean isStorageType(final String type) {
+        return "sql".equalsIgnoreCase(type) || "yaml".equalsIgnoreCase(type.trim());
+    }
+
+    private static String quote(final Object value) {
+        final String text = value instanceof String || value instanceof Number ? value.toString() : "";
+        return HARMLESS.matcher(text).matches() ? "'" + text + "'" : "not a single word";
+    }
+
+    /**
+     * What {@code storage.type} says when it names no storage, which counts as YAML unless there is a
+     * {@link #storageProblem}, or {@code null} when it names one.
+     */
+    public @Nullable String unknownStorageType() {
+        return isStorageType(storageType) ? null : quote(storageType);
     }
 
     public String storageType() {
