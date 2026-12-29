@@ -179,15 +179,23 @@ public final class RegionContainerImpl implements RegionContainer {
      */
     private static final class FinalSave {
         final String name;
+        final RegionManager manager;
         final StoreCall call;
         Thread thread = Thread.currentThread();
         @Nullable Throwable failure;
 
-        FinalSave(final String name, final StoreCall call) {
+        FinalSave(final String name, final RegionManager manager, final StoreCall call) {
             this.name = name;
+            this.manager = manager;
             this.call = call;
         }
     }
+
+    /**
+     * The managers nothing was stored for when they loaded and that were never marked as edited since.
+     * Weak, so none has to be taken out when its world goes.
+     */
+    private final Set<RegionManager> neverEdited = Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
 
     /**
      * Seconds until a failed unload save is tried again, by how often it has failed. The last one repeats.
@@ -415,6 +423,9 @@ public final class RegionContainerImpl implements RegionContainer {
                 return null;
             }
             withStoreLock(lock.name, () -> store.load(lock.name, manager));
+            if (holdsNothing(manager)) {
+                neverEdited.add(manager);
+            }
             if (manager.getRegion(GlobalProtectedRegion.ID) == null) {
                 manager.addRegion(new GlobalProtectedRegion());
             }
@@ -572,7 +583,12 @@ public final class RegionContainerImpl implements RegionContainer {
                 }
                 lock.announced = true;
             }
-            if (!store.isDown()) {
+            if (unloadSaves.containsKey(lock.name)) {
+                plugin.getLogger().warning("World '" + lock.name + "' is LOCKED: it was unloaded and loaded again, and"
+                    + " the last changes to its regions are not saved yet. " + LOCKED_MEANS + " It unlocks by itself once"
+                    + " they are. If this message comes back, the region storage does not answer, so check "
+                    + store.location(lock.name) + ".");
+            } else if (!store.isDown()) {
                 plugin.getLogger().warning("World '" + lock.name + "' is LOCKED while its regions load, which is"
                     + " taking long. " + LOCKED_MEANS + " It unlocks by itself once they are there. If this message"
                     + " comes back, check " + store.location(lock.name) + ". An earlier save of this world that hangs"
@@ -817,7 +833,7 @@ public final class RegionContainerImpl implements RegionContainer {
     public void saveAll() {
         loaded.forEach((_, world) -> {
             final RegionManager manager = world.manager();
-            if (world.lock() == null && manager.clearDirty()) {
+            if (world.lock() == null && takeEdited(manager)) {
                 saveAsync(world.name(), manager, manager::uwgMarkUnsaved);
             }
         });
@@ -851,11 +867,11 @@ public final class RegionContainerImpl implements RegionContainer {
         }
         final List<FinalSave> open = new ArrayList<>();
         for (final UnloadSave save : unloadSaves.values()) {
-            open.add(new FinalSave(save.name, () -> storeUnloaded(save)));
+            open.add(new FinalSave(save.name, save.manager, () -> storeUnloaded(save)));
         }
         for (final Loaded world : loaded.values()) {
             if (world.lock() == null) {
-                open.add(new FinalSave(world.name(), () -> saveLoaded(world.name(), world.manager())));
+                open.add(new FinalSave(world.name(), world.manager(), () -> saveLoaded(world.name(), world.manager())));
             }
         }
         for (int round = 0; ; round++) {
@@ -874,8 +890,14 @@ public final class RegionContainerImpl implements RegionContainer {
         }
         closed = true;
         for (final FinalSave save : open) {
-            if (save.thread.isAlive()) {
+            final boolean hangs = save.thread.isAlive();
+            if (hangs) {
                 save.thread.interrupt();
+            }
+            if (losesNothing(save, hangs)) {
+                plugin.getLogger().warning("The regions of world " + save.name + " could not be saved, but nobody has"
+                    + " changed them, so nothing is lost.");
+            } else if (hangs) {
                 plugin.getLogger().severe("Gave up saving regions for world " + save.name + ": the final saves did not"
                     + " finish within " + limitSeconds + " seconds (storage.shutdown-save-limit-seconds)."
                     + " Changes made there since its last successful save are lost.");
@@ -884,6 +906,51 @@ public final class RegionContainerImpl implements RegionContainer {
                     + ". Changes made there since its last successful save are lost.", save.failure);
             }
         }
+    }
+
+    /**
+     * Whether a world whose final save did not go through is stored as it is all the same, or has never
+     * had anything to store. False when nobody can tell.
+     *
+     * @param hangs whether the save has not ended, so the store may not answer either
+     */
+    private boolean losesNothing(final FinalSave save, final boolean hangs) {
+        final RegionManager manager = save.manager;
+        if (takeEdited(manager)) {
+            return false;
+        }
+        if (neverEdited.contains(manager) && holdsNothing(manager)) {
+            return true;
+        }
+        try {
+            return !hangs && store.holds(save.name, manager);
+        } catch (final Exception | Error _) {
+            return false;
+        }
+    }
+
+    /**
+     * Whether the world was marked as edited since the last call, for the save that takes care of it.
+     */
+    private boolean takeEdited(final RegionManager manager) {
+        final boolean edited = manager.clearDirty();
+        if (edited) {
+            neverEdited.remove(manager);
+        }
+        return edited;
+    }
+
+    /**
+     * Whether there is nothing in it but a global region without any setting, as in a new world.
+     */
+    public static boolean holdsNothing(final RegionManager manager) {
+        for (final ProtectedRegion region : manager.getRegions()) {
+            if (region.getType() != RegionType.GLOBAL || !region.getFlags().isEmpty() || !region.getUnresolvedFlags().isEmpty()
+                || region.getOwners().size() > 0 || region.getMembers().size() > 0) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**
@@ -958,7 +1025,7 @@ public final class RegionContainerImpl implements RegionContainer {
         if (manager.isLocked()) {
             return;
         }
-        if (!manager.clearDirty()) {
+        if (!takeEdited(manager)) {
             store.saveIfChanged(name, manager);
             return;
         }

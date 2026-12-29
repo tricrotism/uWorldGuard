@@ -3,8 +3,10 @@ package com.tricrotism.uworldguard.storage;
 import com.sun.management.ThreadMXBean;
 import com.tricrotism.uworldguard.flags.Flags;
 import com.tricrotism.uworldguard.flags.State;
+import com.tricrotism.uworldguard.region.ProtectedCuboidRegion;
 import com.tricrotism.uworldguard.region.ProtectedRegion;
 import com.tricrotism.uworldguard.region.RegionManager;
+import com.tricrotism.uworldguard.util.BlockVector3;
 import org.bukkit.configuration.InvalidConfigurationException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -361,6 +363,23 @@ class YamlRegionStoreTest {
      * A file from before there was a last line gives no sign that something is missing when it stops
      * where a region or one of its flags ends, and SnakeYAML also reads a region that stops halfway.
      */
+    @Test
+    void aFileIsKnownToHoldTheRegionsUntilOneChanges(@TempDir final Path folder) throws Exception {
+        final YamlRegionStore store = new YamlRegionStore(folder.toFile());
+        final RegionManager manager = new RegionManager();
+        for (int i = 0; i < 50; i++) {
+            final ProtectedRegion claim = new ProtectedCuboidRegion("claim-" + i, BlockVector3.at(i, 0, 0), BlockVector3.at(i + 9, 9, 9));
+            claim.setFlag(Flags.PVP, State.DENY);
+            manager.addRegion(claim);
+        }
+        store.save("world", manager);
+        assertTrue(store.holds("world", manager));
+
+        manager.getRegion("claim-7").getMembers().addPlayer(new UUID(1, 1));
+        assertFalse(store.holds("world", manager), "an edit that marks nothing");
+        assertFalse(store.holds("elsewhere", manager));
+    }
+
     @Test
     void anOlderFileThatLostItsEndIsReadFastOnlyWhereSomethingEnded(@TempDir final Path folder) throws Exception {
         final YamlRegionStore store = new YamlRegionStore(folder.toFile());
