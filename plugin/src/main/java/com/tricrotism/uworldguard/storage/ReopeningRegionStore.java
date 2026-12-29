@@ -215,6 +215,12 @@ public final class ReopeningRegionStore implements RegionStore {
     }
 
     @Override
+    public @Nullable Stamp stamp(final String worldName) {
+        final RegionStore current = opened;
+        return current == null ? null : current.stamp(worldName);
+    }
+
+    @Override
     public boolean isDown() {
         return opened == null;
     }

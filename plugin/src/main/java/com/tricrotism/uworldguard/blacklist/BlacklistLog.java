@@ -38,6 +38,10 @@ import java.util.logging.Level;
     private final Object writeLock = new Object();
     private volatile boolean console = true;
     private volatile boolean file = true;
+    /**
+     * No line is kept for the file then, since nothing would take it out before the server stops.
+     */
+    private volatile boolean startFailed;
     private @Nullable ScheduledTask flushTask;
 
     BlacklistLog(final Plugin plugin) {
@@ -54,15 +58,17 @@ import java.util.logging.Level;
         if (console) {
             plugin.getLogger().info("[Blacklist] [" + world + "] " + text);
         }
-        if (file) {
+        if (file && !startFailed) {
             pending.add(new Line(System.currentTimeMillis(), "[" + world + "] " + text));
         }
     }
 
     synchronized void start() {
         if (flushTask == null) {
+            startFailed = true;
             flushTask = plugin.getServer().getAsyncScheduler().runAtFixedRate(plugin,
                 task -> flush(), FLUSH_SECONDS, FLUSH_SECONDS, TimeUnit.SECONDS);
+            startFailed = false;
         }
     }
 

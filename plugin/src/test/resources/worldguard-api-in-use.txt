@@ -1,0 +1,452 @@
+# What current releases of 245 public plugins use of WorldGuard 7.0.14, read out of their jars on 2026-12-29.
+# class <class> | method [static] <class> <name> <descriptor> | field [static] <class> <name> <descriptor>
+# <class> is the one the plugin names, so a member may be inherited. Left out: what only wgextender,
+# worldguard-translator and the import of blokclaims use, which this layer does not have.
+class com/sk89q/worldguard/LocalPlayer
+class com/sk89q/worldguard/WorldGuard
+class com/sk89q/worldguard/bukkit/BukkitPlayer
+class com/sk89q/worldguard/bukkit/BukkitUtil
+class com/sk89q/worldguard/bukkit/BukkitWorldConfiguration
+class com/sk89q/worldguard/bukkit/ProtectionQuery
+class com/sk89q/worldguard/bukkit/WorldGuardPlugin
+class com/sk89q/worldguard/bukkit/cause/Cause
+class com/sk89q/worldguard/bukkit/event/DelegateEvent
+class com/sk89q/worldguard/bukkit/event/block/BreakBlockEvent
+class com/sk89q/worldguard/bukkit/event/block/PlaceBlockEvent
+class com/sk89q/worldguard/bukkit/event/block/UseBlockEvent
+class com/sk89q/worldguard/bukkit/event/entity/DamageEntityEvent
+class com/sk89q/worldguard/bukkit/event/entity/UseEntityEvent
+class com/sk89q/worldguard/bukkit/protection/events/DisallowedPVPEvent
+class com/sk89q/worldguard/bukkit/util/Entities
+class com/sk89q/worldguard/bukkit/util/Events
+class com/sk89q/worldguard/bukkit/util/InteropUtils
+class com/sk89q/worldguard/chest/ChestProtection
+class com/sk89q/worldguard/config/ConfigurationManager
+class com/sk89q/worldguard/config/WorldConfiguration
+class com/sk89q/worldguard/domains/Association
+class com/sk89q/worldguard/domains/DefaultDomain
+class com/sk89q/worldguard/internal/permission/RegionPermissionModel
+class com/sk89q/worldguard/internal/platform/StringMatcher
+class com/sk89q/worldguard/internal/platform/WorldGuardPlatform
+class com/sk89q/worldguard/protection/ApplicableRegionSet
+class com/sk89q/worldguard/protection/FlagValueCalculator
+class com/sk89q/worldguard/protection/RegionResultSet
+class com/sk89q/worldguard/protection/association/Associables
+class com/sk89q/worldguard/protection/association/DelayedRegionOverlapAssociation
+class com/sk89q/worldguard/protection/association/RegionAssociable
+class com/sk89q/worldguard/protection/flags/BooleanFlag
+class com/sk89q/worldguard/protection/flags/DoubleFlag
+class com/sk89q/worldguard/protection/flags/EnumFlag
+class com/sk89q/worldguard/protection/flags/Flag
+class com/sk89q/worldguard/protection/flags/FlagContext
+class com/sk89q/worldguard/protection/flags/FlagContext$FlagContextBuilder
+class com/sk89q/worldguard/protection/flags/Flags
+class com/sk89q/worldguard/protection/flags/IntegerFlag
+class com/sk89q/worldguard/protection/flags/InvalidFlagFormat
+class com/sk89q/worldguard/protection/flags/LocationFlag
+class com/sk89q/worldguard/protection/flags/RegionGroup
+class com/sk89q/worldguard/protection/flags/RegionGroupFlag
+class com/sk89q/worldguard/protection/flags/RegistryFlag
+class com/sk89q/worldguard/protection/flags/SetFlag
+class com/sk89q/worldguard/protection/flags/StateFlag
+class com/sk89q/worldguard/protection/flags/StateFlag$State
+class com/sk89q/worldguard/protection/flags/StringFlag
+class com/sk89q/worldguard/protection/flags/VectorFlag
+class com/sk89q/worldguard/protection/flags/registry/FlagConflictException
+class com/sk89q/worldguard/protection/flags/registry/FlagRegistry
+class com/sk89q/worldguard/protection/managers/RegionManager
+class com/sk89q/worldguard/protection/managers/RemovalStrategy
+class com/sk89q/worldguard/protection/managers/storage/StorageException
+class com/sk89q/worldguard/protection/regions/GlobalProtectedRegion
+class com/sk89q/worldguard/protection/regions/ProtectedCuboidRegion
+class com/sk89q/worldguard/protection/regions/ProtectedPolygonalRegion
+class com/sk89q/worldguard/protection/regions/ProtectedRegion
+class com/sk89q/worldguard/protection/regions/ProtectedRegion$CircularInheritanceException
+class com/sk89q/worldguard/protection/regions/RegionContainer
+class com/sk89q/worldguard/protection/regions/RegionQuery
+class com/sk89q/worldguard/protection/regions/RegionQuery$QueryOption
+class com/sk89q/worldguard/protection/regions/RegionType
+class com/sk89q/worldguard/protection/util/DomainInputResolver
+class com/sk89q/worldguard/protection/util/DomainInputResolver$UserLocatorPolicy
+class com/sk89q/worldguard/protection/util/WorldEditRegionConverter
+class com/sk89q/worldguard/session/MoveType
+class com/sk89q/worldguard/session/Session
+class com/sk89q/worldguard/session/SessionManager
+class com/sk89q/worldguard/session/handler/ExitFlag
+class com/sk89q/worldguard/session/handler/ExitFlag$Factory
+class com/sk89q/worldguard/session/handler/FlagValueChangeHandler
+class com/sk89q/worldguard/session/handler/GodMode
+class com/sk89q/worldguard/session/handler/Handler
+class com/sk89q/worldguard/session/handler/Handler$Factory
+field com/sk89q/worldguard/bukkit/BukkitWorldConfiguration claimOnlyInsideExistingRegions Z
+field com/sk89q/worldguard/bukkit/BukkitWorldConfiguration maxClaimVolume I
+field com/sk89q/worldguard/bukkit/BukkitWorldConfiguration setParentOnClaim Ljava/lang/String;
+field com/sk89q/worldguard/bukkit/BukkitWorldConfiguration signChestProtection Z
+field com/sk89q/worldguard/bukkit/BukkitWorldConfiguration useMaxPriorityAssociation Z
+field com/sk89q/worldguard/bukkit/BukkitWorldConfiguration usePaperEntityOrigin Z
+field com/sk89q/worldguard/bukkit/BukkitWorldConfiguration useRegions Z
+field com/sk89q/worldguard/config/WorldConfiguration blockPluginSpawning Z
+field com/sk89q/worldguard/config/WorldConfiguration fakePlayerBuildOverride Z
+field com/sk89q/worldguard/config/WorldConfiguration useRegions Z
+field static com/sk89q/worldguard/domains/Association NON_MEMBER Lcom/sk89q/worldguard/domains/Association;
+field static com/sk89q/worldguard/protection/flags/Flags BLOCK_BREAK Lcom/sk89q/worldguard/protection/flags/StateFlag;
+field static com/sk89q/worldguard/protection/flags/Flags BLOCK_PLACE Lcom/sk89q/worldguard/protection/flags/StateFlag;
+field static com/sk89q/worldguard/protection/flags/Flags BUILD Lcom/sk89q/worldguard/protection/flags/StateFlag;
+field static com/sk89q/worldguard/protection/flags/Flags CHEST_ACCESS Lcom/sk89q/worldguard/protection/flags/StateFlag;
+field static com/sk89q/worldguard/protection/flags/Flags CHORUS_TELEPORT Lcom/sk89q/worldguard/protection/flags/StateFlag;
+field static com/sk89q/worldguard/protection/flags/Flags CREEPER_EXPLOSION Lcom/sk89q/worldguard/protection/flags/StateFlag;
+field static com/sk89q/worldguard/protection/flags/Flags DAMAGE_ANIMALS Lcom/sk89q/worldguard/protection/flags/StateFlag;
+field static com/sk89q/worldguard/protection/flags/Flags DENY_MESSAGE Lcom/sk89q/worldguard/protection/flags/StringFlag;
+field static com/sk89q/worldguard/protection/flags/Flags DENY_SPAWN Lcom/sk89q/worldguard/protection/flags/SetFlag;
+field static com/sk89q/worldguard/protection/flags/Flags DESTROY_VEHICLE Lcom/sk89q/worldguard/protection/flags/StateFlag;
+field static com/sk89q/worldguard/protection/flags/Flags ENDERPEARL Lcom/sk89q/worldguard/protection/flags/StateFlag;
+field static com/sk89q/worldguard/protection/flags/Flags ENDER_BUILD Lcom/sk89q/worldguard/protection/flags/StateFlag;
+field static com/sk89q/worldguard/protection/flags/Flags ENTITY_ITEM_FRAME_DESTROY Lcom/sk89q/worldguard/protection/flags/StateFlag;
+field static com/sk89q/worldguard/protection/flags/Flags ENTITY_PAINTING_DESTROY Lcom/sk89q/worldguard/protection/flags/StateFlag;
+field static com/sk89q/worldguard/protection/flags/Flags ENTRY Lcom/sk89q/worldguard/protection/flags/StateFlag;
+field static com/sk89q/worldguard/protection/flags/Flags ENTRY_DENY_MESSAGE Lcom/sk89q/worldguard/protection/flags/StringFlag;
+field static com/sk89q/worldguard/protection/flags/Flags EXIT Lcom/sk89q/worldguard/protection/flags/StateFlag;
+field static com/sk89q/worldguard/protection/flags/Flags EXIT_DENY_MESSAGE Lcom/sk89q/worldguard/protection/flags/StringFlag;
+field static com/sk89q/worldguard/protection/flags/Flags EXIT_VIA_TELEPORT Lcom/sk89q/worldguard/protection/flags/StateFlag;
+field static com/sk89q/worldguard/protection/flags/Flags FAREWELL_MESSAGE Lcom/sk89q/worldguard/protection/flags/StringFlag;
+field static com/sk89q/worldguard/protection/flags/Flags FIREWORK_DAMAGE Lcom/sk89q/worldguard/protection/flags/StateFlag;
+field static com/sk89q/worldguard/protection/flags/Flags FIRE_SPREAD Lcom/sk89q/worldguard/protection/flags/StateFlag;
+field static com/sk89q/worldguard/protection/flags/Flags GHAST_FIREBALL Lcom/sk89q/worldguard/protection/flags/StateFlag;
+field static com/sk89q/worldguard/protection/flags/Flags GREET_MESSAGE Lcom/sk89q/worldguard/protection/flags/StringFlag;
+field static com/sk89q/worldguard/protection/flags/Flags GREET_TITLE Lcom/sk89q/worldguard/protection/flags/StringFlag;
+field static com/sk89q/worldguard/protection/flags/Flags INTERACT Lcom/sk89q/worldguard/protection/flags/StateFlag;
+field static com/sk89q/worldguard/protection/flags/Flags INVINCIBILITY Lcom/sk89q/worldguard/protection/flags/StateFlag;
+field static com/sk89q/worldguard/protection/flags/Flags ITEM_DROP Lcom/sk89q/worldguard/protection/flags/StateFlag;
+field static com/sk89q/worldguard/protection/flags/Flags ITEM_FRAME_ROTATE Lcom/sk89q/worldguard/protection/flags/StateFlag;
+field static com/sk89q/worldguard/protection/flags/Flags ITEM_PICKUP Lcom/sk89q/worldguard/protection/flags/StateFlag;
+field static com/sk89q/worldguard/protection/flags/Flags LAVA_FIRE Lcom/sk89q/worldguard/protection/flags/StateFlag;
+field static com/sk89q/worldguard/protection/flags/Flags LAVA_FLOW Lcom/sk89q/worldguard/protection/flags/StateFlag;
+field static com/sk89q/worldguard/protection/flags/Flags LEAF_DECAY Lcom/sk89q/worldguard/protection/flags/StateFlag;
+field static com/sk89q/worldguard/protection/flags/Flags LIGHTER Lcom/sk89q/worldguard/protection/flags/StateFlag;
+field static com/sk89q/worldguard/protection/flags/Flags LIGHTNING Lcom/sk89q/worldguard/protection/flags/StateFlag;
+field static com/sk89q/worldguard/protection/flags/Flags MOB_DAMAGE Lcom/sk89q/worldguard/protection/flags/StateFlag;
+field static com/sk89q/worldguard/protection/flags/Flags MOB_SPAWNING Lcom/sk89q/worldguard/protection/flags/StateFlag;
+field static com/sk89q/worldguard/protection/flags/Flags OTHER_EXPLOSION Lcom/sk89q/worldguard/protection/flags/StateFlag;
+field static com/sk89q/worldguard/protection/flags/Flags PASSTHROUGH Lcom/sk89q/worldguard/protection/flags/StateFlag;
+field static com/sk89q/worldguard/protection/flags/Flags PISTONS Lcom/sk89q/worldguard/protection/flags/StateFlag;
+field static com/sk89q/worldguard/protection/flags/Flags PLACE_VEHICLE Lcom/sk89q/worldguard/protection/flags/StateFlag;
+field static com/sk89q/worldguard/protection/flags/Flags POTION_SPLASH Lcom/sk89q/worldguard/protection/flags/StateFlag;
+field static com/sk89q/worldguard/protection/flags/Flags PVP Lcom/sk89q/worldguard/protection/flags/StateFlag;
+field static com/sk89q/worldguard/protection/flags/Flags RIDE Lcom/sk89q/worldguard/protection/flags/StateFlag;
+field static com/sk89q/worldguard/protection/flags/Flags TELE_LOC Lcom/sk89q/worldguard/protection/flags/LocationFlag;
+field static com/sk89q/worldguard/protection/flags/Flags TNT Lcom/sk89q/worldguard/protection/flags/StateFlag;
+field static com/sk89q/worldguard/protection/flags/Flags TRAMPLE_BLOCKS Lcom/sk89q/worldguard/protection/flags/StateFlag;
+field static com/sk89q/worldguard/protection/flags/Flags USE Lcom/sk89q/worldguard/protection/flags/StateFlag;
+field static com/sk89q/worldguard/protection/flags/Flags USE_ANVIL Lcom/sk89q/worldguard/protection/flags/StateFlag;
+field static com/sk89q/worldguard/protection/flags/Flags WATER_FLOW Lcom/sk89q/worldguard/protection/flags/StateFlag;
+field static com/sk89q/worldguard/protection/flags/Flags WITHER_DAMAGE Lcom/sk89q/worldguard/protection/flags/StateFlag;
+field static com/sk89q/worldguard/protection/flags/RegionGroup ALL Lcom/sk89q/worldguard/protection/flags/RegionGroup;
+field static com/sk89q/worldguard/protection/flags/RegionGroup MEMBERS Lcom/sk89q/worldguard/protection/flags/RegionGroup;
+field static com/sk89q/worldguard/protection/flags/RegionGroup NON_MEMBERS Lcom/sk89q/worldguard/protection/flags/RegionGroup;
+field static com/sk89q/worldguard/protection/flags/RegionGroup NON_OWNERS Lcom/sk89q/worldguard/protection/flags/RegionGroup;
+field static com/sk89q/worldguard/protection/flags/RegionGroup OWNERS Lcom/sk89q/worldguard/protection/flags/RegionGroup;
+field static com/sk89q/worldguard/protection/flags/StateFlag$State ALLOW Lcom/sk89q/worldguard/protection/flags/StateFlag$State;
+field static com/sk89q/worldguard/protection/flags/StateFlag$State DENY Lcom/sk89q/worldguard/protection/flags/StateFlag$State;
+field static com/sk89q/worldguard/protection/managers/RemovalStrategy UNSET_PARENT_IN_CHILDREN Lcom/sk89q/worldguard/protection/managers/RemovalStrategy;
+field static com/sk89q/worldguard/protection/regions/RegionQuery$QueryOption COMPUTE_PARENTS Lcom/sk89q/worldguard/protection/regions/RegionQuery$QueryOption;
+field static com/sk89q/worldguard/protection/regions/RegionType CUBOID Lcom/sk89q/worldguard/protection/regions/RegionType;
+field static com/sk89q/worldguard/protection/regions/RegionType POLYGON Lcom/sk89q/worldguard/protection/regions/RegionType;
+field static com/sk89q/worldguard/protection/util/DomainInputResolver$UserLocatorPolicy UUID_ONLY Lcom/sk89q/worldguard/protection/util/DomainInputResolver$UserLocatorPolicy;
+field static com/sk89q/worldguard/session/handler/ExitFlag FACTORY Lcom/sk89q/worldguard/session/handler/ExitFlag$Factory;
+method com/sk89q/worldguard/LocalPlayer getLocation ()Lcom/sk89q/worldedit/util/Location;
+method com/sk89q/worldguard/LocalPlayer getName ()Ljava/lang/String;
+method com/sk89q/worldguard/LocalPlayer getUniqueId ()Ljava/util/UUID;
+method com/sk89q/worldguard/LocalPlayer getWorld ()Lcom/sk89q/worldedit/world/World;
+method com/sk89q/worldguard/LocalPlayer hasPermission (Ljava/lang/String;)Z
+method com/sk89q/worldguard/LocalPlayer printRaw (Ljava/lang/String;)V
+method com/sk89q/worldguard/LocalPlayer setLocation (Lcom/sk89q/worldedit/util/Location;)Z
+method com/sk89q/worldguard/WorldGuard getFlagRegistry ()Lcom/sk89q/worldguard/protection/flags/registry/FlagRegistry;
+method com/sk89q/worldguard/WorldGuard getPlatform ()Lcom/sk89q/worldguard/internal/platform/WorldGuardPlatform;
+method com/sk89q/worldguard/WorldGuard getProfileCache ()Lcom/sk89q/worldguard/util/profile/cache/ProfileCache;
+method com/sk89q/worldguard/bukkit/BukkitPlayer <init> (Lcom/sk89q/worldguard/bukkit/WorldGuardPlugin;Lorg/bukkit/entity/Player;)V
+method com/sk89q/worldguard/bukkit/BukkitPlayer getPlayer ()Lorg/bukkit/entity/Player;
+method com/sk89q/worldguard/bukkit/BukkitWorldConfiguration getChestProtection ()Lcom/sk89q/worldguard/chest/ChestProtection;
+method com/sk89q/worldguard/bukkit/BukkitWorldConfiguration getMaxRegionCount (Lcom/sk89q/worldguard/LocalPlayer;)I
+method com/sk89q/worldguard/bukkit/ProtectionQuery testBlockPlace (Ljava/lang/Object;Lorg/bukkit/Location;Lorg/bukkit/Material;)Z
+method com/sk89q/worldguard/bukkit/ProtectionQuery testEntityPlace (Ljava/lang/Object;Lorg/bukkit/Location;Lorg/bukkit/entity/EntityType;)Z
+method com/sk89q/worldguard/bukkit/WorldGuardPlugin createProtectionQuery ()Lcom/sk89q/worldguard/bukkit/ProtectionQuery;
+method com/sk89q/worldguard/bukkit/WorldGuardPlugin getDataFolder ()Ljava/io/File;
+method com/sk89q/worldguard/bukkit/WorldGuardPlugin getDescription ()Lorg/bukkit/plugin/PluginDescriptionFile;
+method com/sk89q/worldguard/bukkit/WorldGuardPlugin getWorldEdit ()Lcom/sk89q/worldedit/bukkit/WorldEditPlugin;
+method com/sk89q/worldguard/bukkit/WorldGuardPlugin isEnabled ()Z
+method com/sk89q/worldguard/bukkit/WorldGuardPlugin wrapCommandSender (Lorg/bukkit/command/CommandSender;)Lcom/sk89q/worldedit/extension/platform/Actor;
+method com/sk89q/worldguard/bukkit/WorldGuardPlugin wrapOfflinePlayer (Lorg/bukkit/OfflinePlayer;)Lcom/sk89q/worldguard/LocalPlayer;
+method com/sk89q/worldguard/bukkit/WorldGuardPlugin wrapPlayer (Lorg/bukkit/entity/Player;)Lcom/sk89q/worldguard/LocalPlayer;
+method com/sk89q/worldguard/bukkit/WorldGuardPlugin wrapPlayer (Lorg/bukkit/entity/Player;Z)Lcom/sk89q/worldguard/LocalPlayer;
+method com/sk89q/worldguard/bukkit/cause/Cause getFirstPlayer ()Lorg/bukkit/entity/Player;
+method com/sk89q/worldguard/bukkit/cause/Cause getRootCause ()Ljava/lang/Object;
+method com/sk89q/worldguard/bukkit/cause/Cause isIndirect ()Z
+method com/sk89q/worldguard/bukkit/cause/Cause isKnown ()Z
+method com/sk89q/worldguard/bukkit/event/DelegateEvent getRelevantFlags ()Ljava/util/List;
+method com/sk89q/worldguard/bukkit/event/DelegateEvent isSilent ()Z
+method com/sk89q/worldguard/bukkit/event/block/BreakBlockEvent getBlocks ()Ljava/util/List;
+method com/sk89q/worldguard/bukkit/event/block/BreakBlockEvent getCause ()Lcom/sk89q/worldguard/bukkit/cause/Cause;
+method com/sk89q/worldguard/bukkit/event/block/BreakBlockEvent getEffectiveMaterial ()Lorg/bukkit/Material;
+method com/sk89q/worldguard/bukkit/event/block/BreakBlockEvent getOriginalEvent ()Lorg/bukkit/event/Event;
+method com/sk89q/worldguard/bukkit/event/block/BreakBlockEvent getResult ()Lorg/bukkit/event/Event$Result;
+method com/sk89q/worldguard/bukkit/event/block/BreakBlockEvent setAllowed (Z)Lcom/sk89q/worldguard/bukkit/event/DelegateEvent;
+method com/sk89q/worldguard/bukkit/event/block/BreakBlockEvent setResult (Lorg/bukkit/event/Event$Result;)V
+method com/sk89q/worldguard/bukkit/event/block/BreakBlockEvent setSilent (Z)Lcom/sk89q/worldguard/bukkit/event/DelegateEvent;
+method com/sk89q/worldguard/bukkit/event/block/PlaceBlockEvent getBlocks ()Ljava/util/List;
+method com/sk89q/worldguard/bukkit/event/block/PlaceBlockEvent getCause ()Lcom/sk89q/worldguard/bukkit/cause/Cause;
+method com/sk89q/worldguard/bukkit/event/block/PlaceBlockEvent getEffectiveMaterial ()Lorg/bukkit/Material;
+method com/sk89q/worldguard/bukkit/event/block/PlaceBlockEvent getOriginalEvent ()Lorg/bukkit/event/Event;
+method com/sk89q/worldguard/bukkit/event/block/PlaceBlockEvent getResult ()Lorg/bukkit/event/Event$Result;
+method com/sk89q/worldguard/bukkit/event/block/PlaceBlockEvent getWorld ()Lorg/bukkit/World;
+method com/sk89q/worldguard/bukkit/event/block/PlaceBlockEvent setResult (Lorg/bukkit/event/Event$Result;)V
+method com/sk89q/worldguard/bukkit/event/block/UseBlockEvent getBlocks ()Ljava/util/List;
+method com/sk89q/worldguard/bukkit/event/block/UseBlockEvent getCause ()Lcom/sk89q/worldguard/bukkit/cause/Cause;
+method com/sk89q/worldguard/bukkit/event/block/UseBlockEvent getEffectiveMaterial ()Lorg/bukkit/Material;
+method com/sk89q/worldguard/bukkit/event/block/UseBlockEvent getOriginalEvent ()Lorg/bukkit/event/Event;
+method com/sk89q/worldguard/bukkit/event/block/UseBlockEvent getWorld ()Lorg/bukkit/World;
+method com/sk89q/worldguard/bukkit/event/block/UseBlockEvent setResult (Lorg/bukkit/event/Event$Result;)V
+method com/sk89q/worldguard/bukkit/event/entity/DamageEntityEvent getCause ()Lcom/sk89q/worldguard/bukkit/cause/Cause;
+method com/sk89q/worldguard/bukkit/event/entity/DamageEntityEvent getEntity ()Lorg/bukkit/entity/Entity;
+method com/sk89q/worldguard/bukkit/event/entity/DamageEntityEvent getOriginalEvent ()Lorg/bukkit/event/Event;
+method com/sk89q/worldguard/bukkit/event/entity/DamageEntityEvent getRelevantFlags ()Ljava/util/List;
+method com/sk89q/worldguard/bukkit/event/entity/DamageEntityEvent getResult ()Lorg/bukkit/event/Event$Result;
+method com/sk89q/worldguard/bukkit/event/entity/DamageEntityEvent getTarget ()Lorg/bukkit/Location;
+method com/sk89q/worldguard/bukkit/event/entity/DamageEntityEvent getWorld ()Lorg/bukkit/World;
+method com/sk89q/worldguard/bukkit/event/entity/DamageEntityEvent isSilent ()Z
+method com/sk89q/worldguard/bukkit/event/entity/DamageEntityEvent setAllowed (Z)Lcom/sk89q/worldguard/bukkit/event/DelegateEvent;
+method com/sk89q/worldguard/bukkit/event/entity/DamageEntityEvent setCancelled (Z)V
+method com/sk89q/worldguard/bukkit/event/entity/DamageEntityEvent setResult (Lorg/bukkit/event/Event$Result;)V
+method com/sk89q/worldguard/bukkit/event/entity/UseEntityEvent getCause ()Lcom/sk89q/worldguard/bukkit/cause/Cause;
+method com/sk89q/worldguard/bukkit/event/entity/UseEntityEvent getEntity ()Lorg/bukkit/entity/Entity;
+method com/sk89q/worldguard/bukkit/event/entity/UseEntityEvent getOriginalEvent ()Lorg/bukkit/event/Event;
+method com/sk89q/worldguard/bukkit/event/entity/UseEntityEvent getTarget ()Lorg/bukkit/Location;
+method com/sk89q/worldguard/bukkit/event/entity/UseEntityEvent setResult (Lorg/bukkit/event/Event$Result;)V
+method com/sk89q/worldguard/bukkit/protection/events/DisallowedPVPEvent <init> (Lorg/bukkit/entity/Player;Lorg/bukkit/entity/Player;Lorg/bukkit/event/Event;)V
+method com/sk89q/worldguard/bukkit/protection/events/DisallowedPVPEvent getAttacker ()Lorg/bukkit/entity/Player;
+method com/sk89q/worldguard/bukkit/protection/events/DisallowedPVPEvent getCause ()Lorg/bukkit/event/Event;
+method com/sk89q/worldguard/bukkit/protection/events/DisallowedPVPEvent getDefender ()Lorg/bukkit/entity/Player;
+method com/sk89q/worldguard/bukkit/protection/events/DisallowedPVPEvent setCancelled (Z)V
+method com/sk89q/worldguard/chest/ChestProtection isChest (Lcom/sk89q/worldedit/world/block/BlockType;)Z
+method com/sk89q/worldguard/chest/ChestProtection isProtected (Lcom/sk89q/worldedit/util/Location;Lcom/sk89q/worldguard/LocalPlayer;)Z
+method com/sk89q/worldguard/config/ConfigurationManager get (Lcom/sk89q/worldedit/world/World;)Lcom/sk89q/worldguard/config/WorldConfiguration;
+method com/sk89q/worldguard/domains/DefaultDomain <init> ()V
+method com/sk89q/worldguard/domains/DefaultDomain addAll (Lcom/sk89q/worldguard/domains/DefaultDomain;)V
+method com/sk89q/worldguard/domains/DefaultDomain addGroup (Ljava/lang/String;)V
+method com/sk89q/worldguard/domains/DefaultDomain addPlayer (Lcom/sk89q/worldguard/LocalPlayer;)V
+method com/sk89q/worldguard/domains/DefaultDomain addPlayer (Ljava/lang/String;)V
+method com/sk89q/worldguard/domains/DefaultDomain addPlayer (Ljava/util/UUID;)V
+method com/sk89q/worldguard/domains/DefaultDomain clear ()V
+method com/sk89q/worldguard/domains/DefaultDomain contains (Lcom/sk89q/worldguard/LocalPlayer;)Z
+method com/sk89q/worldguard/domains/DefaultDomain contains (Ljava/lang/String;)Z
+method com/sk89q/worldguard/domains/DefaultDomain contains (Ljava/util/UUID;)Z
+method com/sk89q/worldguard/domains/DefaultDomain getGroups ()Ljava/util/Set;
+method com/sk89q/worldguard/domains/DefaultDomain getPlayers ()Ljava/util/Set;
+method com/sk89q/worldguard/domains/DefaultDomain getUniqueIds ()Ljava/util/Set;
+method com/sk89q/worldguard/domains/DefaultDomain removeAll ()V
+method com/sk89q/worldguard/domains/DefaultDomain removeGroup (Ljava/lang/String;)V
+method com/sk89q/worldguard/domains/DefaultDomain removePlayer (Lcom/sk89q/worldguard/LocalPlayer;)V
+method com/sk89q/worldguard/domains/DefaultDomain removePlayer (Ljava/lang/String;)V
+method com/sk89q/worldguard/domains/DefaultDomain removePlayer (Ljava/util/UUID;)V
+method com/sk89q/worldguard/domains/DefaultDomain size ()I
+method com/sk89q/worldguard/domains/DefaultDomain toPlayersString ()Ljava/lang/String;
+method com/sk89q/worldguard/domains/DefaultDomain toUserFriendlyString ()Ljava/lang/String;
+method com/sk89q/worldguard/internal/permission/RegionPermissionModel <init> (Lcom/sk89q/worldedit/extension/platform/Actor;)V
+method com/sk89q/worldguard/internal/permission/RegionPermissionModel mayClaim ()Z
+method com/sk89q/worldguard/internal/permission/RegionPermissionModel mayClaimRegionsUnbounded ()Z
+method com/sk89q/worldguard/internal/permission/RegionPermissionModel mayIgnoreRegionProtection (Lcom/sk89q/worldedit/world/World;)Z
+method com/sk89q/worldguard/internal/permission/RegionPermissionModel mayRedefine (Lcom/sk89q/worldguard/protection/regions/ProtectedRegion;)Z
+method com/sk89q/worldguard/internal/platform/StringMatcher getWorldByName (Ljava/lang/String;)Lcom/sk89q/worldedit/world/World;
+method com/sk89q/worldguard/internal/platform/StringMatcher replaceMacros (Lcom/sk89q/worldedit/extension/platform/Actor;Ljava/lang/String;)Ljava/lang/String;
+method com/sk89q/worldguard/internal/platform/WorldGuardPlatform getGlobalStateManager ()Lcom/sk89q/worldguard/config/ConfigurationManager;
+method com/sk89q/worldguard/internal/platform/WorldGuardPlatform getMatcher ()Lcom/sk89q/worldguard/internal/platform/StringMatcher;
+method com/sk89q/worldguard/internal/platform/WorldGuardPlatform getRegionContainer ()Lcom/sk89q/worldguard/protection/regions/RegionContainer;
+method com/sk89q/worldguard/internal/platform/WorldGuardPlatform getSessionManager ()Lcom/sk89q/worldguard/session/SessionManager;
+method com/sk89q/worldguard/protection/ApplicableRegionSet forEach (Ljava/util/function/Consumer;)V
+method com/sk89q/worldguard/protection/ApplicableRegionSet getRegions ()Ljava/util/Set;
+method com/sk89q/worldguard/protection/ApplicableRegionSet isMemberOfAll (Lcom/sk89q/worldguard/LocalPlayer;)Z
+method com/sk89q/worldguard/protection/ApplicableRegionSet isOwnerOfAll (Lcom/sk89q/worldguard/LocalPlayer;)Z
+method com/sk89q/worldguard/protection/ApplicableRegionSet isVirtual ()Z
+method com/sk89q/worldguard/protection/ApplicableRegionSet iterator ()Ljava/util/Iterator;
+method com/sk89q/worldguard/protection/ApplicableRegionSet queryAllValues (Lcom/sk89q/worldguard/protection/association/RegionAssociable;Lcom/sk89q/worldguard/protection/flags/Flag;)Ljava/util/Collection;
+method com/sk89q/worldguard/protection/ApplicableRegionSet queryState (Lcom/sk89q/worldguard/protection/association/RegionAssociable;[Lcom/sk89q/worldguard/protection/flags/StateFlag;)Lcom/sk89q/worldguard/protection/flags/StateFlag$State;
+method com/sk89q/worldguard/protection/ApplicableRegionSet queryValue (Lcom/sk89q/worldguard/protection/association/RegionAssociable;Lcom/sk89q/worldguard/protection/flags/Flag;)Ljava/lang/Object;
+method com/sk89q/worldguard/protection/ApplicableRegionSet size ()I
+method com/sk89q/worldguard/protection/ApplicableRegionSet spliterator ()Ljava/util/Spliterator;
+method com/sk89q/worldguard/protection/ApplicableRegionSet testState (Lcom/sk89q/worldguard/protection/association/RegionAssociable;[Lcom/sk89q/worldguard/protection/flags/StateFlag;)Z
+method com/sk89q/worldguard/protection/RegionResultSet <init> (Ljava/util/Set;Lcom/sk89q/worldguard/protection/regions/ProtectedRegion;)V
+method com/sk89q/worldguard/protection/association/DelayedRegionOverlapAssociation <init> (Lcom/sk89q/worldguard/protection/regions/RegionQuery;Lcom/sk89q/worldedit/util/Location;Z)V
+method com/sk89q/worldguard/protection/flags/BooleanFlag <init> (Ljava/lang/String;)V
+method com/sk89q/worldguard/protection/flags/DoubleFlag <init> (Ljava/lang/String;)V
+method com/sk89q/worldguard/protection/flags/EnumFlag <init> (Ljava/lang/String;Ljava/lang/Class;)V
+method com/sk89q/worldguard/protection/flags/EnumFlag getEnumClass ()Ljava/lang/Class;
+method com/sk89q/worldguard/protection/flags/Flag <init> (Ljava/lang/String;)V
+method com/sk89q/worldguard/protection/flags/Flag <init> (Ljava/lang/String;Lcom/sk89q/worldguard/protection/flags/RegionGroup;)V
+method com/sk89q/worldguard/protection/flags/Flag getDefault ()Ljava/lang/Object;
+method com/sk89q/worldguard/protection/flags/Flag getName ()Ljava/lang/String;
+method com/sk89q/worldguard/protection/flags/Flag getRegionGroupFlag ()Lcom/sk89q/worldguard/protection/flags/RegionGroupFlag;
+method com/sk89q/worldguard/protection/flags/Flag marshal (Ljava/lang/Object;)Ljava/lang/Object;
+method com/sk89q/worldguard/protection/flags/Flag parseInput (Lcom/sk89q/worldguard/protection/flags/FlagContext;)Ljava/lang/Object;
+method com/sk89q/worldguard/protection/flags/Flag requiresSubject ()Z
+method com/sk89q/worldguard/protection/flags/Flag unmarshal (Ljava/lang/Object;)Ljava/lang/Object;
+method com/sk89q/worldguard/protection/flags/FlagContext copyWith (Lcom/sk89q/worldedit/extension/platform/Actor;Ljava/lang/String;Ljava/util/Map;)Lcom/sk89q/worldguard/protection/flags/FlagContext;
+method com/sk89q/worldguard/protection/flags/FlagContext getUserInput ()Ljava/lang/String;
+method com/sk89q/worldguard/protection/flags/FlagContext$FlagContextBuilder build ()Lcom/sk89q/worldguard/protection/flags/FlagContext;
+method com/sk89q/worldguard/protection/flags/FlagContext$FlagContextBuilder setInput (Ljava/lang/String;)Lcom/sk89q/worldguard/protection/flags/FlagContext$FlagContextBuilder;
+method com/sk89q/worldguard/protection/flags/FlagContext$FlagContextBuilder setObject (Ljava/lang/String;Ljava/lang/Object;)Lcom/sk89q/worldguard/protection/flags/FlagContext$FlagContextBuilder;
+method com/sk89q/worldguard/protection/flags/FlagContext$FlagContextBuilder setSender (Lcom/sk89q/worldedit/extension/platform/Actor;)Lcom/sk89q/worldguard/protection/flags/FlagContext$FlagContextBuilder;
+method com/sk89q/worldguard/protection/flags/IntegerFlag <init> (Ljava/lang/String;)V
+method com/sk89q/worldguard/protection/flags/InvalidFlagFormat <init> (Ljava/lang/String;)V
+method com/sk89q/worldguard/protection/flags/InvalidFlagFormat getMessage ()Ljava/lang/String;
+method com/sk89q/worldguard/protection/flags/LocationFlag <init> (Ljava/lang/String;)V
+method com/sk89q/worldguard/protection/flags/RegionGroup name ()Ljava/lang/String;
+method com/sk89q/worldguard/protection/flags/RegionGroup ordinal ()I
+method com/sk89q/worldguard/protection/flags/RegionGroup toString ()Ljava/lang/String;
+method com/sk89q/worldguard/protection/flags/RegionGroupFlag detectValue (Ljava/lang/String;)Lcom/sk89q/worldguard/protection/flags/RegionGroup;
+method com/sk89q/worldguard/protection/flags/RegionGroupFlag getDefault ()Lcom/sk89q/worldguard/protection/flags/RegionGroup;
+method com/sk89q/worldguard/protection/flags/RegionGroupFlag getName ()Ljava/lang/String;
+method com/sk89q/worldguard/protection/flags/RegionGroupFlag parseInput (Lcom/sk89q/worldguard/protection/flags/FlagContext;)Ljava/lang/Enum;
+method com/sk89q/worldguard/protection/flags/SetFlag <init> (Ljava/lang/String;Lcom/sk89q/worldguard/protection/flags/Flag;)V
+method com/sk89q/worldguard/protection/flags/StateFlag <init> (Ljava/lang/String;Z)V
+method com/sk89q/worldguard/protection/flags/StateFlag <init> (Ljava/lang/String;ZLcom/sk89q/worldguard/protection/flags/RegionGroup;)V
+method com/sk89q/worldguard/protection/flags/StateFlag getDefault ()Lcom/sk89q/worldguard/protection/flags/StateFlag$State;
+method com/sk89q/worldguard/protection/flags/StateFlag getName ()Ljava/lang/String;
+method com/sk89q/worldguard/protection/flags/StateFlag getRegionGroupFlag ()Lcom/sk89q/worldguard/protection/flags/RegionGroupFlag;
+method com/sk89q/worldguard/protection/flags/StateFlag requiresSubject ()Z
+method com/sk89q/worldguard/protection/flags/StateFlag$State equals (Ljava/lang/Object;)Z
+method com/sk89q/worldguard/protection/flags/StateFlag$State name ()Ljava/lang/String;
+method com/sk89q/worldguard/protection/flags/StateFlag$State ordinal ()I
+method com/sk89q/worldguard/protection/flags/StateFlag$State toString ()Ljava/lang/String;
+method com/sk89q/worldguard/protection/flags/StringFlag <init> (Ljava/lang/String;)V
+method com/sk89q/worldguard/protection/flags/StringFlag <init> (Ljava/lang/String;Ljava/lang/String;)V
+method com/sk89q/worldguard/protection/flags/VectorFlag <init> (Ljava/lang/String;)V
+method com/sk89q/worldguard/protection/flags/registry/FlagConflictException getMessage ()Ljava/lang/String;
+method com/sk89q/worldguard/protection/flags/registry/FlagConflictException printStackTrace ()V
+method com/sk89q/worldguard/protection/flags/registry/FlagRegistry forEach (Ljava/util/function/Consumer;)V
+method com/sk89q/worldguard/protection/flags/registry/FlagRegistry get (Ljava/lang/String;)Lcom/sk89q/worldguard/protection/flags/Flag;
+method com/sk89q/worldguard/protection/flags/registry/FlagRegistry getAll ()Ljava/util/List;
+method com/sk89q/worldguard/protection/flags/registry/FlagRegistry iterator ()Ljava/util/Iterator;
+method com/sk89q/worldguard/protection/flags/registry/FlagRegistry register (Lcom/sk89q/worldguard/protection/flags/Flag;)V
+method com/sk89q/worldguard/protection/managers/RegionManager addRegion (Lcom/sk89q/worldguard/protection/regions/ProtectedRegion;)V
+method com/sk89q/worldguard/protection/managers/RegionManager getApplicableRegions (Lcom/sk89q/worldedit/math/BlockVector3;)Lcom/sk89q/worldguard/protection/ApplicableRegionSet;
+method com/sk89q/worldguard/protection/managers/RegionManager getApplicableRegions (Lcom/sk89q/worldedit/math/BlockVector3;Lcom/sk89q/worldguard/protection/regions/RegionQuery$QueryOption;)Lcom/sk89q/worldguard/protection/ApplicableRegionSet;
+method com/sk89q/worldguard/protection/managers/RegionManager getApplicableRegions (Lcom/sk89q/worldguard/protection/regions/ProtectedRegion;)Lcom/sk89q/worldguard/protection/ApplicableRegionSet;
+method com/sk89q/worldguard/protection/managers/RegionManager getApplicableRegions (Lcom/sk89q/worldguard/protection/regions/ProtectedRegion;Lcom/sk89q/worldguard/protection/regions/RegionQuery$QueryOption;)Lcom/sk89q/worldguard/protection/ApplicableRegionSet;
+method com/sk89q/worldguard/protection/managers/RegionManager getApplicableRegionsIDs (Lcom/sk89q/worldedit/math/BlockVector3;)Ljava/util/List;
+method com/sk89q/worldguard/protection/managers/RegionManager getRegion (Ljava/lang/String;)Lcom/sk89q/worldguard/protection/regions/ProtectedRegion;
+method com/sk89q/worldguard/protection/managers/RegionManager getRegionCountOfPlayer (Lcom/sk89q/worldguard/LocalPlayer;)I
+method com/sk89q/worldguard/protection/managers/RegionManager getRegions ()Ljava/util/Map;
+method com/sk89q/worldguard/protection/managers/RegionManager hasRegion (Ljava/lang/String;)Z
+method com/sk89q/worldguard/protection/managers/RegionManager overlapsUnownedRegion (Lcom/sk89q/worldguard/protection/regions/ProtectedRegion;Lcom/sk89q/worldguard/LocalPlayer;)Z
+method com/sk89q/worldguard/protection/managers/RegionManager removeRegion (Ljava/lang/String;)Ljava/util/Set;
+method com/sk89q/worldguard/protection/managers/RegionManager removeRegion (Ljava/lang/String;Lcom/sk89q/worldguard/protection/managers/RemovalStrategy;)Ljava/util/Set;
+method com/sk89q/worldguard/protection/managers/RegionManager save ()V
+method com/sk89q/worldguard/protection/managers/RegionManager saveChanges ()Z
+method com/sk89q/worldguard/protection/managers/RegionManager setRegions (Ljava/util/Collection;)V
+method com/sk89q/worldguard/protection/managers/RegionManager size ()I
+method com/sk89q/worldguard/protection/managers/storage/StorageException getMessage ()Ljava/lang/String;
+method com/sk89q/worldguard/protection/managers/storage/StorageException printStackTrace ()V
+method com/sk89q/worldguard/protection/regions/GlobalProtectedRegion <init> (Ljava/lang/String;)V
+method com/sk89q/worldguard/protection/regions/ProtectedCuboidRegion <init> (Ljava/lang/String;Lcom/sk89q/worldedit/math/BlockVector3;Lcom/sk89q/worldedit/math/BlockVector3;)V
+method com/sk89q/worldguard/protection/regions/ProtectedCuboidRegion <init> (Ljava/lang/String;ZLcom/sk89q/worldedit/math/BlockVector3;Lcom/sk89q/worldedit/math/BlockVector3;)V
+method com/sk89q/worldguard/protection/regions/ProtectedCuboidRegion copyFrom (Lcom/sk89q/worldguard/protection/regions/ProtectedRegion;)V
+method com/sk89q/worldguard/protection/regions/ProtectedCuboidRegion getIntersectingRegions (Ljava/util/Collection;)Ljava/util/List;
+method com/sk89q/worldguard/protection/regions/ProtectedCuboidRegion getMaximumPoint ()Lcom/sk89q/worldedit/math/BlockVector3;
+method com/sk89q/worldguard/protection/regions/ProtectedCuboidRegion getMembers ()Lcom/sk89q/worldguard/domains/DefaultDomain;
+method com/sk89q/worldguard/protection/regions/ProtectedCuboidRegion getMinimumPoint ()Lcom/sk89q/worldedit/math/BlockVector3;
+method com/sk89q/worldguard/protection/regions/ProtectedCuboidRegion getOwners ()Lcom/sk89q/worldguard/domains/DefaultDomain;
+method com/sk89q/worldguard/protection/regions/ProtectedCuboidRegion getPoints ()Ljava/util/List;
+method com/sk89q/worldguard/protection/regions/ProtectedCuboidRegion setFlag (Lcom/sk89q/worldguard/protection/flags/Flag;Ljava/lang/Object;)V
+method com/sk89q/worldguard/protection/regions/ProtectedCuboidRegion setFlags (Ljava/util/Map;)V
+method com/sk89q/worldguard/protection/regions/ProtectedCuboidRegion setMaximumPoint (Lcom/sk89q/worldedit/math/BlockVector3;)V
+method com/sk89q/worldguard/protection/regions/ProtectedCuboidRegion setMembers (Lcom/sk89q/worldguard/domains/DefaultDomain;)V
+method com/sk89q/worldguard/protection/regions/ProtectedCuboidRegion setMinimumPoint (Lcom/sk89q/worldedit/math/BlockVector3;)V
+method com/sk89q/worldguard/protection/regions/ProtectedCuboidRegion setOwners (Lcom/sk89q/worldguard/domains/DefaultDomain;)V
+method com/sk89q/worldguard/protection/regions/ProtectedCuboidRegion setParent (Lcom/sk89q/worldguard/protection/regions/ProtectedRegion;)V
+method com/sk89q/worldguard/protection/regions/ProtectedCuboidRegion setPriority (I)V
+method com/sk89q/worldguard/protection/regions/ProtectedPolygonalRegion <init> (Ljava/lang/String;Ljava/util/List;II)V
+method com/sk89q/worldguard/protection/regions/ProtectedPolygonalRegion getMaximumPoint ()Lcom/sk89q/worldedit/math/BlockVector3;
+method com/sk89q/worldguard/protection/regions/ProtectedPolygonalRegion getMinimumPoint ()Lcom/sk89q/worldedit/math/BlockVector3;
+method com/sk89q/worldguard/protection/regions/ProtectedPolygonalRegion getPoints ()Ljava/util/List;
+method com/sk89q/worldguard/protection/regions/ProtectedRegion clearParent ()V
+method com/sk89q/worldguard/protection/regions/ProtectedRegion contains (III)Z
+method com/sk89q/worldguard/protection/regions/ProtectedRegion contains (Lcom/sk89q/worldedit/math/BlockVector2;)Z
+method com/sk89q/worldguard/protection/regions/ProtectedRegion contains (Lcom/sk89q/worldedit/math/BlockVector3;)Z
+method com/sk89q/worldguard/protection/regions/ProtectedRegion copyFrom (Lcom/sk89q/worldguard/protection/regions/ProtectedRegion;)V
+method com/sk89q/worldguard/protection/regions/ProtectedRegion equals (Ljava/lang/Object;)Z
+method com/sk89q/worldguard/protection/regions/ProtectedRegion getFlag (Lcom/sk89q/worldguard/protection/flags/Flag;)Ljava/lang/Object;
+method com/sk89q/worldguard/protection/regions/ProtectedRegion getFlags ()Ljava/util/Map;
+method com/sk89q/worldguard/protection/regions/ProtectedRegion getId ()Ljava/lang/String;
+method com/sk89q/worldguard/protection/regions/ProtectedRegion getIntersectingRegions (Ljava/util/Collection;)Ljava/util/List;
+method com/sk89q/worldguard/protection/regions/ProtectedRegion getMaximumPoint ()Lcom/sk89q/worldedit/math/BlockVector3;
+method com/sk89q/worldguard/protection/regions/ProtectedRegion getMembers ()Lcom/sk89q/worldguard/domains/DefaultDomain;
+method com/sk89q/worldguard/protection/regions/ProtectedRegion getMinimumPoint ()Lcom/sk89q/worldedit/math/BlockVector3;
+method com/sk89q/worldguard/protection/regions/ProtectedRegion getOwners ()Lcom/sk89q/worldguard/domains/DefaultDomain;
+method com/sk89q/worldguard/protection/regions/ProtectedRegion getParent ()Lcom/sk89q/worldguard/protection/regions/ProtectedRegion;
+method com/sk89q/worldguard/protection/regions/ProtectedRegion getPoints ()Ljava/util/List;
+method com/sk89q/worldguard/protection/regions/ProtectedRegion getPriority ()I
+method com/sk89q/worldguard/protection/regions/ProtectedRegion getType ()Lcom/sk89q/worldguard/protection/regions/RegionType;
+method com/sk89q/worldguard/protection/regions/ProtectedRegion hashCode ()I
+method com/sk89q/worldguard/protection/regions/ProtectedRegion isMember (Lcom/sk89q/worldguard/LocalPlayer;)Z
+method com/sk89q/worldguard/protection/regions/ProtectedRegion isMember (Ljava/lang/String;)Z
+method com/sk89q/worldguard/protection/regions/ProtectedRegion isMemberOnly (Lcom/sk89q/worldguard/LocalPlayer;)Z
+method com/sk89q/worldguard/protection/regions/ProtectedRegion isOwner (Lcom/sk89q/worldguard/LocalPlayer;)Z
+method com/sk89q/worldguard/protection/regions/ProtectedRegion isOwner (Ljava/lang/String;)Z
+method com/sk89q/worldguard/protection/regions/ProtectedRegion isPhysicalArea ()Z
+method com/sk89q/worldguard/protection/regions/ProtectedRegion setFlag (Lcom/sk89q/worldguard/protection/flags/Flag;Ljava/lang/Object;)V
+method com/sk89q/worldguard/protection/regions/ProtectedRegion setFlags (Ljava/util/Map;)V
+method com/sk89q/worldguard/protection/regions/ProtectedRegion setMembers (Lcom/sk89q/worldguard/domains/DefaultDomain;)V
+method com/sk89q/worldguard/protection/regions/ProtectedRegion setOwners (Lcom/sk89q/worldguard/domains/DefaultDomain;)V
+method com/sk89q/worldguard/protection/regions/ProtectedRegion setParent (Lcom/sk89q/worldguard/protection/regions/ProtectedRegion;)V
+method com/sk89q/worldguard/protection/regions/ProtectedRegion setPriority (I)V
+method com/sk89q/worldguard/protection/regions/ProtectedRegion volume ()I
+method com/sk89q/worldguard/protection/regions/ProtectedRegion$CircularInheritanceException getMessage ()Ljava/lang/String;
+method com/sk89q/worldguard/protection/regions/ProtectedRegion$CircularInheritanceException printStackTrace ()V
+method com/sk89q/worldguard/protection/regions/RegionContainer createQuery ()Lcom/sk89q/worldguard/protection/regions/RegionQuery;
+method com/sk89q/worldguard/protection/regions/RegionContainer get (Lcom/sk89q/worldedit/world/World;)Lcom/sk89q/worldguard/protection/managers/RegionManager;
+method com/sk89q/worldguard/protection/regions/RegionContainer getLoaded ()Ljava/util/List;
+method com/sk89q/worldguard/protection/regions/RegionContainer reload ()V
+method com/sk89q/worldguard/protection/regions/RegionQuery getApplicableRegions (Lcom/sk89q/worldedit/util/Location;)Lcom/sk89q/worldguard/protection/ApplicableRegionSet;
+method com/sk89q/worldguard/protection/regions/RegionQuery queryState (Lcom/sk89q/worldedit/util/Location;Lcom/sk89q/worldguard/LocalPlayer;[Lcom/sk89q/worldguard/protection/flags/StateFlag;)Lcom/sk89q/worldguard/protection/flags/StateFlag$State;
+method com/sk89q/worldguard/protection/regions/RegionQuery queryState (Lcom/sk89q/worldedit/util/Location;Lcom/sk89q/worldguard/protection/association/RegionAssociable;[Lcom/sk89q/worldguard/protection/flags/StateFlag;)Lcom/sk89q/worldguard/protection/flags/StateFlag$State;
+method com/sk89q/worldguard/protection/regions/RegionQuery queryValue (Lcom/sk89q/worldedit/util/Location;Lcom/sk89q/worldguard/LocalPlayer;Lcom/sk89q/worldguard/protection/flags/Flag;)Ljava/lang/Object;
+method com/sk89q/worldguard/protection/regions/RegionQuery testBuild (Lcom/sk89q/worldedit/util/Location;Lcom/sk89q/worldguard/LocalPlayer;[Lcom/sk89q/worldguard/protection/flags/StateFlag;)Z
+method com/sk89q/worldguard/protection/regions/RegionQuery testBuild (Lcom/sk89q/worldedit/util/Location;Lcom/sk89q/worldguard/protection/association/RegionAssociable;[Lcom/sk89q/worldguard/protection/flags/StateFlag;)Z
+method com/sk89q/worldguard/protection/regions/RegionQuery testState (Lcom/sk89q/worldedit/util/Location;Lcom/sk89q/worldguard/LocalPlayer;[Lcom/sk89q/worldguard/protection/flags/StateFlag;)Z
+method com/sk89q/worldguard/protection/regions/RegionQuery testState (Lcom/sk89q/worldedit/util/Location;Lcom/sk89q/worldguard/protection/association/RegionAssociable;[Lcom/sk89q/worldguard/protection/flags/StateFlag;)Z
+method com/sk89q/worldguard/protection/regions/RegionType equals (Ljava/lang/Object;)Z
+method com/sk89q/worldguard/session/MoveType isTeleport ()Z
+method com/sk89q/worldguard/session/MoveType name ()Ljava/lang/String;
+method com/sk89q/worldguard/session/Session getHandler (Ljava/lang/Class;)Lcom/sk89q/worldguard/session/handler/Handler;
+method com/sk89q/worldguard/session/Session getManager ()Lcom/sk89q/worldguard/session/SessionManager;
+method com/sk89q/worldguard/session/Session register (Lcom/sk89q/worldguard/session/handler/Handler;)V
+method com/sk89q/worldguard/session/SessionManager get (Lcom/sk89q/worldguard/LocalPlayer;)Lcom/sk89q/worldguard/session/Session;
+method com/sk89q/worldguard/session/SessionManager getIfPresent (Lcom/sk89q/worldguard/LocalPlayer;)Lcom/sk89q/worldguard/session/Session;
+method com/sk89q/worldguard/session/SessionManager hasBypass (Lcom/sk89q/worldguard/LocalPlayer;Lcom/sk89q/worldedit/world/World;)Z
+method com/sk89q/worldguard/session/SessionManager registerHandler (Lcom/sk89q/worldguard/session/handler/Handler$Factory;Lcom/sk89q/worldguard/session/handler/Handler$Factory;)Z
+method com/sk89q/worldguard/session/SessionManager unregisterHandler (Lcom/sk89q/worldguard/session/handler/Handler$Factory;)Z
+method com/sk89q/worldguard/session/handler/FlagValueChangeHandler <init> (Lcom/sk89q/worldguard/session/Session;Lcom/sk89q/worldguard/protection/flags/Flag;)V
+method com/sk89q/worldguard/session/handler/FlagValueChangeHandler getSession ()Lcom/sk89q/worldguard/session/Session;
+method com/sk89q/worldguard/session/handler/Handler <init> (Lcom/sk89q/worldguard/session/Session;)V
+method com/sk89q/worldguard/session/handler/Handler getSession ()Lcom/sk89q/worldguard/session/Session;
+method com/sk89q/worldguard/session/handler/Handler$Factory <init> ()V
+method static com/sk89q/worldguard/WorldGuard getInstance ()Lcom/sk89q/worldguard/WorldGuard;
+method static com/sk89q/worldguard/bukkit/WorldGuardPlugin inst ()Lcom/sk89q/worldguard/bukkit/WorldGuardPlugin;
+method static com/sk89q/worldguard/bukkit/event/entity/DamageEntityEvent getHandlerList ()Lorg/bukkit/event/HandlerList;
+method static com/sk89q/worldguard/bukkit/util/Entities isAmbient (Lorg/bukkit/entity/Entity;)Z
+method static com/sk89q/worldguard/bukkit/util/Entities isConsideredBuildingIfUsed (Lorg/bukkit/entity/Entity;)Z
+method static com/sk89q/worldguard/bukkit/util/Entities isHostile (Lorg/bukkit/entity/Entity;)Z
+method static com/sk89q/worldguard/bukkit/util/Entities isNPC (Lorg/bukkit/entity/Entity;)Z
+method static com/sk89q/worldguard/bukkit/util/Entities isNonHostile (Lorg/bukkit/entity/Entity;)Z
+method static com/sk89q/worldguard/bukkit/util/Entities isVehicle (Lorg/bukkit/entity/EntityType;)Z
+method static com/sk89q/worldguard/bukkit/util/Events fireAndTestCancel (Lorg/bukkit/event/Event;)Z
+method static com/sk89q/worldguard/bukkit/util/InteropUtils isFakePlayer (Lorg/bukkit/entity/Player;)Z
+method static com/sk89q/worldguard/protection/FlagValueCalculator getEffectiveFlagOf (Lcom/sk89q/worldguard/protection/regions/ProtectedRegion;Lcom/sk89q/worldguard/protection/flags/Flag;Lcom/sk89q/worldguard/protection/association/RegionAssociable;)Ljava/lang/Object;
+method static com/sk89q/worldguard/protection/FlagValueCalculator getPriorityOf (Lcom/sk89q/worldguard/protection/regions/ProtectedRegion;)I
+method static com/sk89q/worldguard/protection/association/Associables constant (Lcom/sk89q/worldguard/domains/Association;)Lcom/sk89q/worldguard/protection/association/RegionAssociable;
+method static com/sk89q/worldguard/protection/flags/FlagContext create ()Lcom/sk89q/worldguard/protection/flags/FlagContext$FlagContextBuilder;
+method static com/sk89q/worldguard/protection/flags/Flags fuzzyMatchFlag (Lcom/sk89q/worldguard/protection/flags/registry/FlagRegistry;Ljava/lang/String;)Lcom/sk89q/worldguard/protection/flags/Flag;
+method static com/sk89q/worldguard/protection/flags/RegionGroup values ()[Lcom/sk89q/worldguard/protection/flags/RegionGroup;
+method static com/sk89q/worldguard/protection/flags/StateFlag$State valueOf (Ljava/lang/String;)Lcom/sk89q/worldguard/protection/flags/StateFlag$State;
+method static com/sk89q/worldguard/protection/flags/StateFlag$State values ()[Lcom/sk89q/worldguard/protection/flags/StateFlag$State;
+method static com/sk89q/worldguard/protection/regions/ProtectedRegion isValidId (Ljava/lang/String;)Z
+method static com/sk89q/worldguard/protection/util/WorldEditRegionConverter convertToRegion (Lcom/sk89q/worldguard/protection/regions/ProtectedRegion;)Lcom/sk89q/worldedit/regions/Region;

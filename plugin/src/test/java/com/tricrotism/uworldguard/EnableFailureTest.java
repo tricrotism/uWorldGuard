@@ -12,6 +12,8 @@ import com.tricrotism.uworldguard.region.RegionEditor;
 import com.tricrotism.uworldguard.region.RegionQuery;
 import io.papermc.paper.threadedregions.scheduler.AsyncScheduler;
 import io.papermc.paper.threadedregions.scheduler.GlobalRegionScheduler;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.World;
@@ -26,10 +28,12 @@ import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.EntityDamageEvent;
+import org.bukkit.event.player.PlayerCommandPreprocessEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerMoveEvent;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.permissions.PermissionAttachment;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -48,8 +52,14 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.logging.Handler;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
@@ -74,22 +84,34 @@ class EnableFailureTest {
         LOCKED,
         CARRIED_ON,
         /** The start carries on, and the one world concerned stays locked until {@code /uwg reload}. */
-        WORLD_LOCKED
+        WORLD_LOCKED,
+        /** The start carries on, and the console says what does not work, see {@link #MISSING}. */
+        PART_MISSING
     }
+
+    /**
+     * What the console has to say after a failure of a part that only costs itself.
+     */
+    private static final Map<String, String> MISSING = Map.of(
+        "InvUI.setPlugin", "its menus do not open until a restart",
+        "BlacklistLog.start", "the blacklist writes nothing into its log files",
+        "TabNametags.start", "the region flag disable-collision does NOT work until a restart",
+        "CollisionService.start", "the region flag disable-collision does NOT work until a restart",
+        "LoginMountChunks.register", "the server can stop for a moment when a player logs in riding");
 
     /**
      * What a failure in each part of the start leads to, by the method that calls the server.
      */
     private static final Map<String, Outcome> EXPECTED = Map.ofEntries(
-        Map.entry("InvUI.setPlugin", Outcome.LOCKED),
+        Map.entry("InvUI.setPlugin", Outcome.PART_MISSING),
         Map.entry("UWorldGuard.enable", Outcome.LOCKED),
         Map.entry("UWorldGuard.prepareWorldGuardCompat", Outcome.LOCKED),
         Map.entry("RegionContainerImpl.loadAll", Outcome.LOCKED),
         Map.entry("SelectionService.<init>", Outcome.LOCKED),
         Map.entry("MessageService.<init>", Outcome.LOCKED),
-        Map.entry("BlacklistLog.start", Outcome.LOCKED),
-        Map.entry("TabNametags.start", Outcome.LOCKED),
-        Map.entry("CollisionService.start", Outcome.LOCKED),
+        Map.entry("BlacklistLog.start", Outcome.PART_MISSING),
+        Map.entry("TabNametags.start", Outcome.PART_MISSING),
+        Map.entry("CollisionService.start", Outcome.PART_MISSING),
         Map.entry("PlayerTickService.start", Outcome.LOCKED),
         Map.entry("MovementListener.replayOnlineRestores", Outcome.LOCKED),
         Map.entry("ChunkUnloadService.start", Outcome.LOCKED),
@@ -98,7 +120,7 @@ class EnableFailureTest {
         Map.entry("UWorldGuard.scheduleAutoSave", Outcome.LOCKED),
         Map.entry("RegionContainerImpl.watchLoad", Outcome.WORLD_LOCKED),
         Map.entry("RegionContainerImpl.announce", Outcome.CARRIED_ON),
-        Map.entry("LoginMountChunks.register", Outcome.CARRIED_ON),
+        Map.entry("LoginMountChunks.register", Outcome.PART_MISSING),
         Map.entry("UWorldGuard.expireMessages", Outcome.CARRIED_ON),
         Map.entry("UpdateChecker.start", Outcome.CARRIED_ON),
         Map.entry("HotSwap.reloadDependents", Outcome.CARRIED_ON));
@@ -172,6 +194,28 @@ class EnableFailureTest {
     private Path file;
     private int healthyListeners;
     private String config;
+    private final Map<String, String> otherFiles = new HashMap<>();
+    /**
+     * A name nothing can be moved to.
+     */
+    private String blockedName;
+    /**
+     * Made before the plugin, which then takes this one, so nothing said during the start is missed.
+     */
+    private static final Logger PLUGIN_LOG = Logger.getLogger("uWorldGuard");
+    private final List<String> said = Collections.synchronizedList(new ArrayList<>());
+    private final Handler listener = new Handler() {
+        @Override
+        public void publish(final LogRecord entry) {
+            said.add(entry.getMessage());
+        }
+
+        @Override
+        public void flush() {}
+
+        @Override
+        public void close() {}
+    };
 
     /**
      * The update check must not reach the internet from a test.
@@ -191,6 +235,7 @@ class EnableFailureTest {
 
     @AfterEach
     void tearDown() {
+        PLUGIN_LOG.removeHandler(listener);
         MockBukkit.unmock();
     }
 
@@ -205,6 +250,9 @@ class EnableFailureTest {
         menuOwner.setAccessible(true);
         menuOwner.set(InvUI.getInstance(), null);
         server = MockBukkit.mock(new Server());
+        said.clear();
+        PLUGIN_LOG.removeHandler(listener);
+        PLUGIN_LOG.addHandler(listener);
         world = server.addSimpleWorld("world");
         server.addSimpleWorld("world_nether");
         server.failAt = failAt;
@@ -213,6 +261,12 @@ class EnableFailureTest {
         Files.writeString(file, REGIONS);
         if (config != null) {
             writeConfig(config);
+        }
+        if (blockedName != null) {
+            Files.createDirectories(file.getParent().resolveSibling(blockedName).resolve("not empty"));
+        }
+        for (final Map.Entry<String, String> other : otherFiles.entrySet()) {
+            Files.writeString(file.getParent().resolveSibling(other.getKey()), other.getValue());
         }
         plugin = MockBukkit.loadWith(UWorldGuard.class, new org.bukkit.plugin.PluginDescriptionFile(
             "uWorldGuard", "1.2.3", UWorldGuard.class.getName()));
@@ -255,13 +309,17 @@ class EnableFailureTest {
     }
 
     /**
-     * Without the one that guards a locked world, and the one the server is safe without.
+     * Without those of the parts that may be missing, and the one that is there only while a world is locked.
      */
     private int countNeededListeners() {
-        return (int) HandlerList.getRegisteredListeners(plugin).stream()
-            .map(registered -> registered.getListener().getClass().getSimpleName())
-            .filter(name -> !name.equals("LockedWorldListener") && !name.equals("LoginMountChunks"))
+        return (int) HandlerList.getRegisteredListeners(plugin).stream().map(registered -> registered.getListener().getClass())
+            .filter(type -> type.getName().contains("tricrotism")
+                && !Set.of("LockedWorldListener", "TabNametags", "LoginMountChunks").contains(type.getSimpleName()))
             .count();
+    }
+
+    private void assertTheConsoleSays(final String text) {
+        assertTrue(said.stream().anyMatch(line -> line.contains(text)), "'" + text + "' in " + said);
     }
 
     @Test
@@ -295,6 +353,9 @@ class EnableFailureTest {
                         assertTheRestOfTheStartRan(steps);
                         if (expected == Outcome.WORLD_LOCKED) {
                             assertOneWorldIsLockedUntilAReload();
+                        }
+                        if (expected == Outcome.PART_MISSING) {
+                            assertTheConsoleSays(MISSING.get(name));
                         }
                         assertProtectionLoadingAndSavingWork();
                     }
@@ -350,10 +411,10 @@ class EnableFailureTest {
 
     /**
      * The container itself calls the server less for a world that did not load, and once more to
-     * register what guards it.
+     * register what guards it. A part that may be missing stops where it failed.
      */
     private static List<String> outsideTheContainer(final List<String> steps) {
-        return steps.stream().filter(step -> !step.startsWith("RegionContainerImpl.")).toList();
+        return steps.stream().filter(step -> !step.startsWith("RegionContainerImpl.") && !MISSING.containsKey(step)).toList();
     }
 
     private void assertOneWorldIsLockedUntilAReload() throws Exception {
@@ -453,6 +514,197 @@ class EnableFailureTest {
         assertTrue(plugin.getConfig().getBoolean("regions.infinite-effects"));
         assertFalse(plugin.runsOnDefaults());
         assertProtectionLoadingAndSavingWork();
+    }
+
+    /**
+     * Every setting at once with a value of another kind. The storage settings keep their own rules.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"'some text'", "-1", "99999999999999999999", "1.5", "[a, 1, [b]]", "{a: b, 3: [c]}", "''", "true", "2026-01-01"})
+    void settingsOfTheWrongKindDoNotLockTheServer(final String value) throws Exception {
+        startWithConfig("""
+            storage:
+              type: yaml
+              auto-save-minutes: V
+              unload-save-wait-seconds: 5
+              shutdown-save-limit-seconds: 30
+              sql: {enabled: false, url: V, user: V, password: V, connect-timeout-seconds: V, read-timeout-seconds: V}
+            selection: {wand-item: V}
+            interaction: {whitelist: V}
+            blacklist: {use-as-whitelist: V, logging: {console: V, file: V}, entries: V}
+            movement: {mode: V, task-interval-ticks: V}
+            updates: {check: V}
+            logging: {verbose: V}
+            regions: {membership-grants-trust: V, safezone-isolation: V, stop-ghost-climb: V, infinite-effects: V, bypass-join-location: V}
+            compatibility: {report-version: V}
+            worlds:
+              one: V
+              two: {events: V, interaction: V, blacklist: V}
+              three: {events: {whitelist-mode: V, disabled: V}, interaction: {whitelist: V}, blacklist: {use-as-whitelist: V, entries: V}}
+              4: {events: {disabled: V}}
+            """.replace("V", value));
+
+        assertFalse(plugin.lockedUntilRestart());
+        assertProtectionLoadingAndSavingWork();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"'some text'", "-1", "[a]", "{a: b}", "''"})
+    void sectionsOfTheWrongKindDoNotLockTheServer(final String value) throws Exception {
+        startWithConfig("""
+            storage: {type: yaml}
+            selection: V
+            interaction: V
+            blacklist: V
+            movement: V
+            updates: V
+            logging: V
+            regions: V
+            compatibility: V
+            worlds: V
+            """.replace("V", value));
+
+        assertFalse(plugin.lockedUntilRestart());
+        assertProtectionLoadingAndSavingWork();
+    }
+
+    /**
+     * Players still have to be told why they are refused.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "messages:\n    no-permission: !important\n", "messages: [\n", "\t- x\n", "messages:\n    no-permission: *red\n", "just text\n",
+        "cooldown-seconds: 0\nmessages:\n    no-permission: \"<red>No\n"
+    })
+    void aTypoInTheMessagesLocksNothingAndTheBuiltInOnesAreShown(final String messages) throws Exception {
+        otherFiles.put("messages.yml", messages);
+        start(-1);
+
+        assertFalse(plugin.lockedUntilRestart());
+        assertTheConsoleSays("messages.yml cannot be read");
+        final PlayerMock player = server.addPlayer();
+        player.setLocation(new Location(world, 500, 64, 500));
+        assertTrue(refused(new BlockBreakEvent(world.getBlockAt(5, 64, 5), player)));
+        assertNotNull(lastMessage(player));
+        assertTrue(lastRead.contains("You don't have permission to do that here"), lastRead);
+        assertProtectionLoadingAndSavingWork();
+        assertEquals(messages, Files.readString(file.getParent().resolveSibling("messages.yml")), "the file is left alone");
+    }
+
+    private String lastRead = "";
+
+    private String lastMessage(final PlayerMock player) {
+        for (Component line = player.nextComponentMessage(); line != null; line = player.nextComponentMessage()) {
+            lastRead = PlainTextComponentSerializer.plainText().serialize(line);
+        }
+        return lastRead;
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"51460127-e567-461a-8379-1e3ad4c403f1: !broken\n", "[\n", "text\n"})
+    void aDamagedListOfOwedPlayerStatesLocksNothingAndIsReported(final String damaged) throws Exception {
+        otherFiles.put("pending-restores.yml", damaged);
+        otherFiles.put("pending-restores.yml.damaged", "an older one");
+        start(-1);
+
+        assertFalse(plugin.lockedUntilRestart());
+        assertTheConsoleSays("pending-restores.yml cannot be read");
+        assertTheConsoleSays("kept as pending-restores.yml.damaged");
+        assertProtectionLoadingAndSavingWork();
+        assertEquals(damaged, Files.readString(file.getParent().resolveSibling("pending-restores.yml.damaged")));
+        assertFalse(Files.exists(file.getParent().resolveSibling("pending-restores.yml")), "or it would be reported at every start");
+    }
+
+    @Test
+    void aDamagedListThatCannotBeMovedIsStillReported() throws Exception {
+        otherFiles.put("pending-restores.yml", "[\n");
+        blockedName = "pending-restores.yml.damaged";
+        start(-1);
+
+        assertFalse(plugin.lockedUntilRestart());
+        assertTheConsoleSays("pending-restores.yml cannot be read");
+        assertTrue(said.stream().noneMatch(line -> line.contains("kept as")), said.toString());
+        assertProtectionLoadingAndSavingWork();
+    }
+
+    private boolean command(final PlayerMock player, final String line) {
+        final PlayerCommandPreprocessEvent event = new PlayerCommandPreprocessEvent(player, line);
+        server.getPluginManager().callEvent(event);
+        return event.isCancelled();
+    }
+
+    /**
+     * The first step that locks, long before the commands are there.
+     */
+    private void failTheStart() throws Exception {
+        start(healthySteps().indexOf("RegionContainerImpl.loadAll") + 1);
+        assertTrue(plugin.lockedUntilRestart());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/uwg bypass", "/worldguard bypass", "/WG Bypass ", "/rg  bypass", "/uworldguard:region bypass"})
+    void staffCanTurnBypassOnAfterAFailedStart(final String line) throws Exception {
+        failTheStart();
+        final PlayerMock staff = server.addPlayer();
+        staff.addAttachment(plugin, Bypass.NODE, true);
+        final BlockBreakEvent before = new BlockBreakEvent(world.getBlockAt(500, 64, 500), staff);
+        assertTrue(refused(before), "off until asked for");
+
+        assertTrue(command(staff, line));
+        assertFalse(refused(new BlockBreakEvent(world.getBlockAt(500, 64, 500), staff)));
+        assertTrue(command(staff, line));
+        assertTrue(refused(new BlockBreakEvent(world.getBlockAt(500, 64, 500), staff)));
+    }
+
+    @Test
+    void nobodyGetsBypassWithoutThePermissionOrBeforeItIsAnswered() throws Exception {
+        failTheStart();
+        final PlayerMock player = server.addPlayer();
+        assertTrue(command(player, "/uwg bypass"));
+        assertFalse(Bypass.has(player));
+
+        final PermissionAttachment answer = player.addAttachment(plugin, Bypass.NODE, true);
+        assertFalse(Bypass.has(player), "asking before the answer has not armed anything");
+        assertTrue(refused(new BlockBreakEvent(world.getBlockAt(500, 64, 500), player)));
+        command(player, "/uwg bypass");
+        assertTrue(Bypass.has(player));
+        player.removeAttachment(answer);
+        assertTrue(refused(new BlockBreakEvent(world.getBlockAt(500, 64, 500), player)), "taken away again");
+    }
+
+    @Test
+    void aCommandAnotherPluginHoldsBackDoesNothing() throws Exception {
+        failTheStart();
+        final PlayerMock player = server.addPlayer();
+        player.addAttachment(plugin, Bypass.NODE, true);
+        final PlayerCommandPreprocessEvent event = new PlayerCommandPreprocessEvent(player, "/uwg bypass");
+        event.setCancelled(true);
+        server.getPluginManager().callEvent(event);
+        assertFalse(Bypass.has(player));
+    }
+
+    @Test
+    void otherCommandsAreLeftAlone() throws Exception {
+        failTheStart();
+        final PlayerMock player = server.addPlayer();
+        player.addAttachment(plugin, Bypass.NODE, true);
+        for (final String line : new String[]{"/uwg", "/uwg info", "/uwg bypassed", "/msg uwg bypass", "/uwg bypass on", "/uwg reload"}) {
+            assertFalse(command(player, line), line);
+        }
+        assertFalse(Bypass.has(player));
+    }
+
+    @Test
+    void onlyStaffAreToldThatARestartIsNeeded() throws Exception {
+        failTheStart();
+        final PlayerMock guest = server.addPlayer();
+        assertFalse(command(guest, "/uwg reload"));
+        assertFalse(lastMessage(guest).contains("could not start"));
+
+        final PlayerMock staff = server.addPlayer();
+        staff.addAttachment(plugin, "uworldguard.reload", true);
+        assertTrue(command(staff, "/uwg reload"));
+        assertTrue(lastMessage(staff).contains("until the server is restarted"));
     }
 
     @Test

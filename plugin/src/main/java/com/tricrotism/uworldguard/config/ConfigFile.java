@@ -6,6 +6,7 @@ import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
 import org.yaml.snakeyaml.error.Mark;
 import org.yaml.snakeyaml.error.MarkedYAMLException;
+import org.yaml.snakeyaml.reader.ReaderException;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -33,29 +34,44 @@ public final class ConfigFile {
      * Never quotes the file, which holds the database password.
      */
     public static @Nullable String problem(final Path file) {
+        final String text;
         try {
-            new YamlConfiguration().loadFromString(Files.readString(file));
-            return null;
+            text = Files.readString(file);
         } catch (final NoSuchFileException _) {
             return null;
         } catch (final IOException e) {
             return "it could not be opened as a text file (" + e.getClass().getSimpleName() + ")";
-        } catch (final InvalidConfigurationException e) {
-            return e.getCause() instanceof final MarkedYAMLException yaml ? explain(yaml)
-                : "it does not consist of settings";
-        } catch (final MarkedYAMLException e) {
-            return explain(e);
-        } catch (final RuntimeException e) {
-            return "it is not valid YAML (" + e.getClass().getSimpleName() + ")";
+        }
+        try {
+            new YamlConfiguration().loadFromString(text);
+            return null;
+        } catch (final InvalidConfigurationException | RuntimeException e) {
+            return explain(e, text);
         }
     }
 
-    private static String explain(final MarkedYAMLException yaml) {
+    /**
+     * What Bukkit's loader threw about {@code text}, on one line and with the place an editor shows. A quote
+     * or bracket that is never closed is only noticed much later, so the line it opens in is named too.
+     */
+    public static String explain(final Exception thrown, final String text) {
+        final Throwable cause = thrown instanceof InvalidConfigurationException ? thrown.getCause() : thrown;
+        if (cause instanceof final ReaderException reader) {
+            final int at = Math.min(reader.getPosition(), text.length());
+            return "near line " + (text.substring(0, at).chars().filter(c -> c == '\n').count() + 1)
+                + ": a character that is not allowed (code " + reader.getCodePoint() + ")";
+        }
+        if (!(cause instanceof final MarkedYAMLException yaml)) {
+            return cause == null ? "it does not consist of settings" : "it is not valid YAML (" + cause.getClass().getSimpleName() + ")";
+        }
         final Mark mark = yaml.getProblemMark();
+        final Mark opened = yaml.getContextMark();
         final String where = mark == null ? "" : "near line " + (mark.getLine() + 1) + ", column " + (mark.getColumn() + 1) + ": ";
         final String problem = yaml.getProblem() == null ? "it is not valid YAML" : yaml.getProblem();
         return where + (problem.contains("alias") || problem.contains("tag")
-            ? "a value that starts with *, & or ! has to be in quotes" : problem);
+            ? "a value that starts with *, & or ! has to be in quotes" : problem)
+            + (mark == null || opened == null || opened.getLine() == mark.getLine() ? ""
+            : ". The part it belongs to starts in line " + (opened.getLine() + 1));
     }
 
     /**

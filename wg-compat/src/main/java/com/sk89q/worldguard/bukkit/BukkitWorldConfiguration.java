@@ -8,6 +8,7 @@ package com.sk89q.worldguard.bukkit;
 import com.sk89q.util.yaml.YAMLProcessor;
 import com.sk89q.worldedit.util.Location;
 import com.sk89q.worldguard.LocalPlayer;
+import com.sk89q.worldguard.chest.ChestProtection;
 import com.sk89q.worldguard.config.YamlWorldConfiguration;
 import org.bukkit.potion.PotionEffectType;
 
@@ -19,11 +20,28 @@ import java.util.Set;
  * {@code ConfigurationManager.get(world)} to. Carries WorldGuard's defaults like its superclass.
  *
  * <p>Sign chest protection is a WorldGuard feature uWorldGuard does not run, so the
- * {@code isChestProtected*} checks answer {@code false}. The {@code allowAllInteract} and
- * {@code blockUseAtFeet} matcher sets and {@code getChestProtection()} are not shipped: they
- * reference WorldGuard-internal types this layer does not provide.
+ * {@code isChestProtected*} checks and {@link #getChestProtection()} answer {@code false}. The
+ * {@code allowAllInteract} and {@code blockUseAtFeet} matcher sets are not shipped: they reference
+ * WorldGuard-internal types this layer does not provide.
  */
 public class BukkitWorldConfiguration extends YamlWorldConfiguration {
+
+    private static final ChestProtection NO_CHEST_PROTECTION = new ChestProtection() {
+        @Override
+        public boolean isProtected(final Location block, final LocalPlayer player) {
+            return false;
+        }
+
+        @Override
+        public boolean isProtectedPlacement(final Location block, final LocalPlayer player) {
+            return false;
+        }
+
+        @Override
+        public boolean isAdjacentChestProtected(final Location searchBlock, final LocalPlayer player) {
+            return false;
+        }
+    };
 
     public Set<PotionEffectType> blockPotions = new HashSet<>(0);
     public boolean usePaperEntityOrigin;
@@ -38,6 +56,10 @@ public class BukkitWorldConfiguration extends YamlWorldConfiguration {
 
     @Override
     public void loadConfiguration() {
+    }
+
+    public ChestProtection getChestProtection() {
+        return NO_CHEST_PROTECTION;
     }
 
     public boolean isChestProtected(final Location location, final LocalPlayer player) {

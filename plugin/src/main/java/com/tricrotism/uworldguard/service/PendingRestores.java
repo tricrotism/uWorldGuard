@@ -1,5 +1,6 @@
 package com.tricrotism.uworldguard.service;
 
+import com.tricrotism.uworldguard.config.ConfigFile;
 import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
 import org.bukkit.GameMode;
 import org.bukkit.configuration.ConfigurationSection;
@@ -47,8 +48,9 @@ import java.util.logging.Level;
  * pending covers them all.
  *
  * <p>The file is read and deleted at enable, replayed as those players log in, and written out again
- * at disable with whatever is still outstanding. Absent file, empty file and unreadable file all mean
- * the same thing: nothing to undo.
+ * at disable with whatever is still outstanding. An absent or empty file means that there is nothing to
+ * undo. What an unreadable one said cannot be undone any more, so the console says so and the file is
+ * kept under another name.
  */
 @NullMarked
 public final class PendingRestores {
@@ -73,6 +75,7 @@ public final class PendingRestores {
      */
     private static final long FLUSH_DELAY_SECONDS = 1L;
 
+    private static final String DAMAGED = "pending-restores.yml.damaged";
     private static final String GAME_MODE = "game-mode";
     private static final String WALK_SPEED = "walk-speed";
     private static final String FLY_SPEED = "fly-speed";
@@ -107,6 +110,14 @@ public final class PendingRestores {
         if (!file.exists()) {
             return;
         }
+        final String problem = ConfigFile.problem(target);
+        if (problem != null) {
+            plugin.getLogger().severe("pending-restores.yml cannot be read: " + problem + ". Players who were in a region"
+                + " with game-mode, walk-speed, fly-speed or fly when the server last stopped may keep what it gave them."
+                + " Check their game mode and flight." + (moveAside() ? " The file is kept as " + DAMAGED + ", and what"
+                + " can still be read in it names those players." : ""));
+            return;
+        }
         final YamlConfiguration cfg = YamlConfiguration.loadConfiguration(file);
         for (final String key : cfg.getKeys(false)) {
             final ConfigurationSection section = cfg.getConfigurationSection(key);
@@ -131,6 +142,20 @@ public final class PendingRestores {
             dirty.set(true);
             plugin.getLogger().info("Holding " + outstanding.size() + " player state override(s) that"
                 + " the last shutdown could not undo; they will be restored as those players log in.");
+        }
+    }
+
+    /**
+     * Keeps a file that cannot be read out of the way of the next write, in place of an older one.
+     *
+     * @return whether it could be moved
+     */
+    private boolean moveAside() {
+        try {
+            Files.move(target, target.resolveSibling(DAMAGED), StandardCopyOption.REPLACE_EXISTING);
+            return true;
+        } catch (final IOException _) {
+            return false;
         }
     }
 

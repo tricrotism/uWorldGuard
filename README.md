@@ -544,19 +544,32 @@ WorldEdit's folder before you start the server again.
 
 The console names the world, the reason and what to repair. Players who are refused see `world-locked` from
 `messages.yml`. Nothing is saved for a locked world and its regions can't be edited, so what is stored stays as it is.
-uWorldGuard tries again after 10 seconds and then less and less often, up to every 5 minutes. After a repair,
-`/wg reload` tries at once, and the world unlocks without a restart. A world with no stored regions at all is a new one,
-and is open as usual.
+Staff with `uworldguard.reload` get the reason and the remedy in chat, when a world locks, when they join while one is
+locked, and when it is open again.
+
+uWorldGuard tries again after 10 seconds and then less and less often, up to every 5 minutes. A repaired file that has
+its first and last line opens its world within about 10 seconds. One without them, from an older version, waits for its
+turn and until nobody has written to it for a minute, since a half uploaded one can't be told from a complete one. Once
+your upload is through, `/wg reload` tries at once. No restart is needed. If you delete a damaged file, its world stays
+locked until you put another one there or run `/wg reload`, which then opens it without regions. A world that never had
+stored regions is a new one, and is open as usual.
 
 If uWorldGuard itself fails while starting, every world is locked in the same way until the server is restarted, and the
-console shows the error. `/wg reload` can't undo that.
+console shows the error. `/wg reload` can't undo that. Staff with `uworldguard.reload` are told when they join, and
+`/wg bypass` works as always, so staff with `uworldguard.bypass` can go on working until the restart.
+
+Parts nobody needs to be protected only cost themselves when they fail: menus, statistics, the update check, the log
+files of the blacklist. So does the `disable-collision` flag, and the console then says that this flag doesn't work until
+a restart. A mistake in `messages.yml` locks nothing either. The built-in messages are shown until you have repaired the
+file and run `/wg reload`.
 
 A region file ends with `# end of regions`. If its first line is there and that last line isn't, the file was cut off
 and the world is locked, so keep both when you edit it by hand. Add regions between them. Whatever stands outside of them
 is read as part of the file too, and a mistake there locks the world like one in between. So does anything that is there
 twice, since only one of the two could be loaded: a second `regions:` line, two regions with the same name, or a second
-`flags:` in one region. The console names it. With both lines there, a file may be left without any regions. In a file
-without them, write `regions: {}` for that.
+`flags:` in one region. The console names it and the lines it is in, counted as your editor does. With both lines there,
+a file may be left without any regions. In a file without them, write `regions: {}` for that. If you deleted the last
+line yourself and no region is missing, add it again. Save the file as UTF-8.
 
 The `regions` folder or a single region file can be a link to another drive. While that drive is missing, the worlds
 stay locked and the link is left alone.
@@ -827,6 +840,14 @@ plugins, …) link against a bundled compatibility layer that answers with uWorl
 - **Importing** with `/wg migrate worldguard` (`uworldguard.admin.migrate`) warns when a world's `__global__` has
   members or owners, since building outside every region is then limited to them. An imported `spawn` flag with no
   group gets the `members` group, as WorldGuard implies.
+- **Staff and other plugins:** ChestShop, LWC, BreweryX and others let staff past their region check. They go by
+  `/uwg bypass`, so it has to be on. The permission alone does nothing, and neither does
+  `worldguard.region.bypass.<world>`. When a plugin asks whether a player may claim, redefine or otherwise change a
+  region, WorldGuard's documented permissions count (`worldguard.region.claim`,
+  `worldguard.region.redefine.own.<region>` and so on), and so does uWorldGuard's own one for the same command.
+- **Not there:** WorldGuard's own commands, listeners, blacklist and storage classes. WGExtender and
+  WorldGuard-Translator change WorldGuard through those, so they do not work with uWorldGuard. BlokClaims needs one
+  only for undoing its import from other claim plugins.
 - **Group flags** (`group.<name>` domains) resolve from the `group.<name>` permission node, which is what Vault-backed
   permissions plugins publish. Offline players never match.
 - `/uwg compat` shows whether the layer is active, what API surface plugins have used, and which calls hit unimplemented

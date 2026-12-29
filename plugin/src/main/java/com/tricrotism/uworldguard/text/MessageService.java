@@ -1,5 +1,6 @@
 package com.tricrotism.uworldguard.text;
 
+import com.tricrotism.uworldguard.config.ConfigFile;
 import com.tricrotism.uworldguard.config.ConfigUpdater;
 import com.tricrotism.uworldguard.flags.Flag;
 import com.tricrotism.uworldguard.flags.Flags;
@@ -81,17 +82,23 @@ public final class MessageService {
      * Every region thread reads {@code templates} while {@code /uwg reload} writes it, and a clear
      * left a window in which every message on the server was missing — denials, greetings and all —
      * for the width of a YAML parse.
+     *
+     * <p>A file that cannot be read changes nothing. At the start there is nothing yet, and without any
+     * message players would be refused in silence, so the packaged ones are used.
      */
     private void load() {
-        final YamlConfiguration cfg = new YamlConfiguration();
+        YamlConfiguration cfg = new YamlConfiguration();
         try {
             cfg.load(file);
-        } catch (final InvalidConfigurationException e) {
-            plugin.getLogger().log(Level.SEVERE, "messages.yml is not valid YAML, keeping the messages"
-                + " already loaded", e);
-            return;
-        } catch (final IOException e) {
-            plugin.getLogger().log(Level.WARNING, "Could not read messages.yml", e);
+        } catch (final InvalidConfigurationException | IOException | RuntimeException e) {
+            final YamlConfiguration packaged = templates.isEmpty() ? ConfigUpdater.packaged(plugin, "messages.yml") : null;
+            plugin.getLogger().log(Level.SEVERE, "messages.yml cannot be read: " + ConfigFile.problem(file.toPath()) + ". "
+                + (packaged == null ? "The messages already loaded stay" : "The built-in messages are shown instead")
+                + ". Repair the file and run /uwg reload.", e);
+            if (packaged == null) {
+                return;
+            }
+            cfg = packaged;
         }
         this.cooldownMillis = Math.max(0L, cfg.getLong("cooldown-seconds", 3L)) * 1000L;
         final ConfigurationSection section = cfg.getConfigurationSection("messages");
@@ -178,7 +185,7 @@ public final class MessageService {
         final YamlConfiguration cfg = new YamlConfiguration();
         try {
             cfg.load(file);
-        } catch (final InvalidConfigurationException e) {
+        } catch (final InvalidConfigurationException | RuntimeException e) {
             plugin.getLogger().log(Level.WARNING, "messages.yml is not valid YAML, so it was not saved"
                 + " over. Fix the file and run /uwg reload.", e);
             return;
