@@ -1040,7 +1040,8 @@ public final class RegionContainerImpl implements RegionContainer {
      * otherwise keep the server from stopping. Worlds are written one after another, and one that
      * takes long only delays the next for a while, so a single stuck world does not cost the others
      * their save. The ones that failed are tried again after a pause they share, long enough for a
-     * database that is restarting. A world not written in time keeps what its last successful save
+     * database that is restarting. One that is switched off refuses connections in just the same way, so
+     * the pauses are only skipped when no failed world has anything to lose. A world not written in time keeps what its last successful save
      * stored.
      *
      * <p>Each save has a virtual thread because interrupting one closes the socket it is blocked on.
@@ -1053,6 +1054,7 @@ public final class RegionContainerImpl implements RegionContainer {
         stopping = true;
         final long limit = limitSeconds > 0 ? TimeUnit.SECONDS.toNanos(limitSeconds) : Long.MAX_VALUE / 2;
         final long end = System.nanoTime() + limit;
+        store.stopping(limitSeconds > 0 ? Math.clamp(limitSeconds / 3, 1, 60) : 60);
         final long deadline = System.nanoTime() + Math.min(limit, TimeUnit.SECONDS.toNanos(waitSeconds));
         for (final UnloadSave save : unloadSaves.values()) {
             waitThrough(wait -> save.attempt.await(wait, TimeUnit.NANOSECONDS), deadline - System.nanoTime());
@@ -1069,7 +1071,7 @@ public final class RegionContainerImpl implements RegionContainer {
         for (int round = 0; ; round++) {
             runFinalSaves(open, end);
             open.removeIf(save -> !save.thread.isAlive() && save.failure == null);
-            final boolean failed = open.stream().anyMatch(save -> save.failure != null);
+            final boolean failed = open.stream().anyMatch(save -> save.failure != null && !losesNothing(save, false));
             if (!failed || round == finalRetryMillis.length
                 || end - System.nanoTime() <= TimeUnit.MILLISECONDS.toNanos(finalRetryMillis[round])) {
                 break;
@@ -1109,6 +1111,7 @@ public final class RegionContainerImpl implements RegionContainer {
     private boolean losesNothing(final FinalSave save, final boolean hangs) {
         final RegionManager manager = save.manager;
         if (takeEdited(manager)) {
+            manager.uwgMarkUnsaved();
             return false;
         }
         if (neverEdited.contains(manager) && holdsNothing(manager)) {

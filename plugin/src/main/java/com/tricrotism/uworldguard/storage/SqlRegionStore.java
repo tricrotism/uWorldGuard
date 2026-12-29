@@ -13,15 +13,20 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.sql.*;
+import java.time.Duration;
 import java.util.Arrays;
 import java.util.Enumeration;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.LockSupport;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import java.util.regex.Matcher;
@@ -96,6 +101,19 @@ public final class SqlRegionStore implements RegionStore {
      * Worlds whose size has been warned about since startup.
      */
     private final Set<String> warnedWorlds = ConcurrentHashMap.newKeySet();
+
+    /**
+     * The mark of each world's last save, by world, until the database has confirmed it, see
+     * {@link #replaceEarlierSave}.
+     */
+    private final Map<String, String> unanswered = new ConcurrentHashMap<>();
+    private final Set<RunningSave> runningSaves = ConcurrentHashMap.newKeySet();
+    /**
+     * Half a megabit. A save that gets through slower than this can only finish with a longer read timeout.
+     */
+    private static final int SLOWEST_BYTES_PER_SECOND = 1 << 16;
+    private static final Duration LOOK_AT_SAVE = Duration.ofSeconds(1);
+    private static final Pattern SOCKET_TIMEOUT = Pattern.compile("socketTimeout=(\\d{1,10})");
 
     public SqlRegionStore(
         final String url,
@@ -431,6 +449,7 @@ public final class SqlRegionStore implements RegionStore {
                 out.write(2);
             }
             try (Connection connection = connect(directory); Statement statement = connection.createStatement()) {
+                replaceEarlierSave(connection, worldName);
                 connection.setAutoCommit(false);
                 try {
                     statement.execute("LOAD DATA LOCAL INFILE '"
@@ -498,6 +517,154 @@ public final class SqlRegionStore implements RegionStore {
         final String worldName, final String data, final byte[] bytes, final byte[] hash
     ) throws SQLException, IOException {
         storedHashes.remove(worldName);
+        final long limit = saveLimitNanos(bytes.length);
+        if (limit > 0) {
+            sendWithin(limit, worldName, data, bytes);
+        } else {
+            send(worldName, data, bytes);
+        }
+        storedHashes.put(worldName, hash);
+    }
+
+    /**
+     * How long a save may take before its connection is ended: the connect timeout, twice the read
+     * timeout, since MySQL's driver waits it out a second time on an encrypted connection, and the time
+     * the document takes at {@link #SLOWEST_BYTES_PER_SECOND}.
+     *
+     * @return 0 for no limit, on a backend without timeouts or when the read timeout is off
+     */
+    private long saveLimitNanos(final int bytes) {
+        if (packetLimit == Long.MAX_VALUE) {
+            return 0;
+        }
+        final Matcher own = SOCKET_TIMEOUT.matcher(url);
+        final long silence = own.find() ? Long.parseLong(own.group(1)) : readTimeoutMillis;
+        return silence == 0 ? 0 : TimeUnit.MILLISECONDS.toNanos(connectTimeoutMillis + 2 * silence)
+            + TimeUnit.SECONDS.toNanos(bytes / SLOWEST_BYTES_PER_SECOND);
+    }
+
+    /**
+     * Saves on a virtual thread and ends it when the time is up. The read timeout does not cover a
+     * database that stops taking in what is sent, and closing the connection from another thread hangs
+     * in MySQL's driver. Interrupting a virtual thread closes the socket it is blocked on.
+     *
+     * <p>Returns only once that thread has ended, so the caller's lock on the world still keeps two
+     * saves of it apart. An interrupt of the caller ends the save too.
+     */
+    private void sendWithin(
+        final long limit, final String worldName, final String data, final byte[] bytes
+    ) throws SQLException, IOException {
+        final FutureTask<@Nullable Void> task = new FutureTask<>(() -> {
+            send(worldName, data, bytes);
+            return null;
+        });
+        final RunningSave save = new RunningSave(System.nanoTime() + limit);
+        runningSaves.add(save);
+        final Thread thread = Thread.ofVirtual().name("uWorldGuard database save " + worldName).start(task);
+        boolean late = false;
+        boolean interrupted = false;
+        while (thread.isAlive()) {
+            try {
+                if (!thread.join(LOOK_AT_SAVE) && System.nanoTime() - save.end >= 0) {
+                    late = true;
+                    thread.interrupt();
+                }
+            } catch (final InterruptedException _) {
+                interrupted = true;
+                thread.interrupt();
+            }
+        }
+        runningSaves.remove(save);
+        if (interrupted) {
+            Thread.currentThread().interrupt();
+        }
+        if (task.state() == Future.State.FAILED) {
+            throw failure(worldName, task.exceptionNow(), late);
+        }
+    }
+
+    private static SQLException failure(final String worldName, final Throwable cause, final boolean late) {
+        if (late) {
+            return new SQLException("World '" + worldName + "' was not saved: the database stopped taking in its"
+                + " regions, so the connection was ended", cause);
+        }
+        return cause instanceof final SQLException sql ? sql : new SQLException(cause);
+    }
+
+    private static final class RunningSave {
+        volatile long end;
+
+        RunningSave(final long end) {
+            this.end = end;
+        }
+    }
+
+    @Override
+    public void stopping(final long seconds) {
+        final long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds);
+        for (final RunningSave save : runningSaves) {
+            if (end - save.end < 0) {
+                save.end = end;
+            }
+        }
+    }
+
+    /**
+     * Makes sure an earlier save of this world that never got an answer cannot still be carried out
+     * after the coming one, then marks {@code connection} the same way for the next save.
+     *
+     * <p>What was sent can reach the database long after this side has given up, when a silent network
+     * comes back, and an upload waiting there also keeps the row locked. Each save therefore holds a
+     * named lock on its connection. While the database still counts the lock as held, that connection is
+     * alive there and is killed, which a login may always do to its own. A name is never used twice, so
+     * no other connection can be hit.
+     *
+     * <p>Clusters can refuse named locks, and saves then work without this.
+     *
+     * @throws SQLException when the earlier save is still there after a few seconds
+     */
+    private void replaceEarlierSave(final Connection connection, final String worldName) throws SQLException {
+        final String earlier = unanswered.get(worldName);
+        try (Statement statement = connection.createStatement()) {
+            if (earlier != null) {
+                endEarlierSave(statement, worldName, earlier);
+                unanswered.remove(worldName);
+            }
+            final String mark = "uworldguard-" + UUID.randomUUID();
+            try {
+                statement.execute("DO GET_LOCK('" + mark + "', 0)");
+            } catch (final SQLException _) {
+                return;
+            }
+            unanswered.put(worldName, mark);
+        }
+    }
+
+    private static void endEarlierSave(
+        final Statement statement, final String worldName, final String mark
+    ) throws SQLException {
+        final SQLException failure = new SQLException("World '" + worldName + "' was not saved: an earlier save of it is"
+            + " still being carried out in the database");
+        for (int tries = 0; tries < 50; tries++) {
+            final String holder;
+            try (ResultSet rs = statement.executeQuery("SELECT IS_USED_LOCK('" + mark + "')")) {
+                rs.next();
+                holder = rs.getString(1);
+            }
+            if (holder == null) {
+                return;
+            }
+            try {
+                statement.execute("KILL " + holder);
+            } catch (final SQLException e) {
+                failure.addSuppressed(e);
+            }
+            LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(100));
+        }
+        throw failure;
+    }
+
+    private void send(final String worldName, final String data, final byte[] bytes) throws SQLException, IOException {
         final long size = packetSize(bytes);
         boolean large = false;
         try (Connection connection = connect(null)) {
@@ -511,6 +678,9 @@ public final class SqlRegionStore implements RegionStore {
             if (large && uploadsAllowed) {
                 upload(worldName, data, bytes);
             } else {
+                if (packetLimit != Long.MAX_VALUE) {
+                    replaceEarlierSave(connection, worldName);
+                }
                 upsert(connection, worldName, data);
             }
         } catch (final SQLException | IOException e) {
@@ -528,7 +698,7 @@ public final class SqlRegionStore implements RegionStore {
             throw new SQLException("World '" + worldName + "' was not saved: its region data is " + megabytes(size)
                 + " and the database takes " + megabytes(packetLimit) + " in one statement. " + advice(size), e);
         }
-        storedHashes.put(worldName, hash);
+        unanswered.remove(worldName);
     }
 
     private void upsert(final Connection connection, final String worldName, final String data) throws SQLException {

@@ -473,6 +473,11 @@ public final class UniverseRegionStore implements RegionStore, RegionLifecycleLi
     }
 
     @Override
+    public void stopping(final long seconds) {
+        legacy.stopping(seconds);
+    }
+
+    @Override
     public void close() {
         for (final WorldIndex index : indexes.values()) {
             index.flush();

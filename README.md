@@ -518,8 +518,8 @@ only see that for an SQLite file. To move a world by hand, stop the server first
   name. Make the row if there is none.
 - SQL to YAML: save the text from `data` as `regions/<world>.yml`.
 
-A MySQL or MariaDB server that stops answering makes a load or save fail after `storage.sql.read-timeout-seconds` (120).
-Autosaves try again at the next one. A world that was unloaded meanwhile stays in memory and is tried again, less and
+A MySQL or MariaDB server that stops answering makes a load or save fail after `storage.sql.read-timeout-seconds` (120),
+or twice that with the MySQL driver on an encrypted connection. Autosaves try again at the next one. A world that was unloaded meanwhile stays in memory and is tried again, less and
 less often, until it is stored. If it is loaded again first, it stays locked until then. When the server stops, the
 final saves get `storage.shutdown-save-limit-seconds` (180) in total. A world that could not be saved by then is named
 in the console and keeps what its last save stored.

@@ -20,6 +20,8 @@ storage:
     # silent cannot keep it from stopping. A world not saved by then is named in the console and loses
     # the changes made since its last save. Files and SQLite finish in a second or two even with
     # 100,000 regions. 0 waits for as long as it takes.
+    # A database that refuses connections holds the stop up by about 10 seconds when there are changes
+    # to save, because one that is just restarting refuses them too.
     shutdown-save-limit-seconds: 180
     sql:
         enabled: false
@@ -34,8 +36,11 @@ storage:
         # Seconds to wait for a reply from a MySQL or MariaDB server that has gone silent before the
         # load or save fails. A failed autosave is tried again at the next one. Too low and a large
         # world can never be saved over a slow link: 100,000 regions take about 30 seconds at
-        # 10 Mbit/s. 0 waits forever. The MySQL driver can take twice as long on an encrypted
-        # connection. Ignored for SQLite, and when the URL already sets socketTimeout.
+        # 10 Mbit/s. 0 waits forever.
+        # On an encrypted connection, the default with MySQL 8, the MySQL driver waits twice this long.
+        # A save also ends when the database stops taking in what is sent. That takes twice this
+        # long, plus the connect timeout and the time the world needs at half a megabit per second.
+        # Ignored for SQLite. A socketTimeout in the URL is used instead, in milliseconds.
         read-timeout-seconds: 120
 
 selection:

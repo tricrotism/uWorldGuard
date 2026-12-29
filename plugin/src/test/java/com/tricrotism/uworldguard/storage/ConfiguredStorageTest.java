@@ -287,7 +287,8 @@ class ConfiguredStorageTest {
         for (final Method method : RegionStore.class.getMethods()) {
             final Object[] arguments = new Object[method.getParameterCount()];
             for (int i = 0; i < arguments.length; i++) {
-                arguments[i] = method.getParameterTypes()[i] == String.class ? "world" : new RegionManager();
+                final Class<?> type = method.getParameterTypes()[i];
+                arguments[i] = type == String.class ? "world" : type == long.class ? (Object) 1L : new RegionManager();
             }
             expected.add(method.getName());
             try {

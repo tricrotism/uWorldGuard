@@ -72,6 +72,13 @@ class FinalSaveTest {
             order.add("saved " + worldName);
             written.merge(worldName, 1, Integer::sum);
         }
+
+        final List<Long> hurried = new ArrayList<>();
+
+        @Override
+        public void stopping(final long seconds) {
+            hurried.add(seconds);
+        }
     }
 
     private final Store store = new Store();
@@ -128,6 +135,31 @@ class FinalSaveTest {
         assertTrue(log.stream().anyMatch(line -> line.startsWith("SEVERE Failed to save regions for world spawn")
             && line.contains("are lost")));
         assertTrue(millis >= 500 && millis < 5000, millis + " ms");
+    }
+
+    @Test
+    void nothingIsWaitedForWhenNoWorldHasAnythingToLose() {
+        store.stored = manager -> manager.addRegion(new ProtectedCuboidRegion("claim", BlockVector3.at(0, 0, 0), BlockVector3.at(9, 9, 9)));
+        for (final String name : List.of("world", "world_nether", "spawn", "hub")) {
+            store.failures.put(name, 1000);
+            store.held.add(name);
+        }
+        container = new RegionContainerImpl(plugin, store, 20_000);
+        container.loadAll();
+        final long start = System.nanoTime();
+        container.saveAllBlocking(0, 30);
+
+        assertTrue(System.nanoTime() - start < TimeUnit.SECONDS.toNanos(5));
+        assertEquals(4, log.stream().filter(line -> line.contains("nothing is lost")).count(), log.toString());
+        assertEquals(List.of(), lost());
+    }
+
+    @Test
+    void anAutosaveStillRunningAtTheStopIsHurried() {
+        container.saveAllBlocking(0, 30);
+        container = new RegionContainerImpl(plugin, store, 200);
+        container.saveAllBlocking(0, 0);
+        assertEquals(List.of(10L, 60L), store.hurried);
     }
 
     @Test
@@ -214,6 +246,7 @@ class FinalSaveTest {
     @Test
     void anUnloadSaveStillWaitingAtTheStopIsOneOfTheFinalSaves() throws Exception {
         store.failures.put("spawn", 2);
+        edited("spawn");
         container.unload(server.getWorld("spawn"));
         untilAsked(1);
         assertNull(store.written.get("spawn"));

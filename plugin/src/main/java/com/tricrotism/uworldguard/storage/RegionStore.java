@@ -109,6 +109,13 @@ public interface RegionStore {
     default void retryNow() {}
 
     /**
+     * The server is stopping and the final saves come next, so a save already running may take at most
+     * {@code seconds} more. One that hangs would otherwise use up the time the final save of the same
+     * world needs. Saves that begin later are not affected.
+     */
+    default void stopping(final long seconds) {}
+
+    /**
      * Release anything the backend registered outside this plugin, after the final save. A file-backed
      * store holds nothing, so the default does nothing.
      */

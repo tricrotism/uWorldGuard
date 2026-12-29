@@ -11,6 +11,8 @@ import java.sql.*;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.logging.Logger;
 
 /**
@@ -26,7 +28,31 @@ final class FakeDatabase implements Driver, AutoCloseable {
         /** The server does not know the statement. */
         UNSUPPORTED,
         /** The server stores half of an uploaded value and reports success. */
-        CUT_SHORT
+        CUT_SHORT,
+        /** The server stops reading, so the statement only ends when its thread is interrupted. */
+        STUCK,
+        /** No reply comes, and the statement reaches the server at {@link #arriveLate}. */
+        LATE
+    }
+
+    /**
+     * A statement still on its way, on a connection the server believes to be open.
+     */
+    private record Late(int connection, Runnable statement) {}
+
+    private final List<Late> late = new CopyOnWriteArrayList<>();
+    private final Map<String, Integer> locks = new ConcurrentHashMap<>();
+    private final AtomicInteger connectionIds = new AtomicInteger();
+    private final AtomicInteger writing = new AtomicInteger();
+    final AtomicInteger mostWritingAtOnce = new AtomicInteger();
+    /**
+     * Whether the server refuses named locks, as some clusters do.
+     */
+    volatile boolean noLocks;
+
+    void arriveLate() {
+        late.forEach(each -> each.statement().run());
+        late.clear();
     }
 
     final String url;
@@ -102,10 +128,11 @@ final class FakeDatabase implements Driver, AutoCloseable {
         }
         final Connection[] self = new Connection[1];
         final Map<String, String> uncommitted = new HashMap<>();
+        final int id = connectionIds.incrementAndGet();
         self[0] = proxy(Connection.class, (_, method, args) -> switch (method.getName()) {
             case "getMetaData" -> proxy(DatabaseMetaData.class, (_, _, _) -> "MariaDB");
-            case "createStatement" -> statement(null, uncommitted);
-            case "prepareStatement" -> statement((String) args[0], uncommitted);
+            case "createStatement" -> statement(null, uncommitted, id);
+            case "prepareStatement" -> statement((String) args[0], uncommitted, id);
             case "getAutoCommit" -> true;
             case "commit" -> {
                 rows.putAll(uncommitted);
@@ -118,6 +145,9 @@ final class FakeDatabase implements Driver, AutoCloseable {
             }
             case "close" -> {
                 open.remove(self[0]);
+                if (late.stream().noneMatch(each -> each.connection() == id)) {
+                    locks.values().removeIf(holder -> holder == id);
+                }
                 yield null;
             }
             default -> null;
@@ -126,7 +156,9 @@ final class FakeDatabase implements Driver, AutoCloseable {
         return self[0];
     }
 
-    private Statement statement(final @Nullable String prepared, final Map<String, String> uncommitted) {
+    private Statement statement(
+        final @Nullable String prepared, final Map<String, String> uncommitted, final int connection
+    ) {
         final String[] values = new String[3];
         return proxy(PreparedStatement.class, (_, method, args) -> switch (method.getName()) {
             case "setString" -> {
@@ -134,9 +166,20 @@ final class FakeDatabase implements Driver, AutoCloseable {
                 yield null;
             }
             case "execute", "executeQuery", "executeUpdate" ->
-                run(args == null ? prepared : (String) args[0], values, uncommitted);
+                run(args == null ? prepared : (String) args[0], values, uncommitted, connection);
             default -> null;
         });
+    }
+
+    private void stopReading() throws SQLException {
+        mostWritingAtOnce.accumulateAndGet(writing.incrementAndGet(), Math::max);
+        try {
+            new CountDownLatch(1).await();
+        } catch (final InterruptedException e) {
+            throw new SQLNonTransientConnectionException("closed by interrupt", "08S01", e);
+        } finally {
+            writing.decrementAndGet();
+        }
     }
 
     /**
@@ -146,11 +189,18 @@ final class FakeDatabase implements Driver, AutoCloseable {
     private static final int LARGEST_PACKET = (1 << 24) - 1;
 
     private @Nullable Object run(
-        final String sql, final String[] values, final Map<String, String> uncommitted
+        final String sql, final String[] values, final Map<String, String> uncommitted, final int connection
     ) throws SQLException, IOException {
         final String verb = sql.substring(0, sql.indexOf(' '));
         statements.add(sql);
         final Fault fault = faults.remove(verb);
+        if (fault == Fault.STUCK) {
+            stopReading();
+        }
+        if (fault == Fault.LATE) {
+            late.add(new Late(connection, () -> rows.put(values[1], values[2])));
+            throw new SQLNonTransientConnectionException("no reply", "08S01");
+        }
         if (fault == Fault.LOST) {
             throw new SQLNonTransientConnectionException("connection lost", "08S01");
         }
@@ -159,7 +209,28 @@ final class FakeDatabase implements Driver, AutoCloseable {
             throw new SQLSyntaxErrorException("unknown syntax", "42000");
         }
         final Object result = switch (verb) {
+            case "DO" -> {
+                if (noLocks) {
+                    throw new SQLException("named locks are not supported here", "HY000", 1105);
+                }
+                locks.put(sql.split("'")[1], connection);
+                yield false;
+            }
+            case "KILL" -> {
+                final int target = Integer.parseInt(sql.substring(5));
+                late.removeIf(each -> each.connection() == target);
+                locks.values().removeIf(holder -> holder == target);
+                yield false;
+            }
             case "SELECT" -> {
+                if (sql.contains("IS_USED_LOCK")) {
+                    final Integer holder = locks.get(sql.split("'")[1]);
+                    yield proxy(ResultSet.class, (_, method, _) -> switch (method.getName()) {
+                        case "next" -> true;
+                        case "getString" -> holder == null ? null : holder.toString();
+                        default -> null;
+                    });
+                }
                 final boolean settings = sql.contains("@@");
                 final String value = settings ? null : uncommitted.getOrDefault(values[1], rows.get(values[1]));
                 if (value != null && Math.min(value.length(), LARGEST_PACKET) > packetLimit) {

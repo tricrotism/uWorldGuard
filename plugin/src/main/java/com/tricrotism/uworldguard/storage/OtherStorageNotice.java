@@ -126,6 +126,11 @@ final class OtherStorageNotice implements RegionStore {
     }
 
     @Override
+    public void stopping(final long seconds) {
+        store.stopping(seconds);
+    }
+
+    @Override
     public void close() {
         store.close();
     }
