@@ -12,17 +12,20 @@ import org.yaml.snakeyaml.events.CollectionStartEvent;
 import org.yaml.snakeyaml.events.Event;
 import org.yaml.snakeyaml.events.MappingStartEvent;
 import org.yaml.snakeyaml.events.ScalarEvent;
+import org.yaml.snakeyaml.nodes.MappingNode;
 import org.yaml.snakeyaml.nodes.NodeId;
+import org.yaml.snakeyaml.nodes.NodeTuple;
 import org.yaml.snakeyaml.nodes.ScalarNode;
+import org.yaml.snakeyaml.nodes.SequenceNode;
 import org.yaml.snakeyaml.nodes.Tag;
 import org.yaml.snakeyaml.resolver.Resolver;
 
 import java.io.StringReader;
 import java.util.ArrayDeque;
 import java.util.Deque;
-import java.util.HashSet;
+import java.util.HashMap;
 import java.util.Locale;
-import java.util.Set;
+import java.util.Map;
 
 /**
  * Refuses a hand-written document in which Bukkit would leave something out without a word, so that the
@@ -58,7 +61,10 @@ final class RegionNames {
     private static final class Level {
         final boolean mapping;
         final boolean ignoresCase;
-        final Set<String> names = new HashSet<>();
+        /**
+         * The line each name is in.
+         */
+        final Map<String, Integer> names = new HashMap<>();
         @Nullable String key;
 
         Level(final boolean mapping, final boolean ignoresCase) {
@@ -71,17 +77,58 @@ final class RegionNames {
     private final Resolver resolver = new Resolver();
     private final Values values = new Values();
     private @Nullable String region;
+    private int regionLine;
     private boolean inRegions;
 
     private RegionNames() {}
 
     static void check(final String text) throws InvalidConfigurationException {
-        final LoaderOptions options = new LoaderOptions();
-        options.setCodePointLimit(Integer.MAX_VALUE);
         final RegionNames names = new RegionNames();
-        for (final Event event : new Yaml(options).parse(new StringReader(text))) {
+        for (final Event event : events(text)) {
             names.read(event);
         }
+    }
+
+    /**
+     * The line region {@code id} starts in, for a document {@link #check} has nothing against.
+     */
+    static int lineOf(final String id, final String text) throws InvalidConfigurationException {
+        final RegionNames names = new RegionNames();
+        for (final Event event : events(text)) {
+            names.read(event);
+            if (names.inRegions && id.equals(names.region)) {
+                break;
+            }
+        }
+        return names.regionLine;
+    }
+
+    /**
+     * Whether the document says that there are no regions, with a value that stands for nothing. A file
+     * that was cut off cannot, as it ends before the value.
+     */
+    static boolean saysNone(final String text) {
+        if (!(new Yaml(options()).compose(new StringReader(text)) instanceof final MappingNode document)) {
+            return false;
+        }
+        for (final NodeTuple entry : document.getValue()) {
+            if (entry.getKeyNode() instanceof final ScalarNode name && name.getValue().equals(SECTION)) {
+                return entry.getValueNode() instanceof final SequenceNode list && list.getValue().isEmpty()
+                    || entry.getValueNode() instanceof final ScalarNode value && value.getTag().equals(Tag.NULL)
+                    && !value.getValue().isEmpty();
+            }
+        }
+        return false;
+    }
+
+    private static Iterable<Event> events(final String text) {
+        return new Yaml(options()).parse(new StringReader(text));
+    }
+
+    private static LoaderOptions options() {
+        final LoaderOptions options = new LoaderOptions();
+        options.setCodePointLimit(Integer.MAX_VALUE);
+        return options;
     }
 
     private void read(final Event event) throws InvalidConfigurationException {
@@ -109,8 +156,8 @@ final class RegionNames {
         }
         if (level.key != null) {
             if (inRegions && levels.size() == 2 && scalar != null && scalar.isPlain() && scalar.getValue().isEmpty()) {
-                throw new InvalidConfigurationException("region '" + level.key
-                    + "' has nothing under its name. Restore it, or delete that line if the region is not wanted");
+                throw new InvalidConfigurationException("region '" + level.key + "' in line " + regionLine
+                    + " has nothing under its name. Restore it, or delete that line if the region is not wanted");
             }
             level.key = null;
             return;
@@ -121,11 +168,18 @@ final class RegionNames {
             inRegions = name.equals(SECTION);
         } else if (levels.size() == 2) {
             region = name;
+            regionLine = scalar == null ? 0 : lineOf(scalar);
         }
-        if (scalar != null && inRegions && !(scalar.isPlain() && name.equals("<<"))
-            && !level.names.add(level.ignoresCase ? name.toLowerCase(Locale.ROOT) : name)) {
-            throw twice(name);
+        if (scalar != null && inRegions && !(scalar.isPlain() && name.equals("<<"))) {
+            final Integer before = level.names.put(level.ignoresCase ? name.toLowerCase(Locale.ROOT) : name, lineOf(scalar));
+            if (before != null) {
+                throw twice(name, before, lineOf(scalar));
+            }
         }
+    }
+
+    private static int lineOf(final Event event) {
+        return event.getStartMark().getLine() + 1;
     }
 
     private String nameOf(final ScalarEvent scalar) {
@@ -135,18 +189,22 @@ final class RegionNames {
         return tag.equals(Tag.STR) || tag.equals(Tag.MERGE) ? scalar.getValue() : values.of(tag, scalar);
     }
 
-    private InvalidConfigurationException twice(final String name) {
+    private InvalidConfigurationException twice(final String name, final int before, final int again) {
+        final String where = " (lines " + before + " and " + again + ")";
         return switch (levels.size()) {
-            case 1 -> new InvalidConfigurationException("it has more than one 'regions:' section, and only the last one"
-                + " could be loaded. Put all regions under one 'regions:' line");
-            case 2 -> regionTwice(name);
-            default -> new InvalidConfigurationException("'" + name + "' is there twice in region '" + region
-                + "', and only one of the two could be loaded. Put everything under one of them, or delete the other");
+            case 1 -> new InvalidConfigurationException("it has more than one 'regions:' section" + where + ", and only the"
+                + " last one could be loaded. Put all regions under one 'regions:' line");
+            case 2 -> regionTwice(name, where);
+            default -> new InvalidConfigurationException("'" + name + "' is there twice in region '" + region + "'" + where
+                + ", and only one of the two could be loaded. Put everything under one of them, or delete the other");
         };
     }
 
-    static InvalidConfigurationException regionTwice(final String id) {
-        return new InvalidConfigurationException("region '" + id
-            + "' is there twice, and only one of the two could be loaded. Rename or delete one of them");
+    /**
+     * @param where the two lines, or nothing when they are not known
+     */
+    static InvalidConfigurationException regionTwice(final String id, final String where) {
+        return new InvalidConfigurationException("region '" + id + "' is there twice" + where
+            + ", and only one of the two could be loaded. Rename or delete one of them");
     }
 }

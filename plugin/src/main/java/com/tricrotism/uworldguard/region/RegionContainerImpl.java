@@ -591,7 +591,7 @@ public final class RegionContainerImpl implements RegionContainer {
             : text.length() <= MAX_REASON ? text.strip() : text.substring(0, MAX_REASON).strip() + "...";
     }
 
-    private static final int MAX_REASON = 240;
+    private static final int MAX_REASON = 400;
 
     /**
      * Says so when a load has not ended after {@code seconds}, and again every few minutes while it

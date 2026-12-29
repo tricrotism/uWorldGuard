@@ -555,8 +555,9 @@ A region file ends with `# end of regions`. If its first line is there and that 
 and the world is locked, so keep both when you edit it by hand. Add regions between them. Whatever stands outside of them
 is read as part of the file too, and a mistake there locks the world like one in between. So does anything that is there
 twice, since only one of the two could be loaded: a second `regions:` line, two regions with the same name, or a second
-`flags:` in one region. The console names it. With both lines there, a file may be left without any regions. In a file
-without them, write `regions: {}` for that.
+`flags:` in one region. The console names it and the lines it is in, counted as your editor does. With both lines there,
+a file may be left without any regions. In a file without them, write `regions: {}` for that. If you deleted the last
+line yourself and no region is missing, add it again. Save the file as UTF-8.
 
 The `regions` folder or a single region file can be a link to another drive. While that drive is missing, the worlds
 stay locked and the link is left alone.
