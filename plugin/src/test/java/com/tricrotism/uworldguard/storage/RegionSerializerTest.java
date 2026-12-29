@@ -8,6 +8,8 @@ import com.tricrotism.uworldguard.util.BlockVector3;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.*;
 
@@ -139,6 +141,87 @@ class RegionSerializerTest {
 
         assertNull(serializer.streamed(manager));
         assertEquals(read(serializer.toYamlTree(manager)), read(serializer.toYaml(manager)));
+    }
+
+    private static final String CLAIM = "    type: cuboid\n    min: [0, 0, 0]\n    max: [9, 9, 9]\n";
+
+    private static Set<String> load(final String text) throws Exception {
+        final RegionManager manager = new RegionManager();
+        new RegionSerializer().fromYaml(text, manager);
+        final Set<String> ids = new TreeSet<>();
+        manager.getRegions().forEach(region -> ids.add(region.getId()));
+        return ids;
+    }
+
+    /**
+     * Bukkit leaves a name with nothing under it out, and the next save would then drop the region.
+     */
+    @Test
+    void aRegionNameWithNothingUnderItIsRefused() {
+        for (final String empty : List.of("  spawn:\n", "  spawn:   \n", "  spawn: # todo\n", "  \"spawn\":\r\n",
+            "  spawn:\n\n", "  spawn:\n  # its flags\n    # were here\n")) {
+            for (final String text : List.of("regions:\n" + empty + "  shop:\n" + CLAIM,
+                "regions:\n  shop:\n" + CLAIM + empty + "  mine:\n" + CLAIM,
+                "regions:\n  shop:\n" + CLAIM + empty + "version: 1\n")) {
+                final Exception refused = assertThrows(Exception.class, () -> load(text), text);
+                assertTrue(refused.getMessage().contains("spawn"), refused.getMessage());
+            }
+        }
+    }
+
+    /**
+     * What an admin may leave behind while editing: empty lists under a region, comments, wide or narrow
+     * indents, inline maps, and other sections that have empty names of their own.
+     */
+    @Test
+    void handEditedFilesThatHoldEveryRegionStillLoad() throws Exception {
+        assertEquals(Set.of("shop", "spawn"), load("regions:\n  spawn: # the town\n    # wide\n" + CLAIM
+            + "    owners:\n    members:\n    flags:\n  # between\n\n  shop: {type: cuboid, min: [1, 1, 1], max: [2, 2, 2]}\n"));
+        assertEquals(Set.of("shop", "spawn"), load(("regions:\n        spawn:\n" + CLAIM.replace("    ", "          ")
+            + "          flags:\n        shop:\n" + CLAIM.replace("    ", "         ")).replace("\n", "\r\n")));
+        assertEquals(Set.of("spawn"), load("notes:\n  spawn:\n  shop:\nregions:\n  spawn:\n" + CLAIM
+            + "    flags:\n      greeting: |\n        shop:\n        mine:\n      farewell: \"a\n         b:\"\nother:\n  shop:\n  x: 1\n"));
+        assertEquals(Set.of("spawn"), load("regions: {spawn: {type: cuboid, min: [1, 1, 1], max: [2, 2, 2]}}\n"));
+        assertEquals(Set.of(), load("regions: {}\n"));
+    }
+
+    /**
+     * Endings that look as if something were missing and are complete. A false alarm locks the world.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "# TODO ask Bob about:\n",
+        "#  old-shop:\n#    type: cuboid\n#    flags:\n",
+        "  # old-shop:\n",
+        "    flags:\n",
+        "    members:\n",
+        "    members:\n      players:\n",
+        "    owners:\n      players: []\n      groups:\n",
+        "    parent:\n",
+        "    flags:",
+        "    flags:\r\n\r\n",
+        "    flags:\n      greeting: |\n        Welcome!\n        Rules:\n",
+        "    flags:\n      greeting: >\n        Welcome!\n        Vote for us:",
+        "    flags:\n      greeting: \"Welcome\n  rules:\n  none\"\n",
+        "    flags:\n      greeting: 'Welcome\n  rules:\n\n  prices:\n  none'\n",
+        "    flags:\n      greeting: \"Welcome\n  rules:\"\n",
+        "other:\n  spawn:\n"
+    })
+    void anEndingThatOnlyLooksCutOffIsComplete(final String ending) throws Exception {
+        assertEquals(Set.of("spawn"), load("regions:\n  spawn:\n" + CLAIM + ending));
+        if (!ending.startsWith("other")) {
+            final String separate = ending.endsWith("\n") ? ending : ending + "\n";
+            assertEquals(Set.of("shop", "spawn"), load("regions:\n  spawn:\n" + CLAIM + separate + "  shop:\n" + CLAIM));
+        }
+    }
+
+    @Test
+    void anEmptyRegionIsFoundBehindTextThatOnlyLooksLikeOne() {
+        for (final String after : List.of("", "  shop:\n" + CLAIM)) {
+            final Exception refused = assertThrows(Exception.class, () -> load("regions:\n  spawn:\n" + CLAIM
+                + "    flags:\n      greeting: \"Welcome\n  rules:\n  none\"\n  market:\n" + after));
+            assertTrue(refused.getMessage().contains("'market'"), refused.getMessage());
+        }
     }
 
     @Test

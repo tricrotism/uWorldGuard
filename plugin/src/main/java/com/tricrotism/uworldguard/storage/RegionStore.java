@@ -15,9 +15,18 @@ import org.jspecify.annotations.Nullable;
 public interface RegionStore {
 
     /**
-     * Load all regions for a world into {@code manager}, which must be empty.
+     * Load all regions for a world into {@code manager}, which must be empty. A world nothing is stored
+     * for has no regions. Anything that is stored and cannot be read completely has to throw, since the
+     * world is then locked instead of opened without the missing regions, and never saved over them.
      */
     void load(String worldName, RegionManager manager) throws Exception;
+
+    /**
+     * Where a world's regions are stored, in words for a server admin who has to repair them.
+     */
+    default String location(final String worldName) {
+        return "the region storage";
+    }
 
     /**
      * Persist all regions currently in {@code manager}, whatever the backend holds already.
@@ -31,6 +40,14 @@ public interface RegionStore {
      */
     default void saveIfChanged(final String worldName, final RegionManager manager) throws Exception {
         save(worldName, manager);
+    }
+
+    /**
+     * Whether the backend is known to hold exactly these regions already, so nothing is lost with a save
+     * that failed. Only asked then, about a world nobody marked as edited.
+     */
+    default boolean holds(final String worldName, final RegionManager manager) throws Exception {
+        return false;
     }
 
     /**
@@ -51,6 +68,19 @@ public interface RegionStore {
      * off the main thread.
      */
     default void startupDone() {}
+
+    /**
+     * Whether the backend as a whole is not open. It then tells the console so itself, once for every
+     * world, and the worlds do not each repeat it.
+     */
+    default boolean isDown() {
+        return false;
+    }
+
+    /**
+     * An admin asked for another try, so the next load must not be answered from an earlier failure.
+     */
+    default void retryNow() {}
 
     /**
      * Release anything the backend registered outside this plugin, after the final save. A file-backed

@@ -1,10 +1,13 @@
 package com.tricrotism.uworldguard.listeners;
 
+import com.tricrotism.uworldguard.event.RegionsLoadedEvent;
 import com.tricrotism.uworldguard.region.RegionContainerImpl;
 import com.tricrotism.uworldguard.selection.WandSelectionProvider;
 import com.tricrotism.uworldguard.service.ChunkUnloadService;
 import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
+import org.bukkit.Bukkit;
 import org.bukkit.World;
+import org.bukkit.entity.Player;
 import org.bukkit.event.Event;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
@@ -92,9 +95,22 @@ public final class WorldListener implements Listener {
     }
 
     /**
+     * Regions can load long after the world, with players already standing in them. Without this a
+     * region's game mode, speed or flight reached them only once they next crossed a border.
+     */
+    @EventHandler
+    public void onRegionsLoaded(final RegionsLoadedEvent event) {
+        for (final Player player : Bukkit.getOnlinePlayers()) {
+            if (player.getWorld() == event.getWorld()) {
+                movement.refresh(player);
+            }
+        }
+    }
+
+    /**
      * Only once the unload is actually going ahead. {@link WorldUnloadEvent} is cancellable, and
      * dropping the world's manager on an unload another plugin then vetoes would leave that world
-     * loaded with no regions behind it — silently unprotected until the next restart.
+     * loaded and locked until its regions had been read again.
      */
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onWorldUnload(final WorldUnloadEvent event) {

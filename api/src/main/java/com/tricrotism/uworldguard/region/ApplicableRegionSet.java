@@ -135,6 +135,14 @@ public final class ApplicableRegionSet {
     }
 
     /**
+     * Whether this set comes from a world whose regions are not loaded, where everything harmful is
+     * refused. See {@link RegionManager#isLocked()}.
+     */
+    public boolean isLocked() {
+        return owner != null && owner.isLocked();
+    }
+
+    /**
      * Whether any region in the world this set came from sets {@code flag} at all — a bitset test, far
      * cheaper than {@link #queryValue}. Use it to skip resolving flags nobody on the server uses;
      * a {@code false} here guarantees {@code queryValue} would return {@code null}, because the global

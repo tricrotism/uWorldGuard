@@ -378,8 +378,12 @@ public final class RegionSerializer {
      * at a fraction of the time and memory. A document it refuses, such as a hand-edited one, has not
      * touched {@code manager} and goes through SnakeYAML whole.
      *
-     * @throws InvalidConfigurationException when the text is not YAML or holds a malformed region, in
-     *     which case {@code manager} may hold the regions before it
+     * <p>{@link #toYaml} always writes a {@code regions} section, an empty one for a world without
+     * regions, and never an empty region. A document without them is damaged, and reading it as a world
+     * without those regions would leave it unprotected and then save it that way.
+     *
+     * @throws InvalidConfigurationException when the text is not YAML, is not complete or holds a
+     *     malformed region, in which case {@code manager} may hold the regions before it
      */
     public void fromYaml(final String text, final RegionManager manager) throws InvalidConfigurationException {
         if (!fromStreamed(text, manager)) {
@@ -410,16 +414,21 @@ public final class RegionSerializer {
         final YamlConfiguration yaml = new YamlConfiguration();
         yaml.options().pathSeparator(SEPARATOR);
         yaml.loadFromString(text);
+        RegionNames.check(text);
         final ConfigurationSection root = yaml.getConfigurationSection("regions");
         if (root == null) {
-            return;
+            throw new InvalidConfigurationException("it holds nothing under 'regions:', so its regions may have been"
+                + " lost. If the world is meant to have none, write 'regions: {}' instead");
         }
 
         final Load load = new Load(manager);
         for (final String id : root.getKeys(false)) {
             final ConfigurationSection sec = root.getConfigurationSection(id);
             if (sec == null) {
-                continue;
+                throw new InvalidConfigurationException("Region '" + id + "' has no content");
+            }
+            if (manager.hasRegion(id)) {
+                throw RegionNames.regionTwice(id);
             }
 
             final ProtectedRegion region;
@@ -506,8 +515,8 @@ public final class RegionSerializer {
     /**
      * A shape this build does not know is treated as a malformed region rather than skipped. Skipping
      * it read as an empty line: the region simply was not there, and because the file is rewritten
-     * from what loaded, the next autosave erased it. Failing the world's load instead leaves the
-     * stored file alone, which is what the caller's {@code failedLoads} guard is for.
+     * from what loaded, the next autosave erased it. Failing the world's load instead locks the world
+     * and leaves the stored file alone.
      */
     private ProtectedRegion readRegion(final String id, final ConfigurationSection sec) {
         final String type = sec.getString("type", "cuboid");

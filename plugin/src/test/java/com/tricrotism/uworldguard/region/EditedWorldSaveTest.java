@@ -86,7 +86,7 @@ class EditedWorldSaveTest {
         container.unload(world);
         until(() -> calls.size() == 1);
         container.load(world);
-        until(() -> container.get(world) != null);
+        until(() -> !container.get(world).isLocked());
         container.unload(world);
         until(() -> calls.size() == 2);
         assertEquals("[write, if changed]", calls.toString());
@@ -96,7 +96,7 @@ class EditedWorldSaveTest {
     void theShutdownWritesAnEditedWorldAndLeavesOthersToTheStore() throws Exception {
         final WorldMock untouched = server.addSimpleWorld("untouched");
         container.load(untouched);
-        until(() -> container.get(untouched) != null);
+        until(() -> !container.get(untouched).isLocked());
         edit();
         container.saveAllBlocking(1, 30);
 

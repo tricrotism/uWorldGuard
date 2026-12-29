@@ -238,7 +238,7 @@ public final class RegionMenu {
     }
 
     private void promptPriority(final Player player, final ProtectedRegion region) {
-        if (MenuItems.denied(player, MenuItems.PRIORITY)) {
+        if (MenuItems.denied(player, MenuItems.PRIORITY, world, manager)) {
             return;
         }
         MenuItems.prompt(player, chatInput,
@@ -246,7 +246,7 @@ public final class RegionMenu {
                 Placeholder.unparsed("id", region.getId())),
             Integer.toString(region.getPriority()),
             raw -> {
-                if (MenuItems.denied(player, MenuItems.PRIORITY)) {
+                if (MenuItems.denied(player, MenuItems.PRIORITY, world, manager)) {
                     return;
                 }
                 try {
@@ -268,7 +268,7 @@ public final class RegionMenu {
                 .setName(Messages.format("<!i><yellow>Teleport here"))
                 .addLoreLines(Messages.format("<!i><gray>To the top of the region's centre")))
             .addClickHandler(MenuItems.once((_, click) -> {
-                if (MenuItems.denied(click.player(), MenuItems.TELEPORT)) {
+                if (MenuItems.denied(click.player(), MenuItems.TELEPORT, world, manager)) {
                     return;
                 }
                 click.player().closeInventory();
@@ -284,7 +284,7 @@ public final class RegionMenu {
                 Messages.format("<!i><gray>Removes the region and all its flags"),
                 Messages.format("<!i><dark_gray>Click twice to delete")),
             player -> {
-                if (MenuItems.denied(player, MenuItems.REMOVE)) {
+                if (MenuItems.denied(player, MenuItems.REMOVE, world, manager)) {
                     return;
                 }
                 // Removal goes by id, so a stale menu must not delete a region recreated under it.
@@ -340,7 +340,7 @@ public final class RegionMenu {
     }
 
     private void promptCreate(final Player player) {
-        if (MenuItems.denied(player, MenuItems.DEFINE)) {
+        if (MenuItems.denied(player, MenuItems.DEFINE, world, manager)) {
             return;
         }
         final Selection sel = selection.getSelection(player);
@@ -356,7 +356,7 @@ public final class RegionMenu {
         MenuItems.prompt(player, chatInput,
             Messages.format("<gray>Type a name for the new region. Letters, numbers, <white>_</white> and <white>-</white>."),
             null, name -> {
-                if (MenuItems.denied(player, MenuItems.DEFINE)) {
+                if (MenuItems.denied(player, MenuItems.DEFINE, world, manager)) {
                     return;
                 }
                 final @Nullable ProtectedRegion created = create(player, name.trim(), sel);

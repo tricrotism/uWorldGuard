@@ -134,7 +134,7 @@ public final class SqlRegionStore implements RegionStore {
      * MySQL and MariaDB are the two backends whose SQL differs here. Their {@code TEXT} holds 65,535
      * bytes, and one world's document passes that with a few hundred regions: strict mode then
      * refuses every save, and non-strict mode truncates the document, so the next load cannot parse
-     * it and saving is disabled for that world. Tables created before this are widened in place,
+     * it and that world is locked. Tables created before this are widened in place,
      * which keeps every row. They also take {@code ON DUPLICATE KEY} rather than {@code ON CONFLICT}.
      */
     private static boolean isMySql(final Connection connection) throws SQLException {
@@ -319,6 +319,11 @@ public final class SqlRegionStore implements RegionStore {
             connection.close();
         } catch (final SQLException _) {
         }
+    }
+
+    @Override
+    public String location(final String worldName) {
+        return "the database set under storage.sql (table uwg_regions, world '" + worldName + "')";
     }
 
     @Override

@@ -21,6 +21,8 @@ import org.bukkit.entity.Entity;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockbukkit.mockbukkit.MockBukkit;
 import org.mockbukkit.mockbukkit.ServerMock;
 import org.mockbukkit.mockbukkit.entity.PlayerMock;
@@ -34,6 +36,7 @@ import org.mockbukkit.mockbukkit.world.WorldMock;
 
 import org.jspecify.annotations.Nullable;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -170,6 +173,30 @@ class WorldFlagCommandTest {
             player.addAttachment(plugin, node, true);
         }
         return player;
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"addmember spawn g:staff", "addmember spawn Notch", "addowner spawn g:staff",
+        "removemember spawn g:staff", "removeowner spawn Notch"})
+    void everyMemberCommandRefusesInALockedWorld(final String command) {
+        final RegionContainerImpl locked = new RegionContainerImpl(plugin, new RegionStore() {
+            @Override
+            public void load(final String worldName, final RegionManager manager) throws IOException {
+                throw new IOException("the file is damaged");
+            }
+
+            @Override
+            public void save(final String worldName, final RegionManager manager) {}
+        });
+        locked.loadAll();
+        final PlayerMock player = addPlayer();
+
+        run(dispatcher(new RegionCommands(null, locked, null, null, null)), player, "rg " + command + " -w arena");
+
+        final Component answer = player.nextComponentMessage();
+        assertNotNull(answer);
+        final String text = PlainTextComponentSerializer.plainText().serialize(answer);
+        assertTrue(text.startsWith("arena is locked, because its regions are not loaded."), text);
     }
 
     @Test

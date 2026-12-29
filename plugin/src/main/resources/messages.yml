@@ -17,6 +17,9 @@ messages:
     no-permission: "<red>You don't have permission to do that here."
     # no-permission-chest-access: "<red>This container is locked."
     # no-permission-block-break: false
+    # Shown instead of no-permission while a world's regions are loading or could not be loaded. Until
+    # they are back the world is locked: no building, containers or pvp. The console says why.
+    world-locked: "<red>This world is locked while its regions are missing."
     entry-denied: "<red>You cannot enter this area."
     exit-denied: "<red>You cannot leave this area."
     # player-count-limit refused entry. <count> is how many are inside, <limit> the cap.

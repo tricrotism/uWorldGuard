@@ -157,7 +157,7 @@ like.
 | `/wg settings`                                               | Edit messages and cooldowns in-game                                         |
 | `/wg bypass`                                                 | Toggle your own bypass                                                      |
 | `/wg debug`                                                  | Toggle explanations: which flag refused you, and which region set it        |
-| `/wg reload`                                                 | Reload config and messages                                                  |
+| `/wg reload`                                                 | Reload config and messages, and retry worlds whose regions didn't load      |
 | `/wg blacklist list [scope]`                                 | Show blacklist entries, `global` or one world's                             |
 | `/wg blacklist add <scope> <items>`                          | Add an entry for some items, comma-separated                                |
 | `/wg blacklist set <scope> <number> <option> [value]`        | Set or clear one option of an entry (`on-place`, `message`, …)              |
@@ -497,13 +497,32 @@ storage:
 
 Give each server its own database: two servers sharing one overwrite each other's regions, which is not supported.
 
-If the database can't be opened at startup, uWorldGuard disables itself instead of running unprotected on empty YAML
-files.
+If the database can't be opened at startup, every world is locked until it can, as described below. The console says what
+is wrong, and nothing falls back to YAML files. Once the database runs, the worlds unlock without a restart. A change to
+`storage.sql` itself still needs one.
+
+The same happens when `config.yml` has a typo and may say that the regions are in a database: every world is locked, and
+the console names the line. Repair it and run `/wg reload`. If the file clearly selects YAML, the server runs on with
+every setting at its default until then. A typo that turns up at `/wg reload` changes nothing, the settings in force stay.
+
+A wrong word also locks every world when the other setting selects SQL: `type: sqll` with `sql.enabled: true`, or
+`type: sql` with `enabled: ture`. Correct it and run `/wg reload`. `type: yaml` or no `type` always means YAML, and so does
+`type: sql` with `enabled: false` or without `enabled`, with a warning in the console.
+
+**Moving regions between YAML and SQL.** Changing `storage.type` moves nothing. A world without regions in the new
+storage is open like a new one, and the console warns if its regions are still in the other one. From SQL to YAML it can
+only see that for an SQLite file. To move a world by hand, stop the server first. Its region file and its row in the table
+`uwg_regions` hold the same text:
+
+- YAML to SQL: put the whole text of `regions/<world>.yml` into the column `data` of the row whose `world` is the world's
+  name. Make the row if there is none.
+- SQL to YAML: save the text from `data` as `regions/<world>.yml`.
 
 A MySQL or MariaDB server that stops answering makes a load or save fail after `storage.sql.read-timeout-seconds` (120).
 Autosaves try again at the next one. A world that was unloaded meanwhile stays in memory and is tried again, less and
-less often, until it is stored. If it is loaded again first, its regions load once they are saved. When the server stops, the final saves get `storage.shutdown-save-limit-seconds`
-(180) in total. A world that could not be saved by then is named in the console and keeps what its last save stored.
+less often, until it is stored. If it is loaded again first, it stays locked until then. When the server stops, the
+final saves get `storage.shutdown-save-limit-seconds` (180) in total. A world that could not be saved by then is named
+in the console and keeps what its last save stored.
 
 Each world is one row, and a default MariaDB takes at most 16 MB in one statement, which is roughly 50,000 regions. A
 larger world is sent as a file upload (`LOAD DATA LOCAL`) and stored as the same row. That needs `local_infile` on the
@@ -511,6 +530,27 @@ server, which MariaDB has on and MySQL 8 has off, a `max_allowed_packet` of at l
 lower limit can't be read back, and the `INSERT` and `DELETE` permissions. Where it is not possible, the
 console says which world is too large and what to set `max_allowed_packet` to. Raise it anyway if you back the database
 up: a dump holding such a row can't be restored under the lower limit.
+
+**When a world's regions can't be loaded**, because its file is damaged or the database is down, that world is locked
+rather than left open. Nobody can build, break, open containers, use blocks or fight there, and explosions, fire, fluids,
+pistons, hoppers and mobs change nothing. Players can still move, teleport, leave and talk, and staff with `/wg bypass`
+on can work. A world is locked in the same way for the moment its regions take to load.
+
+The console names the world, the reason and what to repair. Players who are refused see `world-locked` from
+`messages.yml`. Nothing is saved for a locked world and its regions can't be edited, so what is stored stays as it is.
+uWorldGuard tries again after 10 seconds and then less and less often, up to every 5 minutes. After a repair,
+`/wg reload` tries at once, and the world unlocks without a restart. A world with no stored regions at all is a new one,
+and is open as usual.
+
+A region file ends with `# end of regions`. If its first line is there and that last line isn't, the file was cut off
+and the world is locked, so keep both when you edit it by hand. Add regions between them. Whatever stands outside of them
+is read as part of the file too, and a mistake there locks the world like one in between. So does anything that is there
+twice, since only one of the two could be loaded: a second `regions:` line, two regions with the same name, or a second
+`flags:` in one region. The console names it. With both lines there, a file may be left without any regions. In a file
+without them, write `regions: {}` for that.
+
+The `regions` folder or a single region file can be a link to another drive. While that drive is missing, the worlds
+stay locked and the link is left alone.
 
 On UniverseSpigot, uWorldGuard detects the server and keeps regions in its built-in region service.
 That service's files store them and its index answers lookups. Each world migrates automatically from the storage
@@ -650,6 +690,7 @@ cooldown-seconds: 3
 
 messages:
     no-permission: "<red>You don't have permission to do that here."
+    world-locked: "<red>This world is locked while its regions are missing."
     entry-denied: "<red>You cannot enter this area."
     exit-denied: "<red>You cannot leave this area."
 ```
@@ -905,8 +946,10 @@ of its own, checking this keeps staff from being waved through by uWorldGuard an
 
 ### Knowing when regions are ready
 
-A world loaded into a running server has its regions read in the background, and until that finishes
-`RegionContainer.get(world)` returns `null`, which looks exactly like a world with no regions. Build per-world caches on
+A world loaded into a running server has its regions read in the background, and until that finishes, or while they
+can't be read, `RegionContainer.get(world)` returns a locked manager. Every build, container and pvp check on it is
+refused, edits throw `IllegalStateException`, and `isLocked()` tells you why. Don't take a region you can't find in a
+locked manager for deleted. Build per-world caches on
 `RegionsLoadedEvent` instead of `WorldLoadEvent`, and drop them on `RegionsUnloadedEvent`:
 
 ```java
@@ -1034,7 +1077,7 @@ the shapes UniverseSpigot has:
 
 Parts and holes are ordinary regions used for their shape only, and can nest. All of these extend
 `ProtectedRegion`. Get a world's `RegionManager` from
-`RegionContainer.get(world)`. It returns `null` if that world's regions aren't loaded, so check.
+`RegionContainer.get(world)`, and check `isLocked()` on it, since that world's regions may not be loaded.
 
 ### Threading
 

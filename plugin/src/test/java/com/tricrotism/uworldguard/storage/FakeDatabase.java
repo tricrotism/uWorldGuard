@@ -37,6 +37,11 @@ final class FakeDatabase implements Driver, AutoCloseable {
     volatile boolean wideColumn = true;
     volatile long packetLimit = 16 << 20;
     volatile boolean uploads = true;
+    /**
+     * Thrown for every connection while set, after {@link #connectMillis}.
+     */
+    volatile @Nullable SQLException down;
+    volatile long connectMillis;
     private final Map<String, Fault> faults = new ConcurrentHashMap<>();
 
     FakeDatabase() throws SQLException {
@@ -65,11 +70,20 @@ final class FakeDatabase implements Driver, AutoCloseable {
     }
 
     @Override
-    public @Nullable Connection connect(final String target, final Properties info) {
+    public @Nullable Connection connect(final String target, final Properties info) throws SQLException {
         if (!acceptsURL(target)) {
             return null;
         }
         connects.add((Properties) info.clone());
+        final SQLException refusal = down;
+        if (refusal != null) {
+            try {
+                Thread.sleep(connectMillis);
+            } catch (final InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            throw refusal;
+        }
         final Connection[] self = new Connection[1];
         final Map<String, String> uncommitted = new HashMap<>();
         self[0] = proxy(Connection.class, (_, method, args) -> switch (method.getName()) {

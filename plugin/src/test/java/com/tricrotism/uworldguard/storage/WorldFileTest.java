@@ -145,6 +145,18 @@ class WorldFileTest {
     }
 
     @Test
+    void theConsoleNamesTheFileThatNeedsRepair() throws Exception {
+        final YamlRegionStore store = new YamlRegionStore(data.toFile());
+        final Path old = oldPlace("../w_out");
+        Files.writeString(old, "regions:\n  arena: [\n");
+        assertThrows(Exception.class, () -> store.load("../w_out", new RegionManager()));
+        assertTrue(store.location("../w_out").endsWith("w_out.yml"), store.location("../w_out"));
+
+        store.save("../w_out", one());
+        assertTrue(store.location("../w_out").endsWith("..%2Fw_out.yaml"), store.location("../w_out"));
+    }
+
+    @Test
     void aNameWithALeadingSlashKeepsItsFile() throws Exception {
         new YamlRegionStore(data.toFile()).save("/srv/w", one());
 

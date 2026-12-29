@@ -19,12 +19,15 @@ import org.jspecify.annotations.Nullable;
 public interface RegionContainer {
 
     /**
-     * The region manager for a world, or {@code null} if its regions are not loaded.
+     * The region manager for a world. A world whose regions are not loaded, or that is not loaded
+     * itself, answers with a {@linkplain RegionManager#isLocked() locked} manager that refuses
+     * everything harmful, so it never reads as wilderness. Check {@link RegionManager#isLocked()} before
+     * caching anything from it.
      */
     @Nullable RegionManager get(World world);
 
     /**
-     * An editor for a world's regions, or {@code null} if its regions are not loaded. Edit through
+     * An editor for a world's regions, or {@code null} while they are not loaded. Edit through
      * this rather than on the regions directly: see {@link RegionEditor} for what it does that a
      * direct edit does not.
      */

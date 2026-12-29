@@ -194,7 +194,8 @@ class RegionReaderTest {
         final String body = home.substring(home.indexOf('\n') + 1);
         for (final String refused : new String[]{
             "", "\n", "regions:\n", "regions: null\n", "\ufeff" + home, "# note\n" + home, home + "# note\n", home + "\n",
-            home + "extra: 1\n", home + body, home.replace("\n", "\r\n"), home.replace("cuboid", "cuboid # note"),
+            home + "extra: 1\n", home + body, home + body.replace("  home", "  Home"), home.replace("\n", "\r\n"),
+            home.replace("cuboid", "cuboid # note"),
             home.replace("cuboid", "cuboid "), home.replace("cuboid", "Cuboid"), home.replace("cuboid", "'cuboid'"),
             home.replace("cuboid", "cone"), home.replace("  home", "  'home'"), home.replace("  home", "\thome"),
             home.replace("    priority", "\n    priority"), home.replace("priority: 0", "priority: 010"),
@@ -208,7 +209,8 @@ class RegionReaderTest {
             home.replaceFirst("players: \\[]", "players:\n      - 1-2-3-4-5"),
             home.replaceFirst("players: \\[]", "players:\n      - 51460127-E567-461A-8379-1E3AD4C403F1"),
             home.replaceFirst("players: \\[]", "players:"), home.replaceFirst("groups: \\[]", "groups:\n      - 12"),
-            home + "      pvp: allow\n", home.replace("pvp: deny", "pvp: &a deny"), home.replace("pvp: deny", "pvp: yes"),
+            home + "      pvp: allow\n", home + "      PVP: allow\n",
+            home.replace("pvp: deny", "pvp: &a deny"), home.replace("pvp: deny", "pvp: yes"),
             home.replace("pvp: deny", "pvp: 'deny'"), home.replace("pvp: deny", "pvp: \"\\x41\""),
             home.replace("pvp: deny", "pvp:"), home.replace("pvp: deny", "greeting: |\n        hi\n        there"),
             home.replace("pvp: deny", "greeting: hi\n        there"), home.replace("pvp: deny", "custom: -Infinity"),
@@ -217,9 +219,9 @@ class RegionReaderTest {
             assertFalse(sameBothWays("hand edit", refused), refused);
         }
         for (final String read : new String[]{
-            home + body.replace("  home", "  Home"), home.replace("    owners", "    parent: ghost\n    owners"),
+            home.replace("    owners", "    parent: ghost\n    owners"),
             home.replace("    owners", "    parent: home\n    owners"), home.replace("deny", "maybe"),
-            home.replace("deny", "5"), home + "      PVP: allow\n", home + "      pvp-group: nobodyknows\n",
+            home.replace("deny", "5"), home + "      pvp-group: nobodyknows\n",
             home + "      other-group: members\n",
         }) {
             assertTrue(sameBothWays("hand edit", read), read);

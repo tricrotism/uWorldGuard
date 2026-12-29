@@ -339,7 +339,7 @@ public final class FlagMenu {
     }
 
     private void onClick(final Flag<?> flag, final Player player, final ClickType clickType, final Item item) {
-        if (MenuItems.denied(player, MenuItems.FLAG) || gone(player) || !RegionEdits.mayEditFlag(player, flag)) {
+        if (MenuItems.denied(player, MenuItems.FLAG, world, manager) || gone(player) || !RegionEdits.mayEditFlag(player, flag)) {
             return;
         }
         if (clickType.isRightClick()) {
@@ -393,7 +393,7 @@ public final class FlagMenu {
                 Placeholder.unparsed("hint", typeHint(flag))),
             current == null ? null : inputOf(flag, current),
             value -> {
-                if (gone(player) || MenuItems.denied(player, MenuItems.FLAG)
+                if (gone(player) || MenuItems.denied(player, MenuItems.FLAG, world, manager)
                     || !RegionEdits.mayEditFlag(player, flag)) {
                     return;
                 }

@@ -35,6 +35,7 @@ import org.bukkit.event.world.WorldLoadEvent;
 import org.bukkit.event.world.WorldUnloadEvent;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.ItemStack;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -44,6 +45,7 @@ import org.mockbukkit.mockbukkit.entity.PlayerMock;
 import org.mockbukkit.mockbukkit.plugin.PluginMock;
 import org.mockbukkit.mockbukkit.world.WorldMock;
 
+import java.io.IOException;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -56,7 +58,10 @@ import java.util.TreeSet;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.logging.Handler;
+import java.util.logging.LogRecord;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -105,6 +110,10 @@ class WorldListenerTest {
     private static final class Names implements RegionStore {
         private final Map<String, Set<String>> stored = new ConcurrentHashMap<>();
         private final List<String> writes = new ArrayList<>();
+        private volatile boolean broken;
+        private volatile int failures;
+        private volatile @Nullable CountDownLatch hanging;
+        private volatile boolean waiting;
 
         @Override
         public synchronized void load(final String worldName, final RegionManager manager) {
@@ -116,7 +125,20 @@ class WorldListenerTest {
         }
 
         @Override
-        public synchronized void save(final String worldName, final RegionManager manager) {
+        public void save(final String worldName, final RegionManager manager) throws Exception {
+            final CountDownLatch until = hanging;
+            if (until != null) {
+                waiting = true;
+                until.await();
+            }
+            write(worldName, manager);
+        }
+
+        private synchronized void write(final String worldName, final RegionManager manager) throws IOException {
+            if (broken) {
+                failures++;
+                throw new IOException("the disk is full");
+            }
             writes.add(worldName);
             final Set<String> names = new TreeSet<>();
             for (final ProtectedRegion region : manager.getRegions()) {
@@ -143,6 +165,7 @@ class WorldListenerTest {
     }
 
     private final Set<World> arrived = Collections.synchronizedSet(Collections.newSetFromMap(new IdentityHashMap<>()));
+    private final List<String> logged = Collections.synchronizedList(new ArrayList<>());
     private ServerMock server;
     private PluginMock plugin;
     private Names store;
@@ -159,6 +182,18 @@ class WorldListenerTest {
     void setUp() throws Exception {
         server = MockBukkit.mock();
         plugin = MockBukkit.createMockPlugin("uWorldGuard");
+        plugin.getLogger().addHandler(new Handler() {
+            @Override
+            public void publish(final LogRecord entry) {
+                logged.add(entry.getMessage());
+            }
+
+            @Override
+            public void flush() {}
+
+            @Override
+            public void close() {}
+        });
         lobby = server.addSimpleWorld("world");
         store = new Names();
         container = new RegionContainerImpl(plugin, store);
@@ -361,6 +396,53 @@ class WorldListenerTest {
 
         assertEquals(Set.of("old", "new"), store.stored.get("arena"));
         assertFalse(holds(arena), "both worlds of that name are held");
+    }
+
+    @Test
+    void aWorldBackAfterACanvasUnloadStaysLockedUntilItsLastEditIsSaved() throws Exception {
+        edit(arena, "late");
+        store.broken = true;
+        server.getPluginManager().callEvent(new CanvasUnload(arena));
+        server.removeWorld(arena);
+        until(() -> store.failures > 0);
+
+        final Arena again = new Arena(ARENA);
+        server.addWorld(again);
+        server.getPluginManager().callEvent(new WorldLoadEvent(again));
+        final RegionManager standIn = container.get(again);
+        assertNotNull(standIn);
+        assertTrue(standIn.isLocked());
+
+        store.broken = false;
+        until(() -> {
+            container.retryLocked((_, _) -> {});
+            return arrived.contains(again);
+        });
+        assertTrue(has(again, "late"), "the edit made before the unload is gone");
+    }
+
+    @Test
+    void aWorldBackWhileItsCanvasUnloadSaveHangsStaysLockedUntilItIsThrough() throws Exception {
+        edit(arena, "late");
+        final CountDownLatch hanging = new CountDownLatch(1);
+        store.hanging = hanging;
+        server.getPluginManager().callEvent(new CanvasUnload(arena));
+        server.removeWorld(arena);
+        until(() -> store.waiting);
+
+        final Arena again = new Arena(ARENA);
+        server.addWorld(again);
+        server.getPluginManager().callEvent(new WorldLoadEvent(again));
+        assertTrue(container.get(again).isLocked());
+        until(() -> logged.stream().anyMatch(line -> line.contains("World 'arena' is LOCKED") && line.contains("not saved yet")));
+        assertTrue(container.get(again).isLocked());
+        assertFalse(arrived.contains(again));
+
+        store.hanging = null;
+        hanging.countDown();
+        until(() -> arrived.contains(again));
+        assertFalse(container.get(again).isLocked());
+        assertTrue(has(again, "late"), "the edit made before the unload is gone");
     }
 
     @Test

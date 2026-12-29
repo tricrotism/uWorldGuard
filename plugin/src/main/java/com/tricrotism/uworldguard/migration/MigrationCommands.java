@@ -54,7 +54,10 @@ public final class MigrationCommands {
         final Map<String, RegionManager> targets = new LinkedHashMap<>();
         for (final World world : Bukkit.getWorlds()) {
             final RegionManager manager = container.get(world);
-            if (manager != null) {
+            if (manager.isLocked()) {
+                error(sender, "<aqua><world></aqua> is locked, because its own regions are not loaded, so nothing is"
+                    + " imported there. The console says why.", Placeholder.unparsed("world", world.getName()));
+            } else {
                 targets.put(world.getName(), manager);
             }
         }

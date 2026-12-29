@@ -46,6 +46,10 @@ public final class RegionManager {
     private volatile @Nullable ApplicableRegionSet emptySet;
     private volatile @Nullable Object compatShim;
     /**
+     * Set once, before the manager is published.
+     */
+    private @Nullable String lockedWorld;
+    /**
      * Its own monitor rather than the manager's: {@link #rebuildFlagIndex} holds that one across a
      * walk of every region, and a world's first compat query has no reason to wait behind it.
      */
@@ -105,6 +109,48 @@ public final class RegionManager {
     private final Object gridLock = new Object();
 
     /**
+     * Internal (persistence): the manager standing in for a world while its regions are not loaded.
+     * Plugins should not call this.
+     *
+     * @param world what a refused edit calls the world, as the start of a sentence
+     * @see #isLocked()
+     */
+    public static RegionManager uwgLocked(final String world) {
+        final RegionManager manager = new RegionManager();
+        for (final ProtectedRegion region : LockedRegions.create()) {
+            manager.addRegion(region);
+            region.getOwners().uwgFreeze();
+            region.getMembers().uwgFreeze();
+        }
+        manager.lockedWorld = world;
+        return manager;
+    }
+
+    /**
+     * Whether this manager only stands in for a world whose regions are not loaded, because they are
+     * still being read or could not be. Its regions are not the world's own: they refuse building,
+     * containers, pvp and other harm everywhere, and still let players move, leave and talk.
+     *
+     * <p>Every edit throws {@link IllegalStateException}, as nothing can be saved for the world yet. When
+     * the regions load, {@code RegionContainer.get(world)} answers with another manager and
+     * {@code RegionsLoadedEvent} fires, so do not hold on to this one or take a region missing from it
+     * for deleted.
+     */
+    public boolean isLocked() {
+        return lockedWorld != null;
+    }
+
+    /**
+     * Called before anything changes, so a refused edit leaves nothing half done.
+     */
+    void refuseWhileLocked() {
+        if (lockedWorld != null) {
+            throw new IllegalStateException(lockedWorld + " is locked because its regions are not loaded, so they"
+                + " cannot be changed. The console says why.");
+        }
+    }
+
+    /**
      * Internal (storage backends): fill the chunk cache and answer box queries from {@code index}, or
      * go back to scanning the manager's own regions with {@code null}. Install it once the manager
      * holds what the index already knows, since only later edits are forwarded. Plugins should not call this.
@@ -141,8 +187,10 @@ public final class RegionManager {
      * @throws IllegalArgumentException if {@code region}'s parent chain runs through a child of the
      *     region it replaces, so re-pointing that child at {@code region} would close a cycle. Nothing
      *     is changed in that case.
+     * @throws IllegalStateException if this manager {@link #isLocked is locked}, as for every edit
      */
     public void addRegion(final ProtectedRegion region) {
+        refuseWhileLocked();
         final ProtectedRegion replaced;
         synchronized (this) {
             final String id = region.getId();
@@ -213,6 +261,7 @@ public final class RegionManager {
      * region's bounds, owners and flags while telling both of them it was created.
      */
     public @Nullable ProtectedRegion addRegionIfAbsent(final ProtectedRegion region) {
+        refuseWhileLocked();
         synchronized (this) {
             final String id = region.getId();
             final String key = id.toLowerCase(Locale.ROOT);
@@ -245,6 +294,7 @@ public final class RegionManager {
      * redefine of the same id cannot interleave with it.
      */
     public @Nullable ProtectedRegion redefineRegion(final ProtectedRegion replacement) {
+        refuseWhileLocked();
         final ProtectedRegion replaced;
         synchronized (this) {
             final String id = replacement.getId();
@@ -294,6 +344,7 @@ public final class RegionManager {
      * @return the removed region, or {@code null} if the id was not in use
      */
     public @Nullable ProtectedRegion removeRegion(final String id) {
+        refuseWhileLocked();
         final ProtectedRegion removed;
         synchronized (this) {
             removed = regions.remove(id.toLowerCase(Locale.ROOT));

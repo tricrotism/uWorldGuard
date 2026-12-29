@@ -155,6 +155,7 @@ public abstract class ProtectedRegion {
     }
 
     public final void setPriority(final int priority) {
+        refuseWhileLocked();
         this.priority = priority;
         edited();
     }
@@ -186,8 +187,21 @@ public abstract class ProtectedRegion {
      * @throws IllegalArgumentException if it would create a circular relationship
      */
     public final void setParent(final @Nullable ProtectedRegion parent) {
+        refuseWhileLocked();
         assignParent(parent);
         edited();
+    }
+
+    /**
+     * Refuses an edit of a region that stands in for a world whose regions are not loaded.
+     *
+     * @see RegionManager#isLocked()
+     */
+    private void refuseWhileLocked() {
+        final RegionManager manager = owner;
+        if (manager != null) {
+            manager.refuseWhileLocked();
+        }
     }
 
     private void assignParent(final @Nullable ProtectedRegion parent) {
@@ -365,6 +379,7 @@ public abstract class ProtectedRegion {
                 }
                 continue;
             }
+            manager.refuseWhileLocked();
             synchronized (manager) {
                 final Object previous = put(groups, flag, value, manager);
                 if (previous != MOVED) {
@@ -676,6 +691,7 @@ public abstract class ProtectedRegion {
      * to the old one.
      */
     public final void copyStateFrom(final ProtectedRegion other) {
+        refuseWhileLocked();
         // a redefine copies before its replacement is owned, so only a direct call on a held region
         // reports the keys it gained, which the flag counts need
         final Object[] copiedFlags = other.flags;

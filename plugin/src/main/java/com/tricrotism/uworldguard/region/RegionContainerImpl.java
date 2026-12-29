@@ -6,13 +6,20 @@ import com.tricrotism.uworldguard.storage.RegionStore;
 import com.tricrotism.uworldguard.util.VerboseLogging;
 import org.bukkit.Bukkit;
 import org.bukkit.World;
+import org.bukkit.configuration.InvalidConfigurationException;
+import org.bukkit.event.HandlerList;
+import org.bukkit.event.Listener;
 import org.bukkit.plugin.Plugin;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
 
+import java.io.IOException;
+import java.sql.SQLException;
 import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BiConsumer;
 import java.util.logging.Level;
 
 /**
@@ -20,6 +27,11 @@ import java.util.logging.Level;
  * persists through a {@link RegionStore}. Loading/saving runs on the async scheduler so
  * file or database I/O never blocks a region thread; the managers themselves are
  * concurrent, so queries are safe while a load is still populating them.
+ *
+ * <p>No world is ever answered for as if it had no regions when in fact they are not there. Every
+ * world starts out with a locked manager ({@link RegionManager#isLocked()}), and only a load that went
+ * through completely replaces it. Whatever goes wrong, an {@link OutOfMemoryError} included, leaves the
+ * lock in place, and a locked world is never saved.
  */
 @NullMarked
 public final class RegionContainerImpl implements RegionContainer {
@@ -30,8 +42,39 @@ public final class RegionContainerImpl implements RegionContainer {
      * the server's world map, which is not concurrent. A world loading or unloading mid-sweep could
      * take the save down with a {@code ConcurrentModificationException}. The world is held so
      * {@link #get} can find it by reference. Nothing calls into it off its thread.
+     *
+     * @param lock why the manager is only a stand-in, or {@code null} once the regions have loaded
      */
-    private record Loaded(World world, String name, RegionManager manager) {}
+    private record Loaded(World world, String name, RegionManager manager, @Nullable Lock lock) {}
+
+    /**
+     * A world waiting for its regions. The fields below the first two are guarded by this. It does not
+     * hold the world, since a load can wait for a failing save long after the world was unloaded.
+     */
+    private static final class Lock {
+        final UUID uid;
+        final String name;
+        boolean loading;
+        boolean loadAgain;
+        int loads;
+        int failures;
+        boolean announced;
+        final List<BiConsumer<String, @Nullable String>> waiting = new ArrayList<>();
+
+        Lock(final World world) {
+            this.uid = world.getUID();
+            this.name = world.getName();
+        }
+    }
+
+    /**
+     * Seconds until a failed load is tried again, by how often it has failed. The last one repeats.
+     */
+    private static final long[] RETRY_SECONDS = {10, 30, 60, 120, 300};
+    /**
+     * How long a load may take before the console says why its world is locked.
+     */
+    private static final long SLOW_LOAD_SECONDS = 10;
 
     private final Plugin plugin;
     private final RegionStore store;
@@ -50,27 +93,30 @@ public final class RegionContainerImpl implements RegionContainer {
      * array so a reader cannot pair a world with another snapshot's manager.
      */
     private volatile Object[] byWorld = new Object[0];
-    private final Set<String> failedLoads = ConcurrentHashMap.newKeySet();
     /**
-     * Worlds whose async populate is still in flight. The publish at the end of {@link #load} claims
-     * its entry, so a world unloaded while its regions were being read is never published: without
-     * it {@link #unload} had nothing to remove yet and the task afterwards put a manager for a world
-     * that is gone into the map, where it stayed for the session. The populate takes the world from here
-     * and does not hold it itself, since it can wait for a failing save long after an unload.
+     * Answers for a world that is not in {@link #loaded} at all: one that is still being created, is
+     * already unloaded, or never announced itself with a {@code WorldLoadEvent}.
      */
-    private final Map<UUID, World> loading = new ConcurrentHashMap<>();
+    private final RegionManager unlisted = RegionManager.uwgLocked("This world");
+    private final AtomicBoolean lookingForUnlisted = new AtomicBoolean();
     /**
-     * Held across each change to {@link #loading} and {@link #loaded} and the republish after it. The
-     * async populate and the global-thread unload otherwise interleave, and an unload landing between
-     * a populate's claim and its put let a manager for a gone world be published.
+     * Held across each change to {@link #loaded} and the republish after it. The async load and the
+     * global-thread unload otherwise interleave, and an unload landing between a load's check and its
+     * put let a manager for a gone world be published.
      */
     private final Object publishLock = new Object();
     /**
-     * Monitors guarding store access, one per world name by hash. Three writers can reach the same
+     * Registered only while some world is locked, so it costs nothing the rest of the time. Guarded by
+     * {@link #publishLock}, as is the flag.
+     */
+    private @Nullable Listener lockedWorldListener;
+    private boolean lockedWorldListening;
+    /**
+     * Monitors guarding store access, one per world name. Three writers can reach the same
      * world's document — the autosave, the shutdown save, and a world unload — and the YAML backend
      * stages every write through one fixed temp path per world, so two overlapping saves interleave
      * their writes and the first move promotes a torn document over the live file. That file then
-     * fails to parse at next boot, which also disables saving for the world. Same shape as
+     * fails to parse at next boot, which locks the world. Same shape as
      * {@code MessageService}'s messages.yml lock.
      *
      * <p>Reads take it too. A world unloaded and loaded again — {@code /mv unload} then
@@ -79,15 +125,24 @@ public final class RegionContainerImpl implements RegionContainer {
      * returns the document as it stood before the unload. Every edit since the last autosave is then
      * silently back, and the next autosave writes the reverted state over the good one.
      *
-     * <p>A fixed set of stripes rather than a monitor per name: two worlds sharing a stripe only ever
-     * wait for each other on the async scheduler, whereas a map keyed by name has to answer what
-     * removes an entry, and removing one is exactly what reopens the race above.
+     * <p>No two worlds share one. A database that stops reading can hold a save, and its lock, until
+     * the server restarts, and a world sharing that lock could then never load. An entry lasts while
+     * somebody holds or waits for it, which {@link #withStoreLock} counts inside the map's own atomic
+     * calls, so it is never removed under a waiter.
      */
-    private static final int STORE_LOCKS = 16;
-    private final Object[] storeLocks = newStoreLocks();
+    private final Map<String, StoreLock> storeLocks = new ConcurrentHashMap<>();
+
+    private static final class StoreLock {
+        int users;
+    }
+
+    private interface StoreCall {
+        void run() throws Exception;
+    }
+
     /**
      * Each unloaded world's save, by name, until it has gone through. A load of the same name waits for
-     * it, and the shutdown takes over whatever is left, since the stripe lock alone serializes the two
+     * it, and the shutdown takes over whatever is left, since the store lock alone serializes the two
      * but does not decide which goes first.
      */
     private final Map<String, UnloadSave> unloadSaves = new ConcurrentHashMap<>();
@@ -119,24 +174,28 @@ public final class RegionContainerImpl implements RegionContainer {
         }
     }
 
-    private interface SaveCall {
-        void run() throws Exception;
-    }
-
     /**
      * One world's save at the shutdown. The failure is written by the thread and read once it has ended.
      */
     private static final class FinalSave {
         final String name;
-        final SaveCall call;
+        final RegionManager manager;
+        final StoreCall call;
         Thread thread = Thread.currentThread();
         @Nullable Throwable failure;
 
-        FinalSave(final String name, final SaveCall call) {
+        FinalSave(final String name, final RegionManager manager, final StoreCall call) {
             this.name = name;
+            this.manager = manager;
             this.call = call;
         }
     }
+
+    /**
+     * The managers nothing was stored for when they loaded and that were never marked as edited since.
+     * Weak, so none has to be taken out when its world goes.
+     */
+    private final Set<RegionManager> neverEdited = Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
 
     /**
      * Seconds until a failed unload save is tried again, by how often it has failed. The last one repeats.
@@ -167,16 +226,19 @@ public final class RegionContainerImpl implements RegionContainer {
      */
     private static final long HEAD_START_NANOS = TimeUnit.SECONDS.toNanos(10);
 
-    private static Object[] newStoreLocks() {
-        final Object[] locks = new Object[STORE_LOCKS];
-        for (int i = 0; i < STORE_LOCKS; i++) {
-            locks[i] = new Object();
+    private void withStoreLock(final String world, final StoreCall call) throws Exception {
+        final StoreLock lock = storeLocks.compute(world, (_, held) -> {
+            final StoreLock entry = held == null ? new StoreLock() : held;
+            entry.users++;
+            return entry;
+        });
+        try {
+            synchronized (lock) {
+                call.run();
+            }
+        } finally {
+            storeLocks.computeIfPresent(world, (_, held) -> --held.users == 0 ? null : held);
         }
-        return locks;
-    }
-
-    private Object storeLock(final String world) {
-        return storeLocks[Math.floorMod(world.hashCode(), STORE_LOCKS)];
     }
 
     public RegionContainerImpl(final Plugin plugin, final RegionStore store) {
@@ -193,10 +255,12 @@ public final class RegionContainerImpl implements RegionContainer {
      * Loads every world already present, on the calling thread.
      *
      * <p>Blocking is the point. This runs from {@code onEnable}, before the server accepts anyone, so
-     * the I/O costs a moment of startup and nothing else — whereas loading these asynchronously left
-     * a window where {@link #get} answered "no manager" for a world that has regions, and
-     * {@code RegionQuery} cannot tell that apart from wilderness. Worlds that appear later go through
-     * {@link #load}, which loads in place too until the server's first tick.
+     * the I/O costs a moment of startup and nothing else, whereas loading these asynchronously would
+     * leave them locked for the server's first ticks. Worlds that appear later go through {@link #load},
+     * which loads in place too until the server's first tick.
+     *
+     * <p>Nothing thrown for one world leaves this method. It would disable the plugin and with it the
+     * protection of every world, while a world left out here is locked by {@link #get}.
      */
     public void loadAll() {
         plugin.getServer().getGlobalRegionScheduler().run(plugin, _ -> {
@@ -204,81 +268,84 @@ public final class RegionContainerImpl implements RegionContainer {
             plugin.getServer().getAsyncScheduler().runNow(plugin, _ -> store.startupDone());
         });
         for (final World world : Bukkit.getWorlds()) {
-            final RegionManager manager = new RegionManager();
-            final String name = world.getName();
             try {
-                synchronized (storeLock(name)) {
-                    store.load(name, manager);
-                }
-            } catch (final Exception e) {
-                failedLoads.add(name);
-                plugin.getLogger().log(Level.SEVERE, "Failed to load regions for world " + name
-                    + "; saving is disabled for this world to avoid overwriting stored regions.", e);
+                load(world);
+            } catch (final RuntimeException | Error e) {
+                plugin.getLogger().log(Level.SEVERE, "World '" + world.getName() + "' is LOCKED, because loading"
+                    + " its regions could not even be started. Run /uwg reload once the cause is fixed.", e);
             }
-            if (manager.getRegion(GlobalProtectedRegion.ID) == null) {
-                manager.addRegion(new GlobalProtectedRegion());
-            }
-            manager.clearDirty();
-            manager.uwgUseIndex(store.index(name, manager));
-            synchronized (publishLock) {
-                loaded.put(world.getUID(), new Loaded(world, name, manager));
-                republishManagers();
-            }
-            warnAboutUnenforcedGroups(name, manager);
-            Bukkit.getPluginManager().callEvent(new RegionsLoadedEvent(world, manager));
         }
     }
 
     /**
-     * Create (or replace) the manager for a world and populate it asynchronously.
+     * Locks the world and loads its regions, which unlocks it. A load that fails leaves it locked and
+     * is tried again, see {@link #retryLocked}.
      *
-     * <p>The manager is published only once it is populated. Publishing the empty one first and
-     * filling it in afterwards left a window — short at startup, but a whole file or query's worth of
-     * latency on a world loaded into a running server — in which every lookup answered "no regions
-     * here", which listeners cannot tell apart from wilderness. For that window the world read as
-     * completely unprotected. Until the load finishes {@link #get} returns {@code null}, which is the
-     * "not loaded" answer callers already handle. While the server is still starting the load runs in
-     * place instead, so there is no such window for startup worlds.
+     * <p>The real manager is published only once it is complete. Until then {@link #get} answers with the
+     * locked one, so a world whose file or query takes a while never reads as wilderness. The load runs
+     * off-thread, or in place while the server is still starting.
      *
      * <p>A world unloaded a moment ago is read only once its unload save has written, however long that
      * takes. What is stored until then lacks the last edits, and saving over it would lose them.
      */
-    public RegionManager load(final World world) {
-        final RegionManager manager = new RegionManager();
-        final String name = world.getName();
-        final UUID uid = world.getUID();
-        loading.put(uid, world);
-        final Runnable populate = () -> {
-            try {
-                synchronized (storeLock(name)) {
-                    store.load(name, manager);
+    public void load(final World world) {
+        final Lock lock = new Lock(world);
+        final RegionManager standIn = RegionManager.uwgLocked("World '" + lock.name + "'");
+        synchronized (publishLock) {
+            loaded.put(lock.uid, new Loaded(world, lock.name, standIn, lock));
+            republishManagers();
+        }
+        startLoad(lock);
+    }
+
+    /**
+     * Tries every locked world again now, for {@code /uwg reload} after an admin has repaired what was
+     * wrong. Also tries the saves of unloaded worlds that failed, which a locked world can be waiting for,
+     * and picks up worlds that are loaded without this container knowing.
+     *
+     * @param done called once per locked world, on any thread, with its name and why it is still locked,
+     *             or {@code null} when it is unlocked. Not called while a load hangs
+     * @return the names of the locked worlds
+     */
+    public List<String> retryLocked(final BiConsumer<String, @Nullable String> done) {
+        store.retryNow();
+        final List<String> names = new ArrayList<>();
+        for (final Loaded entry : loaded.values()) {
+            final Lock lock = entry.lock();
+            if (lock != null) {
+                names.add(lock.name);
+                synchronized (lock) {
+                    lock.waiting.add(done);
+                    lock.loadAgain = lock.loading;
                 }
-                failedLoads.remove(name);
-            } catch (final Exception e) {
-                failedLoads.add(name);
-                plugin.getLogger().log(Level.SEVERE, "Failed to load regions for world " + name
-                    + "; saving is disabled for this world to avoid overwriting stored regions.", e);
+                startLoad(lock);
             }
-            if (manager.getRegion(GlobalProtectedRegion.ID) == null) {
-                manager.addRegion(new GlobalProtectedRegion());
+        }
+        for (final UnloadSave save : unloadSaves.values()) {
+            if (save.attempt.getCount() == 0) {
+                plugin.getServer().getAsyncScheduler().runNow(plugin, _ -> trySave(save));
             }
-            manager.clearDirty();
-            final World present;
-            synchronized (publishLock) {
-                present = loading.remove(uid);
-                if (present == null) {
-                    return;
-                }
-                // index only records the manager in memory, so it is safe under the lock
-                manager.uwgUseIndex(store.index(name, manager));
-                loaded.put(uid, new Loaded(present, name, manager));
-                republishManagers();
+        }
+        lookForUnlisted();
+        return names;
+    }
+
+    /**
+     * Starts loading {@code lock}'s world. While a load is already running another follows it, since the
+     * running one may have read the file before it was repaired.
+     */
+    private void startLoad(final Lock lock) {
+        final int load;
+        synchronized (lock) {
+            if (lock.loading) {
+                lock.loadAgain = true;
+                return;
             }
-            FlagLifecycle.resolvePending(manager);
-            warnAboutUnenforcedGroups(name, manager);
-            Bukkit.getPluginManager().callEvent(new RegionsLoadedEvent(present, manager));
-        };
-        final UnloadSave unloadSave = unloadSaves.get(name);
+            lock.loading = true;
+            load = ++lock.loads;
+        }
+        watchLoad(lock, load, SLOW_LOAD_SECONDS);
+        final UnloadSave unloadSave = unloadSaves.get(lock.name);
         if (unloadSave != null) {
             final boolean failing;
             synchronized (unloadSave) {
@@ -286,16 +353,284 @@ public final class RegionContainerImpl implements RegionContainer {
                 failing = unloadSave.failures > 0;
             }
             if (failing) {
-                plugin.getLogger().warning("The last changes to the regions of world " + name + " are not saved yet. "
-                    + awaitsUnloadSave(name));
+                plugin.getLogger().warning("The last changes to the regions of world " + lock.name + " are not saved yet. "
+                    + awaitsUnloadSave(lock.name));
             }
-            unloadSave.done.whenComplete((_, _) -> plugin.getServer().getAsyncScheduler().runNow(plugin, _ -> populate.run()));
+            unloadSave.done.whenComplete((_, _) -> plugin.getServer().getAsyncScheduler().runNow(plugin, _ -> runLoad(lock)));
         } else if (starting) {
-            populate.run();
+            runLoad(lock);
         } else {
-            plugin.getServer().getAsyncScheduler().runNow(plugin, _ -> populate.run());
+            plugin.getServer().getAsyncScheduler().runNow(plugin, _ -> runLoad(lock));
         }
-        return manager;
+    }
+
+    private void runLoad(final Lock lock) {
+        while (true) {
+            final Throwable failure = tryLoad(lock);
+            final List<BiConsumer<String, @Nullable String>> waiting;
+            synchronized (lock) {
+                if (failure != null && lock.loadAgain) {
+                    lock.loadAgain = false;
+                    continue;
+                }
+                lock.loading = false;
+                lock.loadAgain = false;
+                waiting = List.copyOf(lock.waiting);
+                lock.waiting.clear();
+            }
+            if (failure != null) {
+                stayLocked(lock, failure);
+            }
+            for (final BiConsumer<String, @Nullable String> done : waiting) {
+                done.accept(lock.name, failure == null ? null : reason(failure));
+            }
+            return;
+        }
+    }
+
+    /**
+     * Reads the world into a manager nobody else can see, and publishes it only when every step has
+     * worked. Catches everything: whatever escaped here used to leave the world without a manager, or
+     * take the whole plugin down during startup.
+     *
+     * @return what went wrong, or {@code null} when the world is unlocked or no longer wants loading
+     */
+    private @Nullable Throwable tryLoad(final Lock lock) {
+        final RegionManager manager;
+        final World world;
+        try {
+            manager = new RegionManager();
+            if (!isWaiting(lock)) {
+                return null;
+            }
+            withStoreLock(lock.name, () -> store.load(lock.name, manager));
+            if (holdsNothing(manager)) {
+                neverEdited.add(manager);
+            }
+            if (manager.getRegion(GlobalProtectedRegion.ID) == null) {
+                manager.addRegion(new GlobalProtectedRegion());
+            }
+            manager.clearDirty();
+            synchronized (publishLock) {
+                if (!isWaiting(lock)) {
+                    return null;
+                }
+                manager.uwgUseIndex(store.index(lock.name, manager));
+                world = publish(lock, manager);
+            }
+        } catch (final Throwable failure) {
+            return failure;
+        }
+        try {
+            announce(lock, world, manager);
+        } catch (final Exception | Error e) {
+            plugin.getLogger().log(Level.WARNING, "The regions of world '" + lock.name + "' are loaded and in"
+                + " force, but a step after loading them failed.", e);
+        }
+        return null;
+    }
+
+    /**
+     * Whether {@code lock} still guards its world: false once the world is unlocked or unloaded.
+     */
+    private boolean isWaiting(final Lock lock) {
+        final Loaded entry = loaded.get(lock.uid);
+        return entry != null && entry.lock() == lock && !closed;
+    }
+
+    /**
+     * Swaps the locked manager for the real one, or leaves everything as it was. Called holding
+     * {@link #publishLock}, while {@code lock} still guards its world.
+     */
+    private World publish(final Lock lock, final RegionManager manager) {
+        final Loaded locked = Objects.requireNonNull(loaded.get(lock.uid));
+        loaded.put(lock.uid, new Loaded(locked.world(), lock.name, manager, null));
+        try {
+            republishManagers();
+        } catch (final RuntimeException | Error e) {
+            loaded.put(lock.uid, locked);
+            throw e;
+        }
+        return locked.world();
+    }
+
+    private void announce(final Lock lock, final World world, final RegionManager manager) {
+        final boolean wasAnnounced;
+        synchronized (lock) {
+            wasAnnounced = lock.announced;
+        }
+        if (wasAnnounced) {
+            plugin.getLogger().info("World '" + lock.name + "' is unlocked: its regions are loaded ("
+                + manager.size() + " with the global one).");
+        }
+        FlagLifecycle.resolvePending(manager);
+        warnAboutUnenforcedGroups(lock.name, manager);
+        Bukkit.getPluginManager().callEvent(new RegionsLoadedEvent(world, manager));
+    }
+
+    /**
+     * Plans the next try, then tells the console. An error raised while doing so changes nothing: the
+     * world is locked already, and letting it out could disable the plugin during startup.
+     */
+    private void stayLocked(final Lock lock, final Throwable failure) {
+        if (!isWaiting(lock)) {
+            return;
+        }
+        try {
+            final long seconds;
+            final int failures;
+            synchronized (lock) {
+                seconds = failure instanceof VirtualMachineError ? RETRY_SECONDS[RETRY_SECONDS.length - 1]
+                    : RETRY_SECONDS[Math.min(lock.failures, RETRY_SECONDS.length - 1)];
+                failures = ++lock.failures;
+                lock.announced = true;
+            }
+            plugin.getServer().getAsyncScheduler().runDelayed(plugin, _ -> retry(lock, failures),
+                seconds, TimeUnit.SECONDS);
+            if (store.isDown()) {
+                return;
+            }
+            if (failures > 1) {
+                plugin.getLogger().severe("World '" + lock.name + "' is still LOCKED: " + reason(failure)
+                    + ". Next try in " + seconds + " seconds, or run /uwg reload.");
+                return;
+            }
+            plugin.getLogger().log(Level.SEVERE, "World '" + lock.name + "' is LOCKED, because its regions could"
+                + " not be loaded: " + reason(failure) + ". " + LOCKED_MEANS + " Nothing is saved for it, so the"
+                + " stored regions stay as they are. What to do: " + remedy(lock.name, failure)
+                + " uWorldGuard also tries again by itself, next in " + seconds + " seconds.", failure);
+        } catch (final RuntimeException | Error e) {
+            lockedWithoutRetry(lock, e);
+        }
+    }
+
+    /**
+     * Does nothing when a {@code /uwg reload} has tried and failed since this was planned, as that
+     * planned a later one.
+     */
+    private void retry(final Lock lock, final int failures) {
+        synchronized (lock) {
+            if (lock.failures != failures) {
+                return;
+            }
+        }
+        startLoad(lock);
+    }
+
+    private void lockedWithoutRetry(final Lock lock, final Throwable cause) {
+        try {
+            plugin.getLogger().severe("World '" + lock.name + "' is LOCKED and could not be scheduled for another"
+                + " try (" + cause.getClass().getSimpleName() + "). Run /uwg reload once the cause is fixed.");
+        } catch (final RuntimeException | Error _) {
+            return;
+        }
+    }
+
+    private static final String LOCKED_MEANS = "Until they load, nobody can build, break, open containers, use"
+        + " blocks or fight there, except staff with /uwg bypass on.";
+
+    private String remedy(final String world, final Throwable failure) {
+        if (failure instanceof OutOfMemoryError) {
+            return "the server has too little memory for this world's regions. Raise -Xmx and restart.";
+        }
+        return "repair " + store.location(world) + " or put a backup in its place, then run /uwg reload.";
+    }
+
+    /**
+     * On one line. A YAML error spreads the line it found and the reason over several.
+     */
+    private static String reason(final Throwable failure) {
+        final String message = failure.getMessage() == null ? "" : failure.getMessage().replaceAll("\\s+", " ").strip();
+        if (failure instanceof OutOfMemoryError) {
+            return "the server ran out of memory (" + message + ")";
+        }
+        final String text = failure instanceof IOException || failure instanceof SQLException
+            || failure instanceof InvalidConfigurationException ? message : failure.getClass().getSimpleName() + " " + message;
+        return text.isBlank() ? failure.getClass().getSimpleName()
+            : text.length() <= MAX_REASON ? text.strip() : text.substring(0, MAX_REASON).strip() + "...";
+    }
+
+    private static final int MAX_REASON = 240;
+
+    /**
+     * Says so when a load has not ended after {@code seconds}, and again every few minutes while it
+     * hangs. A database can hang without an error, and then nothing else would tell the console.
+     */
+    private void watchLoad(final Lock lock, final int load, final long seconds) {
+        plugin.getServer().getAsyncScheduler().runDelayed(plugin, _ -> {
+            synchronized (lock) {
+                if (!lock.loading || lock.loads != load || !isWaiting(lock)) {
+                    return;
+                }
+                lock.announced = true;
+            }
+            if (unloadSaves.containsKey(lock.name)) {
+                plugin.getLogger().warning("World '" + lock.name + "' is LOCKED: it was unloaded and loaded again, and"
+                    + " the last changes to its regions are not saved yet. " + LOCKED_MEANS + " It unlocks by itself once"
+                    + " they are. If this message comes back, the region storage does not answer, so check "
+                    + store.location(lock.name) + ".");
+            } else if (!store.isDown()) {
+                plugin.getLogger().warning("World '" + lock.name + "' is LOCKED while its regions load, which is"
+                    + " taking long. " + LOCKED_MEANS + " It unlocks by itself once they are there. If this message"
+                    + " comes back, check " + store.location(lock.name) + ". An earlier save of this world that hangs"
+                    + " also holds it up, until the server is restarted.");
+            }
+            watchLoad(lock, load, RETRY_SECONDS[RETRY_SECONDS.length - 1]);
+        }, seconds, TimeUnit.SECONDS);
+    }
+
+    /**
+     * Loads worlds the server has and this container does not, which happens when one was loaded without
+     * a {@code WorldLoadEvent} or handling that event failed. Until then they are locked. Waits a second
+     * first, as a world being created is asked about before its event fires, and so that a plugin
+     * holding on to an unloaded world cannot make this run every tick.
+     */
+    private void lookForUnlisted() {
+        if (closed || !plugin.isEnabled() || !lookingForUnlisted.compareAndSet(false, true)) {
+            return;
+        }
+        plugin.getServer().getGlobalRegionScheduler().runDelayed(plugin, _ -> {
+            lookingForUnlisted.set(false);
+            for (final World world : Bukkit.getWorlds()) {
+                if (!loaded.containsKey(world.getUID())) {
+                    load(world);
+                }
+            }
+        }, 20L);
+    }
+
+    /**
+     * Registers {@code listener} for as long as a world is locked, now and later, for what no region
+     * flag covers.
+     */
+    public void listenWhileLocked(final Listener listener) {
+        synchronized (publishLock) {
+            lockedWorldListener = listener;
+            syncLockedWorldListener();
+        }
+    }
+
+    /**
+     * Called holding {@link #publishLock}.
+     */
+    private void syncLockedWorldListener() {
+        final Listener listener = lockedWorldListener;
+        if (listener == null || !plugin.isEnabled()) {
+            return;
+        }
+        boolean locked = false;
+        for (final Loaded entry : loaded.values()) {
+            locked |= entry.lock() != null;
+        }
+        if (locked == lockedWorldListening) {
+            return;
+        }
+        if (locked) {
+            plugin.getServer().getPluginManager().registerEvents(listener, plugin);
+        } else {
+            HandlerList.unregisterAll(listener);
+        }
+        lockedWorldListening = locked;
     }
 
     /**
@@ -332,17 +667,21 @@ public final class RegionContainerImpl implements RegionContainer {
      * cost the universe store its record of what was already saved, so the unload save resent every
      * region and refilled that record for a world nobody manages any more.
      *
+     * <p>A locked world has nothing to save, and a load of it still running then publishes nothing.
+     *
      * <p>Nothing else saves an unloaded world later, so a save that fails is tried again until it
      * works or the server stops, see {@link #trySave}.
      */
     public void unload(final World world) {
         final Loaded removed;
         synchronized (publishLock) {
-            loading.remove(world.getUID());
             removed = loaded.remove(world.getUID());
             republishManagers();
         }
         if (removed == null) {
+            return;
+        }
+        if (removed.lock() != null) {
             return;
         }
         final String name = removed.name();
@@ -372,10 +711,11 @@ public final class RegionContainerImpl implements RegionContainer {
 
     private void planAnotherTry(final UnloadSave save, final Throwable failure) {
         final long seconds;
+        final int failures;
         final boolean awaited;
         synchronized (save) {
             seconds = UNLOAD_RETRY_SECONDS[Math.min(save.failures, UNLOAD_RETRY_SECONDS.length - 1)];
-            save.failures++;
+            failures = ++save.failures;
             awaited = save.awaited;
         }
         if (stopping) {
@@ -385,36 +725,45 @@ public final class RegionContainerImpl implements RegionContainer {
             + " unloaded. They are kept in memory, so nothing is lost while the server runs. Next try in " + seconds
             + " seconds, and a last one when the server stops." + (awaited ? " " + awaitsUnloadSave(save.name) : ""), failure);
         try {
-            plugin.getServer().getAsyncScheduler().runDelayed(plugin, _ -> trySave(save), seconds, TimeUnit.SECONDS);
+            plugin.getServer().getAsyncScheduler().runDelayed(plugin, _ -> tryPlanned(save, failures),
+                seconds, TimeUnit.SECONDS);
         } catch (final RuntimeException e) {
             plugin.getLogger().log(Level.WARNING, "The next try to save regions for world " + save.name
                 + " could not be planned, so it comes when the server stops.", e);
         }
     }
 
+    /**
+     * Does nothing when a {@code /uwg reload} has tried and failed since this was planned, as that
+     * planned a later one.
+     */
+    private void tryPlanned(final UnloadSave save, final int failures) {
+        synchronized (save) {
+            if (save.failures != failures) {
+                return;
+            }
+        }
+        trySave(save);
+    }
+
     private static String awaitsUnloadSave(final String name) {
-        return "World " + name + " has been loaded again, and its regions load once they are saved.";
+        return "World " + name + " has been loaded again and stays LOCKED until they are. /uwg reload tries at once.";
     }
 
     /**
      * Stores an unloaded world and lets go of it, unless another try already has.
      */
     private void storeUnloaded(final UnloadSave save) throws Exception {
-        synchronized (storeLock(save.name)) {
+        withStoreLock(save.name, () -> {
             if (closed || save.stored) {
                 return;
             }
-            if (failedLoads.contains(save.name)) {
-                plugin.getLogger().warning("Skipping region save for world " + save.name
-                    + ": its regions failed to load and saving would overwrite the stored data.");
-            } else {
-                write(save.name, save.manager);
-            }
+            write(save.name, save.manager);
             save.stored = true;
             store.unload(save.name);
-        }
-        unloadSaves.remove(save.name, save);
-        save.done.complete(null);
+            unloadSaves.remove(save.name, save);
+            save.done.complete(null);
+        });
     }
 
     /**
@@ -441,12 +790,12 @@ public final class RegionContainerImpl implements RegionContainer {
     }
 
     /**
-     * Persist every dirty world off-thread.
+     * Persist every dirty world off-thread. Locked worlds are left out.
      */
     public void saveAll() {
         loaded.forEach((_, world) -> {
             final RegionManager manager = world.manager();
-            if (manager.clearDirty()) {
+            if (world.lock() == null && takeEdited(manager)) {
                 saveAsync(world.name(), manager, manager::uwgMarkUnsaved);
             }
         });
@@ -480,11 +829,11 @@ public final class RegionContainerImpl implements RegionContainer {
         }
         final List<FinalSave> open = new ArrayList<>();
         for (final UnloadSave save : unloadSaves.values()) {
-            open.add(new FinalSave(save.name, () -> storeUnloaded(save)));
+            open.add(new FinalSave(save.name, save.manager, () -> storeUnloaded(save)));
         }
         for (final Loaded world : loaded.values()) {
-            if (!failedLoads.contains(world.name())) {
-                open.add(new FinalSave(world.name(), () -> saveLoaded(world.name(), world.manager())));
+            if (world.lock() == null) {
+                open.add(new FinalSave(world.name(), world.manager(), () -> saveLoaded(world.name(), world.manager())));
             }
         }
         for (int round = 0; ; round++) {
@@ -503,8 +852,14 @@ public final class RegionContainerImpl implements RegionContainer {
         }
         closed = true;
         for (final FinalSave save : open) {
-            if (save.thread.isAlive()) {
+            final boolean hangs = save.thread.isAlive();
+            if (hangs) {
                 save.thread.interrupt();
+            }
+            if (losesNothing(save, hangs)) {
+                plugin.getLogger().warning("The regions of world " + save.name + " could not be saved, but nobody has"
+                    + " changed them, so nothing is lost.");
+            } else if (hangs) {
                 plugin.getLogger().severe("Gave up saving regions for world " + save.name + ": the final saves did not"
                     + " finish within " + limitSeconds + " seconds (storage.shutdown-save-limit-seconds)."
                     + " Changes made there since its last successful save are lost.");
@@ -513,6 +868,51 @@ public final class RegionContainerImpl implements RegionContainer {
                     + ". Changes made there since its last successful save are lost.", save.failure);
             }
         }
+    }
+
+    /**
+     * Whether a world whose final save did not go through is stored as it is all the same, or has never
+     * had anything to store. False when nobody can tell.
+     *
+     * @param hangs whether the save has not ended, so the store may not answer either
+     */
+    private boolean losesNothing(final FinalSave save, final boolean hangs) {
+        final RegionManager manager = save.manager;
+        if (takeEdited(manager)) {
+            return false;
+        }
+        if (neverEdited.contains(manager) && holdsNothing(manager)) {
+            return true;
+        }
+        try {
+            return !hangs && store.holds(save.name, manager);
+        } catch (final Exception | Error _) {
+            return false;
+        }
+    }
+
+    /**
+     * Whether the world was marked as edited since the last call, for the save that takes care of it.
+     */
+    private boolean takeEdited(final RegionManager manager) {
+        final boolean edited = manager.clearDirty();
+        if (edited) {
+            neverEdited.remove(manager);
+        }
+        return edited;
+    }
+
+    /**
+     * Whether there is nothing in it but a global region without any setting, as in a new world.
+     */
+    public static boolean holdsNothing(final RegionManager manager) {
+        for (final ProtectedRegion region : manager.getRegions()) {
+            if (region.getType() != RegionType.GLOBAL || !region.getFlags().isEmpty() || !region.getUnresolvedFlags().isEmpty()
+                || region.getOwners().size() > 0 || region.getMembers().size() > 0) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**
@@ -538,11 +938,11 @@ public final class RegionContainerImpl implements RegionContainer {
     }
 
     private void saveLoaded(final String name, final RegionManager manager) throws Exception {
-        synchronized (storeLock(name)) {
+        withStoreLock(name, () -> {
             if (!closed) {
                 write(name, manager);
             }
-        }
+        });
     }
 
     /**
@@ -580,10 +980,14 @@ public final class RegionContainerImpl implements RegionContainer {
 
     /**
      * Stores a world whether or not it is marked as edited. An edited one is always written, any other
-     * only if the store finds a difference. The mark comes back when the write fails.
+     * only if the store finds a difference. The mark comes back when the write fails. A locked manager is
+     * refused whatever a caller checked, since writing it would replace the stored regions.
      */
     private void write(final String name, final RegionManager manager) throws Exception {
-        if (!manager.clearDirty()) {
+        if (manager.isLocked()) {
+            return;
+        }
+        if (!takeEdited(manager)) {
             store.saveIfChanged(name, manager);
             return;
         }
@@ -602,18 +1006,13 @@ public final class RegionContainerImpl implements RegionContainer {
      *                  looks clean and is never retried until something else edits it.
      */
     private void saveAsync(final String name, final RegionManager manager, final Runnable onFailure) {
-        if (failedLoads.contains(name)) {
-            plugin.getLogger().warning("Skipping region save for world " + name
-                + ": its regions failed to load and saving would overwrite the stored data.");
-            return;
-        }
         plugin.getServer().getAsyncScheduler().runNow(plugin, task -> {
             try {
-                synchronized (storeLock(name)) {
-                    if (!closed) {
+                withStoreLock(name, () -> {
+                    if (!closed && !manager.isLocked()) {
                         store.save(name, manager);
                     }
-                }
+                });
             } catch (final Exception e) {
                 onFailure.run();
                 plugin.getLogger().log(Level.WARNING, "Failed to save regions for world " + name, e);
@@ -621,8 +1020,11 @@ public final class RegionContainerImpl implements RegionContainer {
         });
     }
 
+    /**
+     * Never {@code null}: a world this container does not know is locked, and looked for.
+     */
     @Override
-    public @Nullable RegionManager get(final World world) {
+    public RegionManager get(final World world) {
         final Object[] snapshot = byWorld;
         for (int i = 0; i < snapshot.length; i += 2) {
             if (snapshot[i] == world) {
@@ -630,13 +1032,17 @@ public final class RegionContainerImpl implements RegionContainer {
             }
         }
         final Loaded found = loaded.get(world.getUID());
-        return found == null ? null : found.manager();
+        if (found != null) {
+            return found.manager();
+        }
+        lookForUnlisted();
+        return unlisted;
     }
 
     @Override
     public @Nullable RegionEditor editor(final World world) {
         final RegionManager manager = get(world);
-        return manager == null ? null : new RegionEditorImpl(world, manager);
+        return manager.isLocked() ? null : new RegionEditorImpl(world, manager);
     }
 
     /**
@@ -690,10 +1096,16 @@ public final class RegionContainerImpl implements RegionContainer {
     }
 
     /**
-     * Every loaded world's manager, as of the last load or unload. Immutable.
+     * The manager of every world whose regions are loaded, as of the last load or unload. Immutable.
      */
     public List<RegionManager> managers() {
-        return List.of(managers);
+        final List<RegionManager> held = new ArrayList<>();
+        for (final RegionManager manager : managers) {
+            if (!manager.isLocked()) {
+                held.add(manager);
+            }
+        }
+        return List.copyOf(held);
     }
 
     /**
@@ -711,6 +1123,7 @@ public final class RegionContainerImpl implements RegionContainer {
             pairs[2 * i] = worlds.get(i).world();
             pairs[2 * i + 1] = snapshot[i];
         }
+        syncLockedWorldListener();
         managers = snapshot;
         byWorld = pairs;
     }

@@ -88,6 +88,29 @@ class SqlRegionStoreTest {
         next.close();
     }
 
+    /**
+     * A row that could not be read completely, or a read that failed, must not count as known: the
+     * next save after a repair would then be skipped.
+     */
+    @Test
+    void aFailedLoadLeavesNothingToSkipASaveBy() throws Exception {
+        final RegionManager manager = regions(3);
+        store.save("world", manager);
+        final String whole = db.rows.get("world");
+
+        db.rows.put("world", whole.substring(0, whole.indexOf("  region7919:") + 13));
+        assertThrows(Exception.class, () -> loaded(store));
+        store.save("world", manager);
+        assertEquals(whole, db.rows.get("world"));
+
+        db.rows.put("world", "");
+        assertThrows(Exception.class, () -> loaded(store), "an empty row is not a world without regions");
+        db.fail("SELECT", Fault.LOST);
+        assertThrows(Exception.class, () -> loaded(open()));
+        store.save("world", manager);
+        assertEquals(whole, db.rows.get("world"));
+    }
+
     @Test
     void aMemberAddedWithoutTheDirtyBitIsStored() throws Exception {
         store.save("world", regions(3));
