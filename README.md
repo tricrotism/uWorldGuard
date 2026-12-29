@@ -825,7 +825,8 @@ plugins, …) link against a bundled compatibility layer that answers with uWorl
   sets on them. One deviation: the tick is once a second rather than every server tick.
 - **Behaving like WorldGuard:** `RegionManager.removeRegion(id)` removes the region's children too.
   `queryAllValues` stops below the highest priority that set a value. `hasBypass` is false for a player whose session
-  has bypass turned off. Setting `block-trampling` sets both `crop-trample` and `egg-trample`.
+  has bypass turned off. Setting `block-trampling` sets both `crop-trample` and `egg-trample`. A plugin that asks for
+  the `build` flag in a claim hears about that claim, not about the `build` value of a region under it.
 - **Importing** with `/wg migrate worldguard` (`uworldguard.admin.migrate`) warns when a world's `__global__` has
   members or owners, since building outside every region is then limited to them. An imported `spawn` flag with no
   group gets the `members` group, as WorldGuard implies.

@@ -11,6 +11,7 @@ import com.sk89q.worldguard.protection.ApplicableRegionSet;
 import com.sk89q.worldguard.protection.association.Associables;
 import com.sk89q.worldguard.protection.association.RegionAssociable;
 import com.sk89q.worldguard.protection.flags.Flag;
+import com.sk89q.worldguard.protection.flags.Flags;
 import com.sk89q.worldguard.protection.flags.MapFlag;
 import com.sk89q.worldguard.protection.flags.StateFlag;
 import com.sk89q.worldguard.protection.regions.ProtectedRegion;
@@ -27,6 +28,12 @@ import java.util.*;
  * has to wrap every region so the associable can be asked about them.
  */
 public final class WrappedRegionSet implements ApplicableRegionSet {
+
+    /**
+     * The flags {@link BuildAnswer} reads, for one test of whether a world uses any of them.
+     */
+    private static final long[] BUILD_FLAGS = com.tricrotism.uworldguard.flags.Flags.mask(
+        com.tricrotism.uworldguard.flags.Flags.BUILD, com.tricrotism.uworldguard.flags.Flags.PASSTHROUGH);
 
     private final com.tricrotism.uworldguard.region.ApplicableRegionSet backing;
     private final com.tricrotism.uworldguard.region.RegionManager manager;
@@ -129,27 +136,34 @@ public final class WrappedRegionSet implements ApplicableRegionSet {
         if (flags.length == 0) {
             return null;
         }
-        StateFlag.State result = null;
-        if (engineResolvable(subject)) {
-            final UUID uuid = uuidOf(subject);
-            for (int i = 0; i < flags.length; i++) {
-                final StateFlag.State state = engineState(flags[i], uuid);
-                if (state == StateFlag.State.DENY) {
-                    return StateFlag.State.DENY;
-                }
-                if (state == StateFlag.State.ALLOW) {
-                    result = StateFlag.State.ALLOW;
-                }
-            }
-            return result;
+        if (!engineResolvable(subject)) {
+            return foreignState(subject, flags);
         }
+        StateFlag.State result = null;
+        final UUID uuid = uuidOf(subject);
+        for (int i = 0; i < flags.length; i++) {
+            final StateFlag.State state = engineState(flags[i], uuid);
+            if (state == StateFlag.State.DENY) {
+                return StateFlag.State.DENY;
+            }
+            if (state == StateFlag.State.ALLOW) {
+                result = StateFlag.State.ALLOW;
+            }
+        }
+        return result;
+    }
 
+    /**
+     * The rare half of {@link #queryState}, kept apart so the common half stays small enough to inline.
+     */
+    private StateFlag.State foreignState(final RegionAssociable subject, final StateFlag[] flags) {
         final List<ProtectedRegion> regions = regionList();
         final Association association = FlagQueryAlgorithms.association(subject, regions);
         final ProtectedRegion global = globalRegion();
+        StateFlag.State result = null;
         for (int i = 0; i < flags.length; i++) {
             final StateFlag.State state =
-                FlagQueryAlgorithms.queryState(regions, global, association, flags[i]);
+                FlagQueryAlgorithms.queryState(regions, global, subject, association, flags[i]);
             if (state == StateFlag.State.DENY) {
                 return StateFlag.State.DENY;
             }
@@ -167,15 +181,14 @@ public final class WrappedRegionSet implements ApplicableRegionSet {
 
     /**
      * Whether {@code subject} may build here — the shim's entry point for
-     * {@code RegionQuery.testBuild}.
+     * {@code RegionQuery.testBuild}. A player gets the engine's answer, so the plugin asking hears what
+     * uWorldGuard's own protection then does. Any other subject gets {@link BuildAnswer}'s.
      */
     public boolean canBuild(final RegionAssociable subject) {
         if (engineResolvable(subject)) {
             return backing.canBuild(uuidOf(subject));
         }
-        final List<ProtectedRegion> regions = regionList();
-        return FlagQueryAlgorithms.canBuild(regions, globalRegion(),
-            FlagQueryAlgorithms.association(subject, regions));
+        return FlagQueryAlgorithms.canBuild(regionList(), globalRegion(), subject);
     }
 
     @Override
@@ -213,8 +226,13 @@ public final class WrappedRegionSet implements ApplicableRegionSet {
     public <V> Collection<V> queryAllValues(final RegionAssociable subject, final Flag<V> flag) {
         if (!engineResolvable(subject)) {
             final List<ProtectedRegion> regions = regionList();
-            return FlagQueryAlgorithms.queryAllValues(regions, globalRegion(),
+            return FlagQueryAlgorithms.queryAllValues(regions, globalRegion(), subject,
                 FlagQueryAlgorithms.association(subject, regions), flag);
+        }
+        if (flag == Flags.BUILD) {
+            final List<StateFlag.State> states = new ArrayList<>(2);
+            BuildAnswer.state(backing.getRegions(), backing.globalRegion(), uuidOf(subject), null, states);
+            return (Collection<V>) states;
         }
         final com.tricrotism.uworldguard.flags.Flag<Object> engine = FlagBridge.engineFlag(flag);
         if (engine == null) {
@@ -404,6 +422,9 @@ public final class WrappedRegionSet implements ApplicableRegionSet {
      * {@code new StateFlag("theirs", true)} read {@code null} everywhere and switched itself off.
      */
     private StateFlag.State engineState(final StateFlag flag, final UUID subject) {
+        if (flag == Flags.BUILD) {
+            return buildState(subject);
+        }
         final com.tricrotism.uworldguard.flags.Flag<Object> engine = FlagBridge.engineFlag(flag);
         if (engine == null) {
             return flag.getDefault();
@@ -416,9 +437,6 @@ public final class WrappedRegionSet implements ApplicableRegionSet {
             final com.tricrotism.uworldguard.flags.State explicit =
                 backing.queryExplicitState(stateFlag, subject);
             if (explicit == null) {
-                if (flag == com.sk89q.worldguard.protection.flags.Flags.BUILD) {
-                    return backing.canBuild(subject) ? StateFlag.State.ALLOW : null;
-                }
                 return flag.getDefault();
             }
             return explicit == com.tricrotism.uworldguard.flags.State.ALLOW
@@ -426,6 +444,16 @@ public final class WrappedRegionSet implements ApplicableRegionSet {
                 : StateFlag.State.DENY;
         }
         return flag.getDefault();
+    }
+
+    /**
+     * {@link BuildAnswer}, or plain membership in a world where no region sets a flag it reads.
+     */
+    private StateFlag.State buildState(final UUID subject) {
+        if (manager != null && !manager.anyRegionUsesAny(BUILD_FLAGS)) {
+            return backing.canBuild(subject) ? StateFlag.State.ALLOW : null;
+        }
+        return BuildAnswer.state(backing.getRegions(), backing.globalRegion(), subject, null, null);
     }
 
     private List<ProtectedRegion> regionList() {
