@@ -133,7 +133,7 @@ class RiderLoginTest {
     }
 
     private Pig pig(final int x) {
-        return world.spawn(at(x), Pig.class);
+        return CancellableScheduler.pig(server, at(x));
     }
 
     @Test

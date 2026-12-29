@@ -69,7 +69,7 @@ public final class PlayerStateListener implements Listener {
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onTeleport(final PlayerTeleportEvent event) {
-        if (EventGate.disabled(event)) {
+        if (EventGate.disabled(event) || PutBack.covers(event)) {
             return;
         }
         if (event.getTo() == null) {

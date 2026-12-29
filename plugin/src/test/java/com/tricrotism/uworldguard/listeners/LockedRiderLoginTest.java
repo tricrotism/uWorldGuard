@@ -88,7 +88,7 @@ class LockedRiderLoginTest {
     }
 
     private void assertARiderKeepsTheAnimalAndGetsOff() {
-        final Pig pig = world.spawn(player.getLocation(), Pig.class);
+        final Pig pig = CancellableScheduler.pig(server, player.getLocation());
         server.getPluginManager().callEvent(new PlayerJoinEvent(player, Component.empty()));
         assertTrue(new CreatureSpawnEvent(pig, CreatureSpawnEvent.SpawnReason.MOUNT).callEvent(), "refusing the spawn deletes it");
         assertTrue(mounts(pig), "refusing the mount deletes it");
