@@ -29,6 +29,32 @@ public interface RegionStore {
     }
 
     /**
+     * What a world's file looked like at one moment, to tell whether somebody has changed it since.
+     *
+     * @param size         in bytes, or one of the two below
+     * @param modified     when it was last written, in nanoseconds
+     * @param provesItsEnd whether {@link #load} is sure to refuse the file when a part at its end is missing
+     */
+    record Stamp(long size, long modified, boolean provesItsEnd) {
+
+        /**
+         * There is no file, which {@link #load} takes for a new world.
+         */
+        public static final Stamp MISSING = new Stamp(-1, 0, false);
+        /**
+         * Nobody can tell whether there is one.
+         */
+        public static final Stamp UNREADABLE = new Stamp(-2, 0, false);
+    }
+
+    /**
+     * A cheap look at the file a world's regions are in, or {@code null} for a backend without files.
+     */
+    default @Nullable Stamp stamp(final String worldName) {
+        return null;
+    }
+
+    /**
      * Persist all regions currently in {@code manager}, whatever the backend holds already.
      */
     void save(String worldName, RegionManager manager) throws Exception;

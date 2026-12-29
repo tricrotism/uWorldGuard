@@ -7,6 +7,7 @@ import org.jspecify.annotations.Nullable;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.URLEncoder;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
@@ -18,7 +19,9 @@ import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import java.util.logging.Logger;
 
 /**
@@ -38,6 +41,7 @@ public final class YamlRegionStore implements RegionStore {
     private static final String LAST_LINE = "# end of regions";
     private static final String NO_REGIONS = "regions: {}\n";
     private static final String OUTSIDE_NAME = ".yaml";
+    private static final int HEAD_BYTES = 4096;
     private static final List<String> OWN_FILES = List.of("config.yml", "messages.yml", "pending-restores.yml");
     private static final Logger LOG = Logger.getLogger("uWorldGuard");
 
@@ -183,6 +187,25 @@ public final class YamlRegionStore implements RegionStore {
             return "the file " + fileToRead(worldName);
         } catch (final IOException _) {
             return "the file " + fileOf(worldName);
+        }
+    }
+
+    /**
+     * Only reads the start of the file, where the first line is unless an admin has put a lot above it.
+     */
+    @Override
+    public Stamp stamp(final String worldName) {
+        final Path own = fileOf(worldName);
+        final Path file = own.toString().endsWith(OUTSIDE_NAME) && Files.notExists(own)
+            ? new File(regionsDir, worldName + ".yml").toPath() : own;
+        try (InputStream in = Files.newInputStream(file)) {
+            final String head = new String(in.readNBytes(HEAD_BYTES), StandardCharsets.UTF_8);
+            final BasicFileAttributes found = Files.readAttributes(file, BasicFileAttributes.class);
+            return new Stamp(found.size(), found.lastModifiedTime().to(TimeUnit.NANOSECONDS), firstLine(head) >= 0);
+        } catch (final NoSuchFileException _) {
+            return Stamp.MISSING;
+        } catch (final IOException _) {
+            return Stamp.UNREADABLE;
         }
     }
 

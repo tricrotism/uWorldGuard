@@ -3,6 +3,7 @@ package com.tricrotism.uworldguard.region;
 import com.tricrotism.uworldguard.event.RegionsLoadedEvent;
 import com.tricrotism.uworldguard.event.RegionsUnloadedEvent;
 import com.tricrotism.uworldguard.storage.RegionStore;
+import com.tricrotism.uworldguard.storage.RegionStore.Stamp;
 import com.tricrotism.uworldguard.util.VerboseLogging;
 import org.bukkit.Bukkit;
 import org.bukkit.World;
@@ -60,6 +61,21 @@ public final class RegionContainerImpl implements RegionContainer {
         int loads;
         int failures;
         boolean announced;
+        /**
+         * Why the world is locked, once there is something to tell the staff.
+         */
+        @Nullable LockedWorld problem;
+        /**
+         * The file as the last load found it.
+         */
+        @Nullable Stamp tried;
+        /**
+         * The file as {@link RepairWatch} last allowed a load of it.
+         */
+        @Nullable Stamp allowed;
+        /**
+         * Admins who asked for a load and wait for its outcome.
+         */
         final List<BiConsumer<String, @Nullable String>> waiting = new ArrayList<>();
 
         Lock(final World world) {
@@ -67,6 +83,14 @@ public final class RegionContainerImpl implements RegionContainer {
             this.name = world.getName();
         }
     }
+
+    /**
+     * A world that stays locked, for the staff who can do something about it.
+     *
+     * @param reason why, on one line
+     * @param remedy what to do
+     */
+    public record LockedWorld(String name, String reason, String remedy) {}
 
     /**
      * Seconds until a failed load is tried again, by how often it has failed. The last one repeats.
@@ -211,6 +235,7 @@ public final class RegionContainerImpl implements RegionContainer {
      */
     private volatile boolean stopping;
     private volatile BiConsumer<World, Boolean> unloadWatcher = (_, _) -> {};
+    private volatile Runnable lockWatcher = () -> {};
     /**
      * True until the server's first tick. This plugin enables at {@code STARTUP}, before any world
      * exists, so every startup world arrives through {@link #load}. Those load in place, the way
@@ -424,7 +449,7 @@ public final class RegionContainerImpl implements RegionContainer {
             if (!isWaiting(lock)) {
                 return null;
             }
-            withStoreLock(lock.name, () -> store.load(lock.name, manager));
+            withStoreLock(lock.name, () -> loadUnchanged(lock, manager));
             if (holdsNothing(manager)) {
                 neverEdited.add(manager);
             }
@@ -449,6 +474,35 @@ public final class RegionContainerImpl implements RegionContainer {
                 + " force, but a step after loading them failed.", e);
         }
         return null;
+    }
+
+    /**
+     * Loads a world, but not from a file somebody is changing right now. A file that was there and could
+     * not be read, and is gone now, is only taken for a new world when an admin asks for it. It may be
+     * about to be replaced.
+     */
+    private void loadUnchanged(final Lock lock, final RegionManager manager) throws Exception {
+        final Stamp now = store.stamp(lock.name);
+        if (now == null) {
+            store.load(lock.name, manager);
+            return;
+        }
+        synchronized (lock) {
+            if (lock.waiting.isEmpty()) {
+                if (now.equals(Stamp.MISSING) && lock.tried != null && !lock.tried.equals(Stamp.MISSING)) {
+                    throw new IOException("its file is not there any more. Put it back, or run /uwg reload if the world is"
+                        + " meant to start without regions");
+                }
+                if (lock.allowed != null && !lock.allowed.equals(now)) {
+                    throw new IOException("its file is being changed right now");
+                }
+            }
+            lock.tried = now;
+        }
+        store.load(lock.name, manager);
+        if (!now.equals(store.stamp(lock.name))) {
+            throw new IOException("its file was changed while it was being read");
+        }
     }
 
     /**
@@ -487,6 +541,9 @@ public final class RegionContainerImpl implements RegionContainer {
         FlagLifecycle.resolvePending(manager);
         warnAboutUnenforcedGroups(lock.name, manager);
         Bukkit.getPluginManager().callEvent(new RegionsLoadedEvent(world, manager));
+        if (wasAnnounced) {
+            lockWatcher.run();
+        }
     }
 
     /**
@@ -500,14 +557,26 @@ public final class RegionContainerImpl implements RegionContainer {
         try {
             final long seconds;
             final int failures;
+            final Stamp tried;
             synchronized (lock) {
                 seconds = failure instanceof VirtualMachineError ? RETRY_SECONDS[RETRY_SECONDS.length - 1]
                     : RETRY_SECONDS[Math.min(lock.failures, RETRY_SECONDS.length - 1)];
                 failures = ++lock.failures;
                 lock.announced = true;
+                tried = lock.tried;
             }
-            plugin.getServer().getAsyncScheduler().runDelayed(plugin, _ -> retry(lock, failures),
-                seconds, TimeUnit.SECONDS);
+            if (tried == null) {
+                plugin.getServer().getAsyncScheduler().runDelayed(plugin, _ -> retry(lock, failures),
+                    seconds, TimeUnit.SECONDS);
+            } else {
+                watchFile(lock, failures, new RepairWatch(tried, seconds));
+            }
+            final String remedy = remedy(lock.name, failure);
+            synchronized (lock) {
+                lock.problem = new LockedWorld(lock.name, reason(failure),
+                    store.isDown() ? "The console says what to do." : capitalized(remedy));
+            }
+            lockWatcher.run();
             if (store.isDown()) {
                 return;
             }
@@ -518,7 +587,7 @@ public final class RegionContainerImpl implements RegionContainer {
             }
             plugin.getLogger().log(Level.SEVERE, "World '" + lock.name + "' is LOCKED, because its regions could"
                 + " not be loaded: " + reason(failure) + ". " + LOCKED_MEANS + " Nothing is saved for it, so the"
-                + " stored regions stay as they are. What to do: " + remedy(lock.name, failure)
+                + " stored regions stay as they are. What to do: " + remedy
                 + " uWorldGuard also tries again by itself, next in " + seconds + " seconds.", failure);
         } catch (final RuntimeException | Error e) {
             if (!isRefusedByTheStop(e)) {
@@ -538,6 +607,34 @@ public final class RegionContainerImpl implements RegionContainer {
             }
         }
         unlessStopping(() -> startLoad(lock));
+    }
+
+    /**
+     * Looks at the file until {@code watch} allows another load. Ends like {@link #retry}.
+     */
+    private void watchFile(final Lock lock, final int failures, final RepairWatch watch) {
+        plugin.getServer().getAsyncScheduler().runDelayed(plugin, _ -> {
+            if (!isWaiting(lock)) {
+                return;
+            }
+            final Stamp now = store.stamp(lock.name);
+            final boolean mayLoad = now == null || watch.mayLoad(now);
+            synchronized (lock) {
+                if (lock.failures != failures) {
+                    return;
+                }
+                if (mayLoad) {
+                    lock.allowed = now;
+                }
+            }
+            unlessStopping(() -> {
+                if (mayLoad) {
+                    startLoad(lock);
+                } else {
+                    watchFile(lock, failures, watch);
+                }
+            });
+        }, RepairWatch.LOOK_SECONDS, TimeUnit.SECONDS);
     }
 
     /**
@@ -574,7 +671,51 @@ public final class RegionContainerImpl implements RegionContainer {
         if (failure instanceof OutOfMemoryError) {
             return "the server has too little memory for this world's regions. Raise -Xmx and restart.";
         }
-        return "repair " + store.location(world) + " or put a backup in its place, then run /uwg reload.";
+        return "repair " + store.location(world) + " or put a backup in its place, then run /uwg reload"
+            + (store.stamp(world) == null ? "." : " once it is saved or uploaded completely.");
+    }
+
+    private static String capitalized(final String text) {
+        return Character.toUpperCase(text.charAt(0)) + text.substring(1);
+    }
+
+    /**
+     * The worlds that stay locked and why, by name. One whose regions are only being loaded is not
+     * among them until that takes long.
+     */
+    public List<LockedWorld> lockedWorlds() {
+        final List<LockedWorld> locked = new ArrayList<>();
+        for (final Loaded entry : loaded.values()) {
+            final Lock lock = entry.lock();
+            if (lock != null) {
+                synchronized (lock) {
+                    if (lock.problem != null) {
+                        locked.add(lock.problem);
+                    }
+                }
+            }
+        }
+        locked.sort(Comparator.comparing(LockedWorld::name));
+        return locked;
+    }
+
+    /**
+     * Whether the regions of a world of that name are loaded.
+     */
+    public boolean isOpen(final String world) {
+        for (final Loaded entry : loaded.values()) {
+            if (entry.lock() == null && entry.name().equals(world)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * @param watcher run on any thread whenever {@link #lockedWorlds} may have changed
+     */
+    public void watchLocks(final Runnable watcher) {
+        lockWatcher = watcher;
     }
 
     /**
@@ -604,7 +745,12 @@ public final class RegionContainerImpl implements RegionContainer {
                     return;
                 }
                 lock.announced = true;
+                if (lock.problem == null) {
+                    lock.problem = new LockedWorld(lock.name, "its regions take long to load",
+                        "It opens by itself once they are there. If it does not, look into the console.");
+                }
             }
+            lockWatcher.run();
             if (unloadSaves.containsKey(lock.name)) {
                 plugin.getLogger().warning("World '" + lock.name + "' is LOCKED: it was unloaded and loaded again, and"
                     + " the last changes to its regions are not saved yet. " + LOCKED_MEANS + " It unlocks by itself once"
