@@ -193,6 +193,10 @@ class EnableFailureTest {
     private String config;
     private final Map<String, String> otherFiles = new HashMap<>();
     /**
+     * A name nothing can be moved to.
+     */
+    private String blockedName;
+    /**
      * Made before the plugin, which then takes this one, so nothing said during the start is missed.
      */
     private static final Logger PLUGIN_LOG = Logger.getLogger("uWorldGuard");
@@ -254,6 +258,9 @@ class EnableFailureTest {
         Files.writeString(file, REGIONS);
         if (config != null) {
             writeConfig(config);
+        }
+        if (blockedName != null) {
+            Files.createDirectories(file.getParent().resolveSibling(blockedName).resolve("not empty"));
         }
         for (final Map.Entry<String, String> other : otherFiles.entrySet()) {
             Files.writeString(file.getParent().resolveSibling(other.getKey()), other.getValue());
@@ -594,10 +601,26 @@ class EnableFailureTest {
     @ValueSource(strings = {"51460127-e567-461a-8379-1e3ad4c403f1: !broken\n", "[\n", "text\n"})
     void aDamagedListOfOwedPlayerStatesLocksNothingAndIsReported(final String damaged) throws Exception {
         otherFiles.put("pending-restores.yml", damaged);
+        otherFiles.put("pending-restores.yml.damaged", "an older one");
         start(-1);
 
         assertFalse(plugin.lockedUntilRestart());
         assertTheConsoleSays("pending-restores.yml cannot be read");
+        assertTheConsoleSays("kept as pending-restores.yml.damaged");
+        assertProtectionLoadingAndSavingWork();
+        assertEquals(damaged, Files.readString(file.getParent().resolveSibling("pending-restores.yml.damaged")));
+        assertFalse(Files.exists(file.getParent().resolveSibling("pending-restores.yml")), "or it would be reported at every start");
+    }
+
+    @Test
+    void aDamagedListThatCannotBeMovedIsStillReported() throws Exception {
+        otherFiles.put("pending-restores.yml", "[\n");
+        blockedName = "pending-restores.yml.damaged";
+        start(-1);
+
+        assertFalse(plugin.lockedUntilRestart());
+        assertTheConsoleSays("pending-restores.yml cannot be read");
+        assertTrue(said.stream().noneMatch(line -> line.contains("kept as")), said.toString());
         assertProtectionLoadingAndSavingWork();
     }
 
