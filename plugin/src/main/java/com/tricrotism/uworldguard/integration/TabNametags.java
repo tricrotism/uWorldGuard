@@ -10,7 +10,9 @@ import org.bukkit.plugin.Plugin;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
 
-import java.lang.reflect.Field;
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
@@ -226,6 +228,7 @@ public final class TabNametags implements Listener {
     private static final class Api {
 
         private static final String PACKAGE = "me.neznamy.tab.api.";
+        private static final String TEAM_DATA = "me.neznamy.tab.shared.features.nametags.NameTagPlayerData";
 
         private final Object tab;
         private final Method nameTagManager;
@@ -239,8 +242,7 @@ public final class TabNametags implements Listener {
         private final Method unregister;
         private final Object handler;
         private boolean searched;
-        private @Nullable Field teamData;
-        private @Nullable Method isDisabled;
+        private @Nullable MethodHandle isDisabled;
 
         Api(final ClassLoader loader, final Runnable playerLoaded, final Runnable reloaded) throws ReflectiveOperationException {
             final Class<?> main = Class.forName(PACKAGE + "TabAPI", true, loader);
@@ -303,22 +305,40 @@ public final class TabNametags implements Listener {
         /**
          * Whether TAB has a team for the player. The API only tells whether another plugin paused it.
          * That the {@code disable-condition} in TAB's config applies to them is in TAB's own player
-         * data, and a TAB without that field counts as drawing them.
+         * data, and a TAB where that cannot be read counts as drawing them.
          */
         boolean draws(final Object manager, final Object target) throws ReflectiveOperationException {
             if (!searched) {
                 searched = true;
-                try {
-                    final Field data = target.getClass().getField("teamData");
-                    isDisabled = data.getType().getMethod("isDisabled");
-                    teamData = data;
-                } catch (final NoSuchFieldException | NoSuchMethodException _) {
-                }
+                isDisabled = findIsDisabled(target.getClass());
             }
-            if (teamData != null && isDisabled != null) {
-                return !Boolean.TRUE.equals(isDisabled.invoke(teamData.get(target)));
+            if (isDisabled == null) {
+                return !Boolean.TRUE.equals(hasTeamHandlingPaused.invoke(manager, target));
             }
-            return !Boolean.TRUE.equals(hasTeamHandlingPaused.invoke(manager, target));
+            try {
+                return !(boolean) isDisabled.invokeExact(target);
+            } catch (final RuntimeException | Error e) {
+                throw e;
+            } catch (final Throwable e) {
+                throw new InvocationTargetException(e);
+            }
+        }
+
+        /**
+         * Reads {@code teamData.isDisabled()} of a TAB player. Method handles look up this one field and
+         * this one method. {@link Class#getField} loads the type of every field of the class, one of which
+         * belongs to LuckPerms, and so fails on a server without it.
+         */
+        private static @Nullable MethodHandle findIsDisabled(final Class<?> player) {
+            try {
+                final Class<?> data = Class.forName(TEAM_DATA, false, player.getClassLoader());
+                final MethodHandles.Lookup lookup = MethodHandles.publicLookup();
+                return MethodHandles.filterReturnValue(lookup.findGetter(player, "teamData", data),
+                        lookup.findVirtual(data, "isDisabled", MethodType.methodType(boolean.class)))
+                    .asType(MethodType.methodType(boolean.class, Object.class));
+            } catch (final ReflectiveOperationException | LinkageError _) {
+                return null;
+            }
         }
     }
 }
