@@ -27,17 +27,18 @@ import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.util.HashSet;
+import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import java.util.logging.Level;
 
 /**
- * Keeps WorldEdit's {@code //delchunks} out of a locked world. That command changes nothing itself, so no
+ * Keeps WorldEdit's {@code /delchunks} out of a locked world. That command changes nothing itself, so no
  * edit is ever refused. It writes a list, and WorldEdit deletes the chunks on it when the server starts the
  * next time, before any plugin could know which worlds are locked.
  *
@@ -55,18 +56,79 @@ public final class ListedChunks implements Listener {
     private final RegionContainerImpl container;
     private final Consumer<Player> tellLocked;
     /**
-     * The locked worlds staff with bypass have listed chunks of.
+     * The locked worlds of which only staff with bypass have listed chunks since.
      */
     private final Set<String> wanted = ConcurrentHashMap.newKeySet();
+    /**
+     * The names of the worlds that were locked when they were last unloaded.
+     */
+    private final Map<String, String> unloadedLocked = new ConcurrentHashMap<>();
+    private final Deletions deletions;
+
+    /**
+     * What has to be asked of WorldEdit.
+     */
+    interface Deletions {
+
+        /**
+         * The world its commands work on, which {@code //world} can set to another than the player's own.
+         */
+        World editedBy(Player player);
+
+        /**
+         * What the list calls {@code world}.
+         */
+        String pathOf(World world);
+
+        Path list();
+    }
+
+    private static final class WorldEditDeletions implements Deletions {
+
+        @Override
+        public World editedBy(final Player player) {
+            final LocalSession session = WorldEdit.getInstance().getSessionManager().get(BukkitAdapter.adapt(player));
+            final com.sk89q.worldedit.world.World chosen = session.getWorldOverride();
+            return chosen == null ? player.getWorld() : BukkitAdapter.adapt(chosen);
+        }
+
+        @Override
+        public String pathOf(final World world) {
+            final Path path = BukkitAdapter.adapt(world).getStoragePath();
+            return (path == null ? world.getWorldFolder().toPath() : path).toAbsolutePath().normalize().toString();
+        }
+
+        @Override
+        public Path list() {
+            return WorldEdit.getInstance().getWorkingDirectoryPath(FILE);
+        }
+    }
 
     public ListedChunks(final Plugin plugin, final RegionContainerImpl container, final Consumer<Player> tellLocked) {
+        this(plugin, container, tellLocked, new WorldEditDeletions());
+    }
+
+    ListedChunks(
+        final Plugin plugin, final RegionContainerImpl container, final Consumer<Player> tellLocked, final Deletions deletions
+    ) {
         this.plugin = plugin;
         this.container = container;
         this.tellLocked = tellLocked;
+        this.deletions = deletions;
     }
 
     public void register() {
         plugin.getServer().getPluginManager().registerEvents(this, plugin);
+        container.watchUnloads(this::onUnload);
+    }
+
+    private void onUnload(final World world, final boolean locked) {
+        final String path = deletions.pathOf(world);
+        if (locked) {
+            unloadedLocked.put(path, world.getName());
+        } else {
+            unloadedLocked.remove(path);
+        }
     }
 
     @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
@@ -75,25 +137,26 @@ public final class ListedChunks implements Listener {
             return;
         }
         final Player player = event.getPlayer();
-        final World world = editedBy(player);
+        final World world = deletions.editedBy(player);
         if (!container.get(world).isLocked()) {
-            return;
+            wanted.remove(deletions.pathOf(world));
+        } else if (Bypass.has(player)) {
+            keepOnlyWhatFollows(world);
+        } else {
+            event.setCancelled(true);
+            tellLocked.accept(player);
         }
-        if (Bypass.has(player)) {
-            wanted.add(pathOf(world));
-            return;
-        }
-        event.setCancelled(true);
-        tellLocked.accept(player);
     }
 
     /**
-     * The world WorldEdit's commands work on, which {@code //world} can set to another than the player's own.
+     * Staff with bypass are about to list chunks of a locked world. What others had listed for it comes off
+     * first, as nothing on the list says who asked for it.
      */
-    private static World editedBy(final Player player) {
-        final LocalSession session = WorldEdit.getInstance().getSessionManager().get(BukkitAdapter.adapt(player));
-        final com.sk89q.worldedit.world.World chosen = session.getWorldOverride();
-        return chosen == null ? player.getWorld() : BukkitAdapter.adapt(chosen);
+    private void keepOnlyWhatFollows(final World world) {
+        final String path = deletions.pathOf(world);
+        if (!wanted.contains(path) && takeOff(path::equals, Map.of(path, world.getName()))) {
+            wanted.add(path);
+        }
     }
 
     /**
@@ -123,43 +186,51 @@ public final class ListedChunks implements Listener {
     }
 
     /**
-     * Takes the chunks of locked worlds off the list, except where staff with bypass have asked for it.
+     * Takes the chunks of locked worlds off the list, except what staff with bypass have asked for. A world
+     * that is not loaded counts as it was when it was unloaded. After a failed start every world is locked,
+     * known or not.
      */
     public void stop() {
         HandlerList.unregisterAll(this);
-        final Map<String, String> locked = new TreeMap<>();
+        container.watchUnloads((_, _) -> {});
+        final Map<String, String> locked = new HashMap<>(unloadedLocked);
         for (final World world : Bukkit.getWorlds()) {
             if (container.get(world).isLocked()) {
-                locked.put(pathOf(world), world.getName());
+                locked.put(deletions.pathOf(world), world.getName());
+            } else {
+                locked.remove(deletions.pathOf(world));
             }
         }
-        final Set<String> unwanted = new HashSet<>(locked.keySet());
-        unwanted.removeAll(wanted);
-        if (unwanted.isEmpty()) {
-            return;
+        final boolean every = container.isLockedUntilRestart();
+        if (every || !locked.isEmpty()) {
+            takeOff(path -> !wanted.contains(path) && (every || locked.containsKey(path)), locked);
         }
-        final Path list = WorldEdit.getInstance().getWorkingDirectoryPath(FILE);
+    }
+
+    /**
+     * @param names what to call the worlds in the console, by path
+     * @return whether the list could be checked
+     */
+    private synchronized boolean takeOff(final Predicate<String> worlds, final Map<String, String> names) {
+        final Path list = deletions.list();
         try {
-            takeOff(list, unwanted).forEach((path, chunks) -> plugin.getLogger().warning("World '" + locked.get(path)
-                + "' is locked, so what //delchunks has listed for it (chunks: " + chunks + ") will not be deleted at the"
-                + " next start. Once the world is unlocked, //delchunks can be run again."));
+            takeOff(list, worlds).forEach((path, chunks) -> plugin.getLogger().warning("World '"
+                + names.getOrDefault(path, path) + "' is locked, so what /delchunks had listed for it (chunks: " + chunks
+                + ") will not be deleted at the next start. Once the world is unlocked, /delchunks can be run again."));
+            return true;
         } catch (final IOException e) {
             plugin.getLogger().log(Level.SEVERE, "WorldEdit's list of chunks to delete at the next start could not be"
                 + " checked for locked worlds. Look at " + list + " before starting the server, and delete the file if the"
                 + " chunks in it are to stay.", e);
+            return false;
         }
-    }
-
-    private static String pathOf(final World world) {
-        final Path path = BukkitAdapter.adapt(world).getStoragePath();
-        return (path == null ? world.getWorldFolder().toPath() : path).toAbsolutePath().normalize().toString();
     }
 
     /**
      * @return how many chunks came off the list, by world
      * @throws IOException when the list cannot be read or written, which leaves it as it was
      */
-    static Map<String, Integer> takeOff(final Path list, final Set<String> worlds) throws IOException {
+    static Map<String, Integer> takeOff(final Path list, final Predicate<String> worlds) throws IOException {
         final Map<String, Integer> taken = new TreeMap<>();
         final JsonObject content;
         try {
@@ -168,7 +239,7 @@ public final class ListedChunks implements Listener {
             for (final JsonElement entry : content.getAsJsonArray("batches")) {
                 final JsonObject batch = entry.getAsJsonObject();
                 final String world = batch.get("worldPath").getAsString();
-                if (worlds.contains(world)) {
+                if (worlds.test(world)) {
                     taken.merge(world, chunksIn(batch), Integer::sum);
                 } else {
                     left.add(batch);

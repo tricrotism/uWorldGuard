@@ -15,7 +15,7 @@ import java.util.Set;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * {@code //delchunks} only writes a list, and WorldEdit deletes the chunks on it before the next start.
+ * {@code /delchunks} only writes a list, and WorldEdit deletes the chunks on it before the next start.
  */
 class ListedChunksTest {
 
@@ -52,11 +52,11 @@ class ListedChunksTest {
     void onlyTheLockedWorldComesOffTheList() throws Exception {
         final Path list = list(OPEN, LOCKED, LOCKED_ODD_SHAPE);
 
-        assertEquals(Map.of("/srv/world_nether/DIM-1", 9), ListedChunks.takeOff(list, Set.of("/srv/world_nether/DIM-1", "/srv/other")));
+        assertEquals(Map.of("/srv/world_nether/DIM-1", 9), ListedChunks.takeOff(list, Set.of("/srv/world_nether/DIM-1", "/srv/other")::contains));
         final String left = Files.readString(list);
         assertTrue(left.contains("/srv/world\"") && left.contains("752"), left);
         assertFalse(left.contains("world_nether"), left);
-        assertEquals(Map.of(), ListedChunks.takeOff(list, Set.of("/srv/world_nether/DIM-1")));
+        assertEquals(Map.of(), ListedChunks.takeOff(list, "/srv/world_nether/DIM-1"::equals));
         assertEquals(left, Files.readString(list), "a list without a locked world is not touched");
         try (var files = Files.list(folder)) {
             assertEquals(List.of(list), files.toList());
@@ -67,16 +67,16 @@ class ListedChunksTest {
     void aListOfNothingElseIsGone() throws Exception {
         final Path list = list(LOCKED);
 
-        assertEquals(Map.of("/srv/world_nether/DIM-1", 6), ListedChunks.takeOff(list, Set.of("/srv/world_nether/DIM-1")));
+        assertEquals(Map.of("/srv/world_nether/DIM-1", 6), ListedChunks.takeOff(list, "/srv/world_nether/DIM-1"::equals));
         assertFalse(Files.exists(list));
-        assertEquals(Map.of(), ListedChunks.takeOff(list, Set.of("/srv/world_nether/DIM-1")), "no list at all");
+        assertEquals(Map.of(), ListedChunks.takeOff(list, "/srv/world_nether/DIM-1"::equals), "no list at all");
     }
 
     @Test
     void aListNobodyCanReadIsLeftAndReported() throws Exception {
         final Path list = Files.writeString(folder.resolve("delete_chunks.json"), "{\"batches\": [");
 
-        assertThrows(IOException.class, () -> ListedChunks.takeOff(list, Set.of("/srv/world")));
+        assertThrows(IOException.class, () -> ListedChunks.takeOff(list, "/srv/world"::equals));
         assertEquals("{\"batches\": [", Files.readString(list));
     }
 }

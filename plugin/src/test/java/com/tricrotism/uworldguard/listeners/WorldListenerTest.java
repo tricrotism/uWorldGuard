@@ -114,9 +114,13 @@ class WorldListenerTest {
         private volatile int failures;
         private volatile @Nullable CountDownLatch hanging;
         private volatile boolean waiting;
+        private volatile boolean unreadable;
 
         @Override
-        public synchronized void load(final String worldName, final RegionManager manager) {
+        public synchronized void load(final String worldName, final RegionManager manager) throws IOException {
+            if (unreadable) {
+                throw new IOException("damaged");
+            }
             for (final String name : stored.getOrDefault(worldName, Set.of())) {
                 if (manager.getRegion(name) == null) {
                     manager.addRegion(region(name));
@@ -443,6 +447,34 @@ class WorldListenerTest {
         until(() -> arrived.contains(again));
         assertFalse(container.get(again).isLocked());
         assertTrue(has(again, "late"), "the edit made before the unload is gone");
+    }
+
+    @Test
+    void everyWayAWorldGoesIsReportedOnceWithWhetherItWasLocked() throws Exception {
+        final List<String> gone = Collections.synchronizedList(new ArrayList<>());
+        container.watchUnloads((world, locked) -> gone.add(world.getName() + " " + locked));
+
+        server.getPluginManager().callEvent(new CanvasUnload(arena));
+        server.removeWorld(arena);
+        aSecondPasses();
+        assertEquals(List.of("arena false"), gone, "Canvas's event, for an open world");
+
+        final Arena again = new Arena(ARENA);
+        arrive(again);
+        server.removeWorld(again);
+        aSecondPasses();
+        assertEquals(List.of("arena false", "arena false"), gone, "without an event");
+
+        gone.clear();
+        store.unreadable = true;
+        final Arena locked = new Arena(ARENA);
+        server.addWorld(locked);
+        server.getPluginManager().callEvent(new WorldLoadEvent(locked));
+        assertTrue(container.get(locked).isLocked());
+        server.getPluginManager().callEvent(new CanvasUnload(locked));
+        server.removeWorld(locked);
+        aSecondPasses();
+        assertEquals(List.of("arena true"), gone, "Canvas's event, for a locked world");
     }
 
     @Test

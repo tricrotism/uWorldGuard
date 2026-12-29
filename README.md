@@ -536,10 +536,11 @@ rather than left open. Nobody can build, break, open containers, use blocks or f
 pistons, hoppers and mobs change nothing. Players can still move, teleport, leave and talk, and staff with `/wg bypass`
 on can work. A world is locked in the same way for the moment its regions take to load.
 
-WorldEdit is refused there too, `//delchunks` included. That one only writes a list, and WorldEdit deletes the chunks on
+WorldEdit is refused there too, `/delchunks` included. That one only writes a list, and WorldEdit deletes the chunks on
 it at the next start, before anything can tell which worlds are locked. When the server stops, uWorldGuard therefore takes
-the chunks of a world that is still locked off that list, unless staff with bypass on asked for them. After a crash the
-list stays as it was, so look at `delete_chunks.json` in WorldEdit's folder before you start the server again.
+the chunks of a world that is still locked, or was when it was unloaded, off that list. Only what staff with bypass on
+have listed since it was locked stays. After a crash the list stays as it was, so look at `delete_chunks.json` in
+WorldEdit's folder before you start the server again.
 
 The console names the world, the reason and what to repair. Players who are refused see `world-locked` from
 `messages.yml`. Nothing is saved for a locked world and its regions can't be edited, so what is stored stays as it is.
