@@ -43,7 +43,7 @@ public final class ConfigUpdater {
             return List.of();
         }
 
-        final YamlConfiguration packaged = load(plugin, resource);
+        final YamlConfiguration packaged = packaged(plugin, resource);
         if (packaged == null) {
             return List.of();
         }
@@ -51,7 +51,7 @@ public final class ConfigUpdater {
         final YamlConfiguration live = new YamlConfiguration();
         try {
             live.load(file);
-        } catch (final IOException | InvalidConfigurationException e) {
+        } catch (final IOException | InvalidConfigurationException | RuntimeException e) {
             plugin.getLogger().log(Level.WARNING,
                 "Could not read " + file.getName() + " to check it for new settings; leaving it alone", e);
             return List.of();
@@ -110,7 +110,10 @@ public final class ConfigUpdater {
         }
     }
 
-    private static @org.jspecify.annotations.Nullable YamlConfiguration load(
+    /**
+     * The copy of a file that came with the jar, or {@code null} when it cannot be read.
+     */
+    public static @org.jspecify.annotations.Nullable YamlConfiguration packaged(
         final Plugin plugin, final String resource
     ) {
         final InputStream stream = plugin.getResource(resource);

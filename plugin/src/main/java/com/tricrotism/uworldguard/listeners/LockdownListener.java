@@ -40,11 +40,13 @@ import org.jspecify.annotations.Nullable;
 import java.util.List;
 import java.util.function.Supplier;
 import java.util.logging.Level;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Refuses everything harmful in every world, for a server on which uWorldGuard could not finish
  * starting. Built to work when the rest of the plugin does not: it asks no region, flag, setting or
- * message, only whether a player has bypass on.
+ * message, only whether a player has bypass on, and lets staff turn that on without the plugin's commands.
  *
  * <p>Players can still move, teleport, leave, talk, eat and fight monsters. Coarser than a locked world
  * is otherwise, as it does not have to tell one use of a block from another.
@@ -77,6 +79,10 @@ public final class LockdownListener implements Listener {
         () -> BlockPistonExtendEvent.class, () -> BlockPistonRetractEvent.class, () -> BlockDispenseEvent.class,
         () -> BlockShearEntityEvent.class, () -> CrafterCraftEvent.class, () -> InventoryMoveItemEvent.class);
 
+    private static final String MAY_RELOAD = "uworldguard.reload";
+    private static final Pattern OWN_COMMAND = Pattern.compile(
+        "/(?:uworldguard:)?(?:uworldguard|uwg|worldguard|wg|region|regions|rg)\\s+(bypass|reload)\\s*", Pattern.CASE_INSENSITIVE);
+
     private final Plugin plugin;
     private final Component message;
 
@@ -101,7 +107,10 @@ public final class LockdownListener implements Listener {
         register(() -> PlayerJoinEvent.class, event -> LoginMounts.joined(plugin, ((PlayerJoinEvent) event).getPlayer()));
         register(() -> PlayerClientLoadedWorldEvent.class,
             event -> LoginMounts.clientLoaded(((PlayerClientLoadedWorldEvent) event).getPlayer()));
+        register(() -> PlayerJoinEvent.class, event -> tellStaff(((PlayerJoinEvent) event).getPlayer()));
         register(() -> PlayerQuitEvent.class, event -> Bypass.clear(((PlayerQuitEvent) event).getPlayer().getUniqueId()));
+        register(() -> PlayerCommandPreprocessEvent.class, EventPriority.HIGHEST,
+            event -> onCommand((PlayerCommandPreprocessEvent) event));
     }
 
     private interface Handler {
@@ -109,15 +118,65 @@ public final class LockdownListener implements Listener {
     }
 
     private void register(final Supplier<Class<? extends Event>> type, final Handler handler) {
+        register(type, EventPriority.LOW, handler);
+    }
+
+    private void register(final Supplier<Class<? extends Event>> type, final EventPriority priority, final Handler handler) {
         try {
             final Class<? extends Event> event = type.get();
-            plugin.getServer().getPluginManager().registerEvent(event, this, EventPriority.LOW, (_, fired) -> {
+            plugin.getServer().getPluginManager().registerEvent(event, this, priority, (_, fired) -> {
                 if (event.isInstance(fired)) {
                     handler.handle(fired);
                 }
             }, plugin, true);
         } catch (final RuntimeException | LinkageError e) {
             plugin.getLogger().log(Level.SEVERE, "One kind of event could not be locked and is unprotected.", e);
+        }
+    }
+
+    /**
+     * Answers {@code /uwg bypass} and {@code /uwg reload} itself, since the start may have failed before
+     * the commands were there. Comes after the plugins that keep a player who has not logged in from
+     * running commands.
+     */
+    private void onCommand(final PlayerCommandPreprocessEvent event) {
+        final Matcher command = OWN_COMMAND.matcher(event.getMessage());
+        if (!command.matches()) {
+            return;
+        }
+        final Player player = event.getPlayer();
+        if (command.group(1).equalsIgnoreCase("bypass")) {
+            event.setCancelled(true);
+            if (!may(player, Bypass.NODE)) {
+                player.sendMessage(Component.text("You are not allowed to use bypass.", NamedTextColor.RED));
+            } else if (Bypass.toggle(player)) {
+                player.sendMessage(Component.text("Bypass on, you can work in the locked worlds. It turns itself off when"
+                    + " you log out.", NamedTextColor.GREEN));
+            } else {
+                player.sendMessage(Component.text("Bypass off, the locked worlds are locked for you too.", NamedTextColor.GRAY));
+            }
+        } else if (may(player, MAY_RELOAD)) {
+            event.setCancelled(true);
+            tellStaff(player);
+        }
+    }
+
+    private void tellStaff(final Player player) {
+        if (may(player, MAY_RELOAD)) {
+            player.sendMessage(Component.text("uWorldGuard could not start, so every world is locked until the server is"
+                + " restarted. The console says why." + (may(player, Bypass.NODE) ? " With /uwg bypass you can work until"
+                + " then." : ""), NamedTextColor.RED));
+        }
+    }
+
+    /**
+     * A permission plugin that is not ready yet, or has failed as well, allows nothing.
+     */
+    private static boolean may(final Player player, final String node) {
+        try {
+            return player.hasPermission(node);
+        } catch (final RuntimeException | LinkageError _) {
+            return false;
         }
     }
 
