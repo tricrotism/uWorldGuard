@@ -8,6 +8,7 @@ import com.tricrotism.uworldguard.service.*;
 import com.tricrotism.uworldguard.storage.RegionStore;
 import com.tricrotism.uworldguard.text.ChatTags;
 import com.tricrotism.uworldguard.text.MessageService;
+import io.papermc.paper.event.player.PlayerClientLoadedWorldEvent;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Location;
 import org.bukkit.entity.Pig;
@@ -95,6 +96,11 @@ class LockedRiderLoginTest {
         assertNull(player.getVehicle());
         assertTrue(pig.isValid());
         assertFalse(mounts(pig), "riding stays refused");
+
+        server.getPluginManager().callEvent(new PlayerJoinEvent(player, Component.empty()));
+        assertTrue(mounts(pig));
+        new PlayerClientLoadedWorldEvent(player, false).callEvent();
+        assertNull(player.getVehicle(), "their client can steer from here on");
     }
 
     @Test

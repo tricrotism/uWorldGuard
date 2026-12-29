@@ -12,7 +12,9 @@ import com.tricrotism.uworldguard.storage.RegionStore;
 import com.tricrotism.uworldguard.text.ChatTags;
 import com.tricrotism.uworldguard.text.MessageService;
 import com.tricrotism.uworldguard.util.BlockVector3;
+import io.papermc.paper.event.player.PlayerClientLoadedWorldEvent;
 import org.bukkit.Location;
+import org.bukkit.entity.Chicken;
 import org.bukkit.entity.EntityType;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Pig;
@@ -159,6 +161,28 @@ class RiderLoginTest {
     }
 
     @Test
+    void aRiderIsLetDownBeforeTheirClientCanSteerOrOpenTheChest() {
+        final Pig pig = pig(10);
+        assertTrue(logInRiding(pig));
+
+        new PlayerClientLoadedWorldEvent(player, false).callEvent();
+
+        assertNull(player.getVehicle(), "from here on the server takes what the client sends");
+        assertFalse(mounts(pig), "the login is over for this rider");
+    }
+
+    @Test
+    void aRiderWhoMayRideStaysOnWhenTheirClientIsReady() {
+        claim.setFlag(Flags.RIDE, State.ALLOW);
+        final Pig pig = pig(10);
+        assertTrue(logInRiding(pig));
+
+        new PlayerClientLoadedWorldEvent(player, false).callEvent();
+
+        assertEquals(pig, player.getVehicle());
+    }
+
+    @Test
     void aRiderWhoMayRideStaysOn() {
         claim.setFlag(Flags.RIDE, State.ALLOW);
         final Pig pig = pig(10);
@@ -209,6 +233,45 @@ class RiderLoginTest {
         join();
 
         assertFalse(spawns(pig(10), SpawnReason.MOUNT));
+    }
+
+    /**
+     * What the server spawns under a baby zombie, with the same reason as a mount that comes back.
+     */
+    private Chicken jockeyChicken() {
+        final Chicken chicken = world.spawn(at(10), Chicken.class);
+        chicken.setIsChickenJockey(true);
+        assertEquals(0, chicken.getTicksLived());
+        return chicken;
+    }
+
+    @Test
+    void aNewMobsMountIsRefusedInTheTickOfALogin() {
+        claim.setFlag(Flags.MOB_SPAWNING, State.DENY);
+        join();
+
+        assertFalse(spawns(jockeyChicken(), SpawnReason.MOUNT));
+    }
+
+    @Test
+    void anOldMobsMountComesBackWithItsRider() {
+        claim.setFlag(Flags.MOB_SPAWNING, State.DENY);
+        join();
+        final Chicken chicken = jockeyChicken();
+        chicken.setTicksLived(40);
+
+        assertTrue(spawns(chicken, SpawnReason.MOUNT), "refusing the spawn deletes the animal");
+    }
+
+    @Test
+    void anAnimalStoredWithoutItsAgeComesBackToo() {
+        claim.setFlag(Flags.MOB_SPAWNING, State.DENY);
+        join();
+        final Chicken chicken = jockeyChicken();
+        chicken.setIsChickenJockey(false);
+
+        assertTrue(spawns(pig(10), SpawnReason.MOUNT));
+        assertTrue(spawns(chicken, SpawnReason.MOUNT));
     }
 
     @Test
