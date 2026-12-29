@@ -1,6 +1,6 @@
 # uWorldGuard Dev Guide
 
-Paper plugin. Java 25, Paper API 1.21.11, `paper-plugin.yml` + `PluginLoader`.
+Paper plugin. Java 25, Paper API 1.21.11, `paper-plugin.yml`.
 **Folia-compatible and thread-safe by default. Performance comes first, always.**
 
 ## Working Practices
@@ -106,7 +106,7 @@ Don't flag: events/commands with many parameters (API signatures), duplicate str
 
 ## Plugin Conventions
 
-- `UWorldGuard` is the `JavaPlugin` main; `UWorldGuardLoader` is the `PluginLoader` (runtime library downloads). There is no bootstrapper — if you need registration that must happen before enable (e.g. PacketEvents load), add a `PluginBootstrap` and wire it into `paper-plugin.yml`.
+- `UWorldGuard` is the `JavaPlugin` main. There is no `PluginLoader` on purpose: when a runtime library download fails, Paper skips the plugin and the server opens unprotected. The server brings the SQLite and MySQL drivers. There is no bootstrapper — if you need registration that must happen before enable (e.g. PacketEvents load), add a `PluginBootstrap` and wire it into `paper-plugin.yml`.
 - This is a `paper-plugin.yml` plugin (not `plugin.yml`) — `load: STARTUP`. Declare dependencies in `paper-plugin.yml`, not via `getPlugin()` hacks.
 - Pass `plugin` into every scheduler call; don't reach for a static instance unless one already exists.
 - Register listeners/tasks with handles you can clean up in `onDisable()`.
