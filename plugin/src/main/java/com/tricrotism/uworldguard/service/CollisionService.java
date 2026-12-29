@@ -1,5 +1,6 @@
 package com.tricrotism.uworldguard.service;
 
+import com.tricrotism.uworldguard.integration.TabNametags;
 import com.tricrotism.uworldguard.packet.PacketHooks;
 import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
 import org.bukkit.Bukkit;
@@ -13,8 +14,10 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -34,12 +37,18 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * falls back to packets only: every viewer is sent the team through PacketEvents. The periodic pass
  * sends it to viewers who joined since, there and on per-player scoreboards. Without PacketEvents the
  * flag has no effect on those servers, and a warning says so once.
+ *
+ * <p>A player whose nametag the TAB plugin draws is never put in our team. {@link TabNametags} has TAB
+ * change the team it already gave them. Who draws a player can change at any time, so the periodic
+ * pass asks again.
  */
 @NullMarked
 public final class CollisionService {
 
     private static final String TEAM_NAME = "uwg_nocollision";
     private static final long RESYNC_TICKS = 40L;
+    private static final long REDRAW_TICKS = 20L;
+    private static final int TAB_PATIENCE = 3;
 
     private final Plugin plugin;
     /**
@@ -53,7 +62,22 @@ public final class CollisionService {
      */
     private final ConcurrentHashMap<String, Boolean> pending = new ConcurrentHashMap<>();
     private final AtomicBoolean flushQueued = new AtomicBoolean();
+    /**
+     * Players held by our own team. This and the collections below belong to the global region thread.
+     */
     private final Set<String> inside = new LinkedHashSet<>();
+    /**
+     * Players TAB holds for us, and how many passes TAB has not known them for.
+     */
+    private final Map<String, Integer> drawnByTab = new LinkedHashMap<>();
+    /**
+     * Players who left our team and may need TAB to send theirs again.
+     */
+    private final Set<String> redraws = new LinkedHashSet<>();
+    private boolean redrawQueued;
+    private int tabStarts;
+    private final TabNametags tab;
+    private volatile boolean reroute;
     private volatile @Nullable Team team;
     /**
      * The {@link #resync} task, scheduled on the first add and cancelled once nobody is
@@ -65,6 +89,7 @@ public final class CollisionService {
 
     public CollisionService(final Plugin plugin) {
         this.plugin = plugin;
+        this.tab = new TabNametags(plugin, this::tabChanged);
     }
 
     /**
@@ -93,6 +118,28 @@ public final class CollisionService {
 
     private void queue(final String entry, final boolean collisionDisabled) {
         pending.put(entry, collisionDisabled);
+        queueFlush();
+    }
+
+    /**
+     * Starts following the TAB plugin, whether it is enabled already or comes later.
+     */
+    public void followTab() {
+        tab.start();
+    }
+
+    /**
+     * TAB was enabled, disabled or reloaded, or loaded a player. Called on any thread.
+     */
+    private void tabChanged() {
+        if (disabled.isEmpty() || !plugin.isEnabled()) {
+            return;
+        }
+        reroute = true;
+        queueFlush();
+    }
+
+    private void queueFlush() {
         if (flushQueued.compareAndSet(false, true)) {
             Bukkit.getGlobalRegionScheduler().execute(plugin, this::flush);
         }
@@ -104,24 +151,139 @@ public final class CollisionService {
      */
     private void flush() {
         flushQueued.set(false);
-        final List<String> entered = new ArrayList<>();
-        final List<String> left = new ArrayList<>();
+        final Changes changes = new Changes();
         for (final String entry : List.copyOf(pending.keySet())) {
             if (Boolean.TRUE.equals(pending.remove(entry))) {
-                inside.add(entry);
-                entered.add(entry);
-            } else if (inside.remove(entry)) {
-                left.add(entry);
+                switch (tab.hold(entry)) {
+                    case DRAWN, LOADING -> changes.handToTab(entry);
+                    case HIDDEN, NONE -> changes.take(entry);
+                }
+            } else if (inside.contains(entry) || drawnByTab.containsKey(entry)) {
+                tab.release(entry);
+                drawnByTab.remove(entry);
+                changes.letGo(entry);
             }
         }
-        if (entered.isEmpty() && left.isEmpty()) {
-            return;
+        if (reroute) {
+            reroute = false;
+            reroute(changes, false);
         }
-        if (!inside.isEmpty() && resync == null && plugin.isEnabled()) {
+        if (!idle() && resync == null && plugin.isEnabled()) {
             resync = Bukkit.getGlobalRegionScheduler().runAtFixedRate(plugin, _ -> resync(),
                 RESYNC_TICKS, RESYNC_TICKS);
         }
-        publish(entered, left);
+        if (!drawnByTab.isEmpty() && team == null && !packetsOnly && leftoverTeam()) {
+            team();
+        }
+        if (!changes.entered.isEmpty() || !changes.left.isEmpty()) {
+            publish(new ArrayList<>(changes.entered), new ArrayList<>(changes.left));
+        }
+        queueRedraw();
+    }
+
+    private boolean idle() {
+        return inside.isEmpty() && drawnByTab.isEmpty();
+    }
+
+    /**
+     * What one pass changes about our own team. The last change to a player counts.
+     */
+    private final class Changes {
+        private final Set<String> entered = new LinkedHashSet<>();
+        private final Set<String> left = new LinkedHashSet<>();
+
+        void take(final String entry) {
+            drawnByTab.remove(entry);
+            inside.add(entry);
+            left.remove(entry);
+            entered.add(entry);
+        }
+
+        void handToTab(final String entry) {
+            drawnByTab.put(entry, 0);
+            letGo(entry);
+        }
+
+        void letGo(final String entry) {
+            if (inside.remove(entry)) {
+                entered.remove(entry);
+                left.add(entry);
+                redraws.add(entry);
+            }
+        }
+    }
+
+    /**
+     * Asks TAB again for everyone inside, which sets the rule a reload dropped, and moves the players
+     * TAB started or stopped drawing. A player TAB does not know for {@link #TAB_PATIENCE} passes gets
+     * our team: a TAB that could not read its config keeps its nametag manager and loads nobody.
+     *
+     * <p>TAB may have taken a player out of our team on the clients and dropped them again since the
+     * last pass. So after a restart of TAB, and while its nametags are on for others, our team is
+     * published again, which sends nothing to a client that still has them in it.
+     */
+    private void reroute(final Changes changes, final boolean pass) {
+        final int starts = tab.starts();
+        final boolean restarted = starts != tabStarts;
+        tabStarts = starts;
+        for (final String entry : List.copyOf(inside)) {
+            final TabNametags.Answer answer = tab.hold(entry);
+            if (answer == TabNametags.Answer.DRAWN) {
+                changes.handToTab(entry);
+            } else if (restarted || (packetsOnly && answer != TabNametags.Answer.NONE)) {
+                changes.entered.add(entry);
+            }
+        }
+        for (final Map.Entry<String, Integer> drawn : List.copyOf(drawnByTab.entrySet())) {
+            final String entry = drawn.getKey();
+            switch (tab.hold(entry)) {
+                case DRAWN -> drawnByTab.put(entry, 0);
+                case LOADING -> {
+                    final int waited = drawn.getValue() + (pass ? 1 : 0);
+                    if (waited > TAB_PATIENCE) {
+                        changes.take(entry);
+                    } else {
+                        drawnByTab.put(entry, waited);
+                    }
+                }
+                case HIDDEN, NONE -> changes.take(entry);
+            }
+        }
+    }
+
+    /**
+     * Has TAB send the teams of players who were in ours once more. A client that got our team after
+     * TAB's has lost the nametag, and TAB does not know. The wait lets our packets, which go through
+     * each viewer's own thread, arrive first. TAB does nothing for a player it has no team for.
+     */
+    private void queueRedraw() {
+        if (redraws.isEmpty()) {
+            return;
+        }
+        final List<String> entries = List.copyOf(redraws);
+        if (!tab.active() || !plugin.isEnabled()) {
+            redraws.clear();
+            return;
+        }
+        if (redrawQueued) {
+            return;
+        }
+        redrawQueued = true;
+        Bukkit.getGlobalRegionScheduler().runDelayed(plugin, _ -> {
+            redrawQueued = false;
+            for (final String entry : entries) {
+                redraws.remove(entry);
+                if (!inside.contains(entry)) {
+                    tab.redraw(entry);
+                }
+            }
+            queueRedraw();
+        }, REDRAW_TICKS);
+    }
+
+    private boolean leftoverTeam() {
+        final ScoreboardManager manager = plugin.getServer().getScoreboardManager();
+        return manager != null && manager.getMainScoreboard().getTeam(TEAM_NAME) != null;
     }
 
     /**
@@ -194,10 +356,11 @@ public final class CollisionService {
      * while anyone is collision-disabled, and cancels itself once nobody is.
      *
      * <p>Also brings viewers up to date who joined or changed scoreboard since the last change, so it
-     * publishes even when no entry was taken.
+     * publishes even when no entry was taken. While TAB holds everyone there is no team of ours to
+     * publish, only TAB to ask again.
      */
     private void resync() {
-        if (inside.isEmpty()) {
+        if (idle()) {
             final ScheduledTask running = resync;
             resync = null;
             if (running != null) {
@@ -205,16 +368,21 @@ public final class CollisionService {
             }
             return;
         }
+        final Changes changes = new Changes();
+        reroute(changes, true);
+        queueRedraw();
+        if (inside.isEmpty() && changes.left.isEmpty()) {
+            return;
+        }
         final Team resolved = team();
-        final List<String> taken = new ArrayList<>();
         if (resolved != null) {
             for (final String entry : inside) {
                 if (!resolved.hasEntry(entry)) {
-                    taken.add(entry);
+                    changes.entered.add(entry);
                 }
             }
         }
-        publish(taken, List.of());
+        publish(new ArrayList<>(changes.entered), new ArrayList<>(changes.left));
     }
 
     /**
@@ -223,7 +391,7 @@ public final class CollisionService {
      * free after uWorldGuard is gone, with nothing left to explain why.
      *
      * <p>The packet teams are withdrawn through each viewer's connection, since nothing can be
-     * scheduled once the plugin is disabling.
+     * scheduled once the plugin is disabling. TAB gets its players back the same way, on its own thread.
      */
     public void shutdown() {
         final ScheduledTask running = resync;
@@ -231,6 +399,13 @@ public final class CollisionService {
         if (running != null) {
             running.cancel();
         }
+        drawnByTab.keySet().forEach(tab::release);
+        inside.forEach(tab::release);
+        redraws.addAll(inside);
+        redraws.forEach(tab::redraw);
+        tab.stop();
+        drawnByTab.clear();
+        redraws.clear();
         if (PacketHooks.ACTIVE) {
             PacketHooks.clearCollision(List.copyOf(inside));
         }

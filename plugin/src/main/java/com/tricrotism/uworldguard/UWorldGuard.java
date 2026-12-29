@@ -230,6 +230,7 @@ public final class UWorldGuard extends com.sk89q.worldguard.bukkit.WorldGuardPlu
         final MessageService messages = new MessageService(this);
         final CollisionService collision = new CollisionService(this);
         this.collision = collision;
+        collision.followTab();
         final ChamberedPearlTracker pearls = new ChamberedPearlTracker(this);
         final ChatInputService chatInput = new ChatInputService();
         final ChatTags chatTags = new ChatTags();
