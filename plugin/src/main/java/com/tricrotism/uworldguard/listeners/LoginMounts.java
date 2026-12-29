@@ -2,6 +2,7 @@ package com.tricrotism.uworldguard.listeners;
 
 import org.bukkit.Location;
 import org.bukkit.World;
+import org.bukkit.entity.Chicken;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.Plugin;
@@ -17,7 +18,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * player, and in the same tick as the join event it spawns it and puts them back on. When either is
  * refused the server deletes it, with its saddle and everything in its chest.
  *
- * <p>So neither is refused in that tick. A rider who may not ride there is let down on the next one.
+ * <p>So neither is refused in that tick. A rider who may not ride there is let down on the next one, or
+ * sooner when their client is ready to steer.
  */
 @NullMarked
 public final class LoginMounts {
@@ -48,20 +50,40 @@ public final class LoginMounts {
         final UUID uuid = player.getUniqueId();
         final Login login = new Login(player);
         JOINING.put(uuid, login);
-        if (player.getScheduler().run(plugin, _ -> {
-            JOINING.remove(uuid, login);
-            if (login.mount != null && login.mount.equals(player.getVehicle())) {
-                player.leaveVehicle();
-            }
-        }, () -> JOINING.remove(uuid, login)) == null) {
+        if (player.getScheduler().run(plugin, _ -> end(uuid, login), () -> JOINING.remove(uuid, login)) == null) {
             JOINING.remove(uuid, login);
         }
     }
 
     /**
-     * Whether a mount spawning in {@code world} now may be one that comes back with its rider.
+     * Call when the player's client reports that it has loaded the world. From then on the server lets it
+     * steer the mount and open its chest, and a modified client can report it before the next tick.
      */
-    public static boolean anyoneJoining(final World world) {
+    public static void clientLoaded(final Player player) {
+        final UUID uuid = player.getUniqueId();
+        final Login login = JOINING.get(uuid);
+        if (login != null) {
+            end(uuid, login);
+        }
+    }
+
+    private static void end(final UUID uuid, final Login login) {
+        if (JOINING.remove(uuid, login) && login.mount != null && login.mount.equals(login.player.getVehicle())) {
+            login.player.leaveVehicle();
+        }
+    }
+
+    /**
+     * Whether an animal that spawns as a mount now may be one that comes back with its rider. The only
+     * new mob the server spawns as a mount is the chicken under a baby zombie. The server stores the age
+     * of an animal, so one that comes back is older than that. Any other animal counts as coming back
+     * whatever its age, as a wrong guess would delete it.
+     */
+    public static boolean mayComeBack(final Entity mount) {
+        if (mount instanceof final Chicken chicken && chicken.isChickenJockey() && chicken.getTicksLived() == 0) {
+            return false;
+        }
+        final World world = mount.getWorld();
         for (final Login login : JOINING.values()) {
             if (login.player.getWorld().equals(world)) {
                 return true;
@@ -93,7 +115,7 @@ public final class LoginMounts {
      *
      * <p>It cannot wait for the next tick. The mount can stand in a chunk that is not loaded, and then the
      * server may have dropped both by that time. Paper does not teleport a mount in such a chunk either, so
-     * that one chunk is loaded on the spot.
+     * that one chunk is loaded on the spot, unless {@link LoginMountChunks} already has.
      */
     private static void bring(final Entity mount, final Location spot) {
         Entity lowest = mount;

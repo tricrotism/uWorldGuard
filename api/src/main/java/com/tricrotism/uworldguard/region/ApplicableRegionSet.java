@@ -234,9 +234,9 @@ public final class ApplicableRegionSet {
     }
 
     /**
-     * The global fallback this set was built with — for the manager's empty-set cache.
+     * The global region this set falls back to, or {@code null} if the world has none.
      */
-    @Nullable ProtectedRegion globalRegion() {
+    public @Nullable ProtectedRegion globalRegion() {
         return global;
     }
 

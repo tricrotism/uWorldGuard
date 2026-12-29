@@ -22,6 +22,7 @@ import com.tricrotism.uworldguard.text.DenyDebug;
 import com.tricrotism.uworldguard.text.MessageService;
 import com.tricrotism.uworldguard.util.Locations;
 import com.tricrotism.uworldguard.wgcompat.SessionDispatch;
+import io.papermc.paper.event.player.PlayerClientLoadedWorldEvent;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 import net.kyori.adventure.title.Title;
@@ -1308,6 +1309,11 @@ public final class MovementListener implements Listener {
     @EventHandler(priority = EventPriority.LOWEST)
     public void onJoinRiding(final PlayerJoinEvent event) {
         LoginMounts.joined(plugin, event.getPlayer());
+    }
+
+    @EventHandler(priority = EventPriority.LOWEST)
+    public void onClientLoaded(final PlayerClientLoadedWorldEvent event) {
+        LoginMounts.clientLoaded(event.getPlayer());
     }
 
     /**
