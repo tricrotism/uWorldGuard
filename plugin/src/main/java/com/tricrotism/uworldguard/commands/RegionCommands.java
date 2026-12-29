@@ -155,6 +155,9 @@ public final class RegionCommands {
      */
     private static final int PRIORITY_STEP = 10;
 
+    private static final String NOT_STARTED = "uWorldGuard could not start, so every world stays locked until the"
+        + " server is restarted. The console says why.";
+
     /**
      * The longest line the client chat box accepts. A suggested command past it is cut short.
      */
@@ -1340,6 +1343,10 @@ public final class RegionCommands {
     @CommandDescription("Reload messages and config, and retry worlds whose regions did not load")
     @Permission("uworldguard.reload")
     public void reload(final CommandSender sender) {
+        if (container.isLockedUntilRestart()) {
+            error(sender, NOT_STARTED);
+            return;
+        }
         messages.reload();
         final String problem = plugin.reloadSettings();
         if (problem == null) {
@@ -1872,6 +1879,10 @@ public final class RegionCommands {
 
     private @Nullable RegionManager managerIn(final CommandSender sender, final World world) {
         final RegionManager regionManager = container.get(world);
+        if (container.isLockedUntilRestart()) {
+            error(sender, NOT_STARTED);
+            return null;
+        }
         if (regionManager.isLocked()) {
             error(sender, Messages.WORLD_LOCKED, Placeholder.unparsed("world", world.getName()));
             return null;

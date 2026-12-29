@@ -222,6 +222,10 @@ public final class RegionContainerImpl implements RegionContainer {
      */
     private volatile boolean closed;
     /**
+     * Set once by {@link #lockUntilRestart}, under {@link #publishLock}.
+     */
+    private volatile boolean lockedUntilRestart;
+    /**
      * The longest one world's final save runs alone before the next world's starts beside it.
      */
     private static final long HEAD_START_NANOS = TimeUnit.SECONDS.toNanos(10);
@@ -292,6 +296,9 @@ public final class RegionContainerImpl implements RegionContainer {
         final Lock lock = new Lock(world);
         final RegionManager standIn = RegionManager.uwgLocked("World '" + lock.name + "'");
         synchronized (publishLock) {
+            if (lockedUntilRestart) {
+                return;
+            }
             loaded.put(lock.uid, new Loaded(world, lock.name, standIn, lock));
             republishManagers();
         }
@@ -332,7 +339,8 @@ public final class RegionContainerImpl implements RegionContainer {
 
     /**
      * Starts loading {@code lock}'s world. While a load is already running another follows it, since the
-     * running one may have read the file before it was repaired.
+     * running one may have read the file before it was repaired. A load that could not even be handed
+     * over does not count as running, or no later one could start.
      */
     private void startLoad(final Lock lock) {
         final int load;
@@ -344,7 +352,18 @@ public final class RegionContainerImpl implements RegionContainer {
             lock.loading = true;
             load = ++lock.loads;
         }
-        watchLoad(lock, load, SLOW_LOAD_SECONDS);
+        try {
+            watchLoad(lock, load, SLOW_LOAD_SECONDS);
+            dispatchLoad(lock);
+        } catch (final RuntimeException | Error e) {
+            synchronized (lock) {
+                lock.loading = false;
+            }
+            throw e;
+        }
+    }
+
+    private void dispatchLoad(final Lock lock) {
         final UnloadSave unloadSave = unloadSaves.get(lock.name);
         if (unloadSave != null) {
             final boolean failing;
@@ -597,6 +616,25 @@ public final class RegionContainerImpl implements RegionContainer {
                 }
             }
         }, 20L);
+    }
+
+    /**
+     * Locks every world, those that load later included, until the server restarts. No load that is
+     * still running can unlock one, and nothing is written any more. For a plugin that could not finish
+     * starting. Regions already loaded are dropped, as nobody has been able to edit them yet.
+     */
+    public void lockUntilRestart() {
+        closed = true;
+        synchronized (publishLock) {
+            lockedUntilRestart = true;
+            byWorld = new Object[0];
+            managers = new RegionManager[]{unlisted};
+            loaded.clear();
+        }
+    }
+
+    public boolean isLockedUntilRestart() {
+        return lockedUntilRestart;
     }
 
     /**
@@ -1115,6 +1153,9 @@ public final class RegionContainerImpl implements RegionContainer {
      * publish a copy that misses a world.
      */
     private void republishManagers() {
+        if (lockedUntilRestart) {
+            return;
+        }
         final List<Loaded> worlds = new ArrayList<>(loaded.values());
         final RegionManager[] snapshot = new RegionManager[worlds.size()];
         final Object[] pairs = new Object[snapshot.length * 2];
