@@ -414,8 +414,9 @@ within 10 seconds. The effects go when the player leaves or logs out. On Paper t
 plugin stops. On Folia and Canvas the plugin cannot reach players as it stops, so they are removed at the player's next
 join with uWorldGuard installed. Remove the plugin and they stay.
 
-`disable-collision` puts players in a no-collision team. Tab and nametag plugins, such as TAB or LuckPerms nametags,
-move players into teams of their own, so uWorldGuard puts them back every 2 seconds while anyone is affected.
+`disable-collision` puts players in a no-collision team. Tab and nametag plugins, such as LuckPerms nametags, move
+players into teams of their own, so uWorldGuard puts them back every 2 seconds while anyone is affected. The TAB plugin
+is asked to do it itself, so prefixes and tab list order stay.
 </details>
 
 <details>
@@ -727,6 +728,7 @@ All optional. Install them or don't, nothing breaks either way.
 |--------------------|----------------------------------------------------------------------------------------------------------------------------------------|
 | **WorldEdit**      | Use WorldEdit selections instead of the built-in wand. Required for polygon regions. Activates the WorldGuard API compatibility layer   |
 | **PlaceholderAPI** | `%placeholders%` in message flags, command flags and `entry-min-level` / `entry-max-level`                                             |
+| **TAB**            | `disable-collision` keeps TAB's prefixes and tab list order. Needs TAB 5.4.0 or newer on this server, not only on the proxy             |
 
 ### What PacketEvents is used for
 
@@ -746,14 +748,19 @@ Everyone who crosses in the same tick is sent as one change per client, so a cro
 client one packet. A player who has a team on the viewer's own scoreboard gets a team of their own that carries its
 nametag, and goes back to it on leaving.
 
-Tab and nametag plugins (TAB, LuckPerms nametags) move players into their own teams on the main scoreboard, and a
+Tab and nametag plugins (LuckPerms nametags) move players into their own teams on the main scoreboard, and a
 player can be in only one team per scoreboard. While anyone is collision-disabled, uWorldGuard checks every 2 seconds
 and puts those players back, re-sending the packet team with them.
 
+**With the TAB plugin**, uWorldGuard sends no team for a player whose nametag TAB draws. It asks TAB to turn collision off
+in the team TAB already gave them, and hands the decision back when they leave, so a collision rule set in TAB's config
+applies again. Where TAB draws no nametag (its `scoreboard-teams` are off, or its `disable-condition` applies to the
+player) uWorldGuard's own team is used, and a change between the two is picked up within 2 seconds.
+
 **On Folia and Canvas**, the server refuses teams on the main scoreboard, so there is no server-side team at all.
 `disable-collision` then works only through PacketEvents: every client is sent the team, and players who join while
-someone is collision-free get it within 2 seconds. A tab plugin that blocks other plugins' team packets (TAB's
-`anti-override`) stops it, so use that plugin's own collision setting instead.
+someone is collision-free get it within 2 seconds. Another tab plugin that blocks other plugins' team packets stops it,
+so use that plugin's own collision setting instead.
 
 A client disconnects when it is told to remove a player from a team they are not in. uWorldGuard's packet teams take
 players out of the team another plugin put them in, so from the first one it sends, it checks outgoing team packets and
