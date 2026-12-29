@@ -98,6 +98,7 @@ tasks {
 
     test {
         useJUnitPlatform()
+        maxParallelForks = 2
         finalizedBy(testSummary)
     }
 
