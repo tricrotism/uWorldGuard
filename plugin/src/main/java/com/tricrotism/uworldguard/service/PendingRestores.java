@@ -74,6 +74,14 @@ public final class PendingRestores {
      * short enough that the window is a second rather than a session.
      */
     private static final long FLUSH_DELAY_SECONDS = 1L;
+    /**
+     * Seconds until a failed write is tried again, by how often it has failed. The last one repeats.
+     */
+    private static final long[] RETRY_SECONDS = {1L, 5L, 30L, 60L};
+    /**
+     * How many failures share one line in the console after the first, about ten minutes' worth.
+     */
+    private static final int FAILURES_PER_LINE = 10;
 
     private static final String DAMAGED = "pending-restores.yml.damaged";
     private static final String GAME_MODE = "game-mode";
@@ -88,6 +96,11 @@ public final class PendingRestores {
     private final Map<UUID, State> view = Collections.unmodifiableMap(outstanding);
     private final AtomicBoolean dirty = new AtomicBoolean();
     private final AtomicBoolean flushQueued = new AtomicBoolean();
+    /**
+     * Writes that have failed since the last one that worked. Only the flush changes it, and no two run
+     * at once.
+     */
+    private volatile int failures;
     private volatile boolean stopped;
     private final Object saveLock = new Object();
     private volatile @Nullable ScheduledTask task;
@@ -194,10 +207,9 @@ public final class PendingRestores {
             return;
         }
         try {
-            task = plugin.getServer().getAsyncScheduler().runDelayed(plugin, _ -> {
-                flushQueued.set(false);
-                flush();
-            }, FLUSH_DELAY_SECONDS, TimeUnit.SECONDS);
+            final int failed = failures;
+            task = plugin.getServer().getAsyncScheduler().runDelayed(plugin, _ -> flush(),
+                failed == 0 ? FLUSH_DELAY_SECONDS : RETRY_SECONDS[Math.min(failed, RETRY_SECONDS.length) - 1], TimeUnit.SECONDS);
         } catch (final RuntimeException disabling) {
             flushQueued.set(false);
         }
@@ -257,12 +269,37 @@ public final class PendingRestores {
 
     /**
      * Writes only if something changed since the last write. A failed write puts the dirty bit back
-     * and queues another attempt, rather than dropping the overrides on the floor.
+     * and queues another attempt, later each time, rather than dropping the overrides on the floor.
+     *
+     * <p>The next flush can only be queued once this one is through, so a change made during a write
+     * is picked up here at the end.
      */
     private void flush() {
-        if (dirty.compareAndSet(true, false) && !writeFile()) {
+        try {
+            if (dirty.compareAndSet(true, false)) {
+                writeFile();
+                if (failures > 0) {
+                    failures = 0;
+                    plugin.getLogger().info("pending-restores.yml can be written again.");
+                }
+            }
+        } catch (final IOException e) {
             dirty.set(true);
-            scheduleFlush();
+            tellAboutFailure(e);
+        } finally {
+            flushQueued.set(false);
+        }
+        scheduleFlush();
+    }
+
+    private void tellAboutFailure(final IOException e) {
+        final int failed = ++failures;
+        if (failed == 1) {
+            plugin.getLogger().log(Level.WARNING, "pending-restores.yml cannot be written. If the server crashes before"
+                + " it can, players may keep a game mode, speed or flight a region gave them. Check the disk. It is tried"
+                + " again at least once a minute.", e);
+        } else if (failed % FAILURES_PER_LINE == 0) {
+            plugin.getLogger().warning("pending-restores.yml still cannot be written: " + e);
         }
     }
 
@@ -272,7 +309,12 @@ public final class PendingRestores {
      */
     public void flushNow() {
         dirty.set(false);
-        writeFile();
+        try {
+            writeFile();
+        } catch (final IOException e) {
+            plugin.getLogger().log(Level.WARNING, "Failed to save pending-restores.yml; player"
+                + " state overrides this shutdown could not undo will stay applied.", e);
+        }
     }
 
     /**
@@ -280,44 +322,37 @@ public final class PendingRestores {
      * torn document — which would parse as empty at next boot and lose every override in it, the
      * exact thing this class exists to prevent.
      *
-     * @return whether the file now reflects {@link #outstanding}
+     * @throws IOException when the file does not reflect {@link #outstanding} now
      */
-    private boolean writeFile() {
+    private void writeFile() throws IOException {
         synchronized (saveLock) {
-            try {
-                if (outstanding.isEmpty()) {
-                    Files.deleteIfExists(target);
-                    return true;
-                }
-                // Written by hand: the values are UUIDs, enum names, numbers and booleans, so the
-                // document is fixed in shape, and a YAML dumper per write cost ~270 KB of garbage.
-                final StringBuilder out = new StringBuilder(96 * outstanding.size());
-                for (final Map.Entry<UUID, State> entry : outstanding.entrySet()) {
-                    final State state = entry.getValue();
-                    out.append('\'').append(entry.getKey()).append("':\n");
-                    if (state.gameMode() != null) {
-                        out.append("  ").append(GAME_MODE).append(": ").append(state.gameMode().name()).append('\n');
-                    }
-                    if (state.walkSpeed() != null) {
-                        out.append("  ").append(WALK_SPEED).append(": ").append(state.walkSpeed().floatValue()).append('\n');
-                    }
-                    if (state.flySpeed() != null) {
-                        out.append("  ").append(FLY_SPEED).append(": ").append(state.flySpeed().floatValue()).append('\n');
-                    }
-                    if (state.allowFlight() != null) {
-                        out.append("  ").append(ALLOW_FLIGHT).append(": ").append(state.allowFlight().booleanValue()).append('\n');
-                    }
-                }
-                Files.createDirectories(target.getParent());
-                Files.writeString(temp, out);
-                Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING,
-                    StandardCopyOption.ATOMIC_MOVE);
-                return true;
-            } catch (final IOException e) {
-                plugin.getLogger().log(Level.WARNING, "Failed to save pending-restores.yml; player"
-                    + " state overrides this shutdown could not undo will stay applied.", e);
-                return false;
+            if (outstanding.isEmpty()) {
+                Files.deleteIfExists(target);
+                return;
             }
+            // Written by hand: the values are UUIDs, enum names, numbers and booleans, so the
+            // document is fixed in shape, and a YAML dumper per write cost ~270 KB of garbage.
+            final StringBuilder out = new StringBuilder(96 * outstanding.size());
+            for (final Map.Entry<UUID, State> entry : outstanding.entrySet()) {
+                final State state = entry.getValue();
+                out.append('\'').append(entry.getKey()).append("':\n");
+                if (state.gameMode() != null) {
+                    out.append("  ").append(GAME_MODE).append(": ").append(state.gameMode().name()).append('\n');
+                }
+                if (state.walkSpeed() != null) {
+                    out.append("  ").append(WALK_SPEED).append(": ").append(state.walkSpeed().floatValue()).append('\n');
+                }
+                if (state.flySpeed() != null) {
+                    out.append("  ").append(FLY_SPEED).append(": ").append(state.flySpeed().floatValue()).append('\n');
+                }
+                if (state.allowFlight() != null) {
+                    out.append("  ").append(ALLOW_FLIGHT).append(": ").append(state.allowFlight().booleanValue()).append('\n');
+                }
+            }
+            Files.createDirectories(target.getParent());
+            Files.writeString(temp, out);
+            Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING,
+                StandardCopyOption.ATOMIC_MOVE);
         }
     }
 
