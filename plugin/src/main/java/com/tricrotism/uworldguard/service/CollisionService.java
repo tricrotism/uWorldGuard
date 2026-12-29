@@ -89,9 +89,9 @@ public final class CollisionService {
     // set once when the main scoreboard refuses the team (Folia), after which only packets are sent
     private volatile boolean packetsOnly;
     /**
-     * Without a complete {@link #start} nobody's collision is turned off, rather than some players' only.
+     * Nobody's collision is turned off then, rather than some players' only.
      */
-    private volatile boolean started;
+    private volatile boolean startFailed;
 
     public CollisionService(final Plugin plugin) {
         this.plugin = plugin;
@@ -105,7 +105,7 @@ public final class CollisionService {
      * region exits before touching the set at all.
      */
     public void set(final Player player, final boolean collisionDisabled) {
-        if (!collisionDisabled && disabled.isEmpty() || !started) {
+        if (!collisionDisabled && disabled.isEmpty() || startFailed) {
             return;
         }
         final UUID uuid = player.getUniqueId();
@@ -132,9 +132,10 @@ public final class CollisionService {
      * what a crash left behind. The scoreboard is not there yet when the plugin is enabled.
      */
     public void start() {
+        startFailed = true;
         tab.start();
         Bukkit.getGlobalRegionScheduler().execute(plugin, this::clearLeftovers);
-        started = true;
+        startFailed = false;
     }
 
     /**
