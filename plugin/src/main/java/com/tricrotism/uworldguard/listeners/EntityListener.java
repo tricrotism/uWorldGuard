@@ -61,8 +61,7 @@ public final class EntityListener implements Listener {
 
     /**
      * An animal that comes back with the player who logged out riding it is not a new mob, and refusing
-     * it would delete it, see {@link LoginMounts}. A chicken under a baby zombie has the same reason, so
-     * the reason alone does not tell them apart.
+     * it would delete it, see {@link LoginMounts#mayComeBack}.
      */
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onSpawn(final CreatureSpawnEvent event) {
@@ -71,7 +70,7 @@ public final class EntityListener implements Listener {
         }
         final CreatureSpawnEvent.SpawnReason reason = event.getSpawnReason();
         final World world = event.getEntity().getWorld();
-        if (reason == CreatureSpawnEvent.SpawnReason.MOUNT && LoginMounts.anyoneJoining(world)) {
+        if (reason == CreatureSpawnEvent.SpawnReason.MOUNT && LoginMounts.mayComeBack(event.getEntity())) {
             return;
         }
         final boolean natural = isNaturalSpawn(reason);

@@ -98,6 +98,7 @@ class EnableFailureTest {
         Map.entry("UWorldGuard.scheduleAutoSave", Outcome.LOCKED),
         Map.entry("RegionContainerImpl.watchLoad", Outcome.WORLD_LOCKED),
         Map.entry("RegionContainerImpl.announce", Outcome.CARRIED_ON),
+        Map.entry("LoginMountChunks.register", Outcome.CARRIED_ON),
         Map.entry("UWorldGuard.expireMessages", Outcome.CARRIED_ON),
         Map.entry("UpdateChecker.start", Outcome.CARRIED_ON),
         Map.entry("HotSwap.reloadDependents", Outcome.CARRIED_ON));
@@ -248,9 +249,19 @@ class EnableFailureTest {
     private List<String> healthySteps() throws Exception {
         start(-1);
         final List<String> steps = List.copyOf(server.steps);
-        healthyListeners = HandlerList.getRegisteredListeners(plugin).size();
+        healthyListeners = countNeededListeners();
         MockBukkit.unmock();
         return steps;
+    }
+
+    /**
+     * Without the one that guards a locked world, and the one the server is safe without.
+     */
+    private int countNeededListeners() {
+        return (int) HandlerList.getRegisteredListeners(plugin).stream()
+            .map(registered -> registered.getListener().getClass().getSimpleName())
+            .filter(name -> !name.equals("LockedWorldListener") && !name.equals("LoginMountChunks"))
+            .count();
     }
 
     @Test
@@ -330,12 +341,10 @@ class EnableFailureTest {
     }
 
     /**
-     * Every handler is there, and every step was reached.
+     * Every handler that protects something is there, and every step was reached.
      */
     private void assertTheRestOfTheStartRan(final List<String> healthy) {
-        assertEquals(healthyListeners, HandlerList.getRegisteredListeners(plugin).stream()
-            .filter(registered -> !registered.getListener().getClass().getSimpleName().equals("LockedWorldListener"))
-            .count());
+        assertEquals(healthyListeners, countNeededListeners());
         assertEquals(outsideTheContainer(healthy), outsideTheContainer(server.steps));
     }
 
