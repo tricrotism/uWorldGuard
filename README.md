@@ -936,8 +936,8 @@ List<ProtectedRegion> overlapping = manager.getRegionsIntersecting(min, max);
 ```
 
 Corners can come in either order, the global region is never included, and results are highest priority first. It
-compares bounding boxes, so for cylinders, spheres and polygons a hit means *may* overlap. It walks every region in the
-world, so call it when a claim is made, not on movement.
+compares bounding boxes, so for cylinders, spheres and polygons a hit means *may* overlap. It looks only at regions
+near the box, but it builds a list each time, so call it when a claim is made, not on movement.
 
 ### Respecting bypass
 

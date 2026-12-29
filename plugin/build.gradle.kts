@@ -58,6 +58,7 @@ dependencies {
     compileOnly(libs.worldedit.core) { isTransitive = false }
     // The WorldGuard shim's regions carry WorldEdit vectors, so its tests need the core classes.
     testImplementation(libs.worldedit.core) { isTransitive = false }
+    testImplementation(libs.worldedit.libs) { isTransitive = false }
     testImplementation(libs.worldedit.bukkit) { isTransitive = false }
 
     "universeCompileOnly"(libs.universespigot.api)
