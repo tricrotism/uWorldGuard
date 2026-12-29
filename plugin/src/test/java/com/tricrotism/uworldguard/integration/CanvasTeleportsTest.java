@@ -218,6 +218,7 @@ class CanvasTeleportsTest {
     private PlayerMock player;
     private @Nullable Location sentBackTo;
     private ProtectedCuboidRegion spawn;
+    private RegionManager manager;
     private RegionManager netherRegions;
     private int locationReads;
 
@@ -234,7 +235,7 @@ class CanvasTeleportsTest {
             "cooldown-seconds: 0\nmessages:\n  no-permission: \"<red>No.\"\n", StandardCharsets.UTF_8);
         final RegionContainerImpl container = new RegionContainerImpl(plugin, NO_STORE);
         container.loadAll();
-        final RegionManager manager = container.get(world);
+        manager = container.get(world);
         netherRegions = container.get(nether);
         assertNotNull(manager);
         assertNotNull(netherRegions);
@@ -299,6 +300,76 @@ class CanvasTeleportsTest {
     @Test
     void aTeleportIntoARegionDenyingEntryIsRefused() {
         assertTrue(refused(200, 310, TeleportCause.PLUGIN));
+    }
+
+    /**
+     * Canvas names the vehicle and not its riders, as for a minecart through an End gateway.
+     */
+    private boolean vehicleRefused(final int fromX, final int toX) {
+        player.setLocation(new Location(world, fromX + 0.5, 64, 5.5));
+        final Pig pig = world.spawn(player.getLocation(), Pig.class);
+        assertTrue(pig.addPassenger(player));
+        final Before event = new Before(pig, player.getLocation(), new Location(world, toX + 0.5, 64, 5.5),
+            TeleportCause.END_GATEWAY);
+        server.getPluginManager().callEvent(event);
+        return event.isCancelled();
+    }
+
+    @Test
+    void aVehicleIntoARegionDenyingItsRiderEntryIsRefused() {
+        assertTrue(vehicleRefused(200, 310));
+    }
+
+    @Test
+    void aVehicleOutOfARegionThatHoldsItsRiderIsRefused() {
+        spawn.setFlag(Flags.EXIT, State.DENY);
+        spawn.setFlag(Flags.EXIT_VIA_TELEPORT, State.DENY);
+
+        assertTrue(vehicleRefused(5, 200));
+    }
+
+    @Test
+    void aVehicleWhoseRiderMayGoThereGoesThrough() {
+        assertFalse(vehicleRefused(200, 210));
+    }
+
+    @Test
+    void aRiderUnderAnotherPassengerIsAskedToo() {
+        player.setLocation(new Location(world, 200.5, 64, 5.5));
+        final Pig cart = world.spawn(player.getLocation(), Pig.class);
+        final Pig pig = world.spawn(player.getLocation(), Pig.class);
+        assertTrue(cart.addPassenger(pig));
+        assertTrue(pig.addPassenger(player));
+        final Before event = new Before(cart, player.getLocation(), new Location(world, 310.5, 64, 5.5), TeleportCause.END_GATEWAY);
+
+        server.getPluginManager().callEvent(event);
+
+        assertTrue(event.isCancelled());
+    }
+
+    @Test
+    void aVehicleThatGoesThroughGreetsItsRiderThere() {
+        final ProtectedCuboidRegion hall = new ProtectedCuboidRegion("hall",
+            BlockVector3.at(400, 0, 0), BlockVector3.at(420, 255, 20));
+        hall.setFlag(Flags.GREETING, "Welcome");
+        manager.addRegion(hall);
+
+        assertFalse(vehicleRefused(200, 410));
+        player.setLocation(new Location(world, 410.5, 64, 5.5));
+        server.getScheduler().performTicks(2);
+
+        assertNotNull(player.nextComponentMessage());
+        assertNull(player.nextComponentMessage());
+    }
+
+    @Test
+    void anEmptyVehicleGoesAnywhere() {
+        final Pig pig = world.spawn(new Location(world, 200.5, 64, 5.5), Pig.class);
+        final Before event = new Before(pig, pig.getLocation(), new Location(world, 310.5, 64, 5.5), TeleportCause.END_GATEWAY);
+
+        server.getPluginManager().callEvent(event);
+
+        assertFalse(event.isCancelled());
     }
 
     @Test
