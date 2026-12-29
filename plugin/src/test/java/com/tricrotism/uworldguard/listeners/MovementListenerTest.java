@@ -14,21 +14,17 @@ import com.tricrotism.uworldguard.text.ChatTags;
 import com.tricrotism.uworldguard.text.MessageService;
 import com.tricrotism.uworldguard.util.BlockVector3;
 import io.papermc.paper.entity.TeleportFlag;
-import io.papermc.paper.event.entity.EntityMoveEvent;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Location;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
 import org.bukkit.configuration.file.YamlConfiguration;
-import org.bukkit.entity.Boat;
-import org.bukkit.entity.Pig;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerMoveEvent;
 import org.bukkit.event.player.PlayerTeleportEvent;
 import org.bukkit.permissions.PermissionAttachment;
-import org.bukkit.plugin.RegisteredListener;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -50,9 +46,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * Movement does only the work that changes something: riding a boat or a player leaves the server-wide
- * {@link EntityMoveEvent} unheard, a speed region matching the player's speed owes no restore, and a
- * reload that keeps the movement settings leaves the polls running.
+ * Movement does only the work that changes something: a speed region matching the player's speed owes no
+ * restore, and a reload that keeps the movement settings leaves the polls running.
  */
 class MovementListenerTest {
 
@@ -116,48 +111,6 @@ class MovementListenerTest {
             BlockVector3.at(0, 0, 0), BlockVector3.at(32, 255, 32));
         manager.addRegion(region);
         return region;
-    }
-
-    private boolean hearsEntityMoves() {
-        for (final RegisteredListener registration : EntityMoveEvent.getHandlerList().getRegisteredListeners()) {
-            if (registration.getPlugin() == plugin) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    @Test
-    void ridingABoatLeavesEntityMoveEventUnheard() {
-        register();
-        final Boat boat = world.spawn(player.getLocation(), Boat.class);
-
-        assertTrue(boat.addPassenger(player));
-        server.getScheduler().performTicks(1);
-
-        assertFalse(hearsEntityMoves(), "a boat never fires EntityMoveEvent");
-    }
-
-    @Test
-    void ridingAPigListensForEntityMoveEvent() {
-        register();
-        final Pig pig = world.spawn(player.getLocation(), Pig.class);
-
-        assertTrue(pig.addPassenger(player));
-        server.getScheduler().performTicks(1);
-
-        assertTrue(hearsEntityMoves());
-    }
-
-    @Test
-    void ridingAPlayerLeavesEntityMoveEventUnheard() {
-        register();
-        final PlayerMock carrier = server.addPlayer();
-
-        assertTrue(carrier.addPassenger(player));
-        server.getScheduler().performTicks(1);
-
-        assertFalse(hearsEntityMoves(), "a player fires PlayerMoveEvent, never EntityMoveEvent");
     }
 
     @Test

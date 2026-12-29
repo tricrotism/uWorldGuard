@@ -614,6 +614,9 @@ worlds:
 
 Events are named by their Bukkit class. Apply changes with `/wg reload`.
 
+`EntityMoveEvent` stands for riders on animals, all but the player who steers, who counts as `PlayerMoveEvent`.
+uWorldGuard no longer listens to that event itself, but the name keeps working here.
+
 **Interaction whitelist.** `interact` and `use` are all-or-nothing: deny them and every right-click in the region goes
 with them. List the blocks that should stay usable anyway:
 

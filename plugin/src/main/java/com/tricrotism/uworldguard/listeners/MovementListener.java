@@ -22,7 +22,6 @@ import com.tricrotism.uworldguard.text.DenyDebug;
 import com.tricrotism.uworldguard.text.MessageService;
 import com.tricrotism.uworldguard.util.Locations;
 import com.tricrotism.uworldguard.wgcompat.SessionDispatch;
-import io.papermc.paper.event.entity.EntityMoveEvent;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 import net.kyori.adventure.title.Title;
@@ -37,6 +36,7 @@ import org.bukkit.entity.Player;
 import org.bukkit.event.*;
 import org.bukkit.event.entity.EntityDismountEvent;
 import org.bukkit.event.entity.EntityMountEvent;
+import org.bukkit.event.entity.EntityTeleportEvent;
 import org.bukkit.event.player.*;
 import org.bukkit.event.vehicle.VehicleMoveEvent;
 import org.bukkit.plugin.Plugin;
@@ -79,14 +79,11 @@ public final class MovementListener implements Listener {
     private final Map<UUID, Float> savedWalkSpeed = new ConcurrentHashMap<>();
     private final Map<UUID, Float> savedFlySpeed = new ConcurrentHashMap<>();
     private final Map<UUID, Boolean> savedAllowFlight = new ConcurrentHashMap<>();
-    private final Set<UUID> riddenMounts = ConcurrentHashMap.newKeySet();
     /**
-     * The non-player living entries of {@code riddenMounts}. Only non-player living entities fire
-     * {@link EntityMoveEvent}, so this set alone decides whether {@link MountMoves} is registered.
+     * Ridden boats, minecarts and players. Ridden animals are in {@code rides}.
      */
-    private final Set<UUID> riddenLivingMounts = ConcurrentHashMap.newKeySet();
-    private final MountMoves mountMoves = new MountMoves();
-    private volatile boolean mountMovesRegistered;
+    private final Set<UUID> riddenMounts = ConcurrentHashMap.newKeySet();
+    private final MountRides rides;
     private final Set<UUID> hidden = ConcurrentHashMap.newKeySet();
     private final Map<UUID, Location> lastPosition = new ConcurrentHashMap<>();
     /**
@@ -120,6 +117,7 @@ public final class MovementListener implements Listener {
         this.chatTags = chatTags;
         this.restores = restores;
         this.ticks = ticks;
+        this.rides = new MountRides(plugin, this::onMountMoved);
         this.bypassJoinLocation = settings.bypassJoinLocation();
         readSettings(settings);
     }
@@ -137,6 +135,7 @@ public final class MovementListener implements Listener {
         }
         final Location from = event.getFrom();
         final Location to = event.getTo();
+        rides.steered(event.getPlayer(), to);
         if (from.getBlockX() == to.getBlockX()
             && from.getBlockY() == to.getBlockY()
             && from.getBlockZ() == to.getBlockZ()) {
@@ -191,7 +190,7 @@ public final class MovementListener implements Listener {
     private boolean teleportDenied(final PlayerTeleportEvent event) {
         final Location from = event.getFrom();
         final Location to = event.getTo();
-        if (sameBlock(from, to) || EventGate.disabled(event)) {
+        if (sameBlock(from, to) || PutBack.running(event.getPlayer()) || EventGate.disabled(event)) {
             return false;
         }
         final ApplicableRegionSet toSet = query.getApplicableRegions(to);
@@ -257,7 +256,7 @@ public final class MovementListener implements Listener {
      * travel can fire both a portal and a teleport event, and the first one's origin is the true one.
      */
     private void settleAfter(final Player player, final Location from, final Location to) {
-        if (sameBlock(from, to)) {
+        if (sameBlock(from, to) || PutBack.running(player)) {
             return;
         }
         if (from.getWorld() == to.getWorld()) {
@@ -332,15 +331,12 @@ public final class MovementListener implements Listener {
     }
 
     /**
-     * Disable-time teardown of the mount listener. The polls ride {@link PlayerTickService}, which is
-     * stopped with it. Writing {@code mountMovesRegistered} off the global thread is safe only here,
-     * where no further sync can be scheduled.
+     * Disable-time teardown of the tasks on ridden animals. The polls ride {@link PlayerTickService},
+     * which is stopped with it.
      */
     public void stop() {
-        HandlerList.unregisterAll(mountMoves);
-        mountMovesRegistered = false;
+        rides.stop();
         riddenMounts.clear();
-        riddenLivingMounts.clear();
     }
 
     /**
@@ -580,7 +576,7 @@ public final class MovementListener implements Listener {
             return true;
         }
         return entering && toSet.worldUses(Flags.PLAYER_COUNT_LIMIT)
-            && countDenied(world, player, uuid, fromSet, toSet);
+            && countDenied(world, player, uuid, fromSet, toSet, List.of(player));
     }
 
     /**
@@ -609,70 +605,35 @@ public final class MovementListener implements Listener {
     }
 
     /**
-     * Entry/exit enforcement for a living mount (pig, horse, strider) carrying a rider whose crossing
-     * is not the one {@link MovementListener#onMove} sees (the driver's crossing is, via the
-     * move-vehicle packet). {@link MovementListener#deniedCrossing} ejects and teleports the denied
-     * rider out — a mounted player is glued to the vehicle, so a cancel alone does not hold them; the
-     * cancel here is just a cheap first stop. Per-region effects and continuous state still ride on
-     * {@link MovementListener#onMove}.
+     * Entry/exit enforcement for the riders of an animal whose crossing {@link #onMove} does not see: all
+     * but the player who steers it. In TASK mode the poll judges every rider, unless the world disables
+     * it. Per-region effects and continuous state still ride on {@link #onMove}.
      *
-     * <p>Its own listener, registered only while somebody is riding a living mount. Boats and minecarts
-     * never fire this event, so riding one leaves it unregistered. The server recomputes
-     * {@code ServerLevel.hasEntityMoveEvent} from this event's handler list every tick, and while any
-     * handler is registered, every non-player living entity whose position <em>or rotation</em>
-     * changed that tick builds two {@link Location}s and fires the event — so a mob standing still
-     * and turning its head counts, server-wide, in every world, for a feature that is idle unless
-     * someone is on a mount. No guard inside the handler can refund that, because it is spent before
-     * the handler is reached, which is why the registration itself is the switch.
+     * <p>The per-world gate goes by {@code EntityMoveEvent}, the event this stands in for.
      */
-    private final class MountMoves implements Listener {
-
-        @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
-        public void onMountMove(final EntityMoveEvent event) {
-            if (riddenLivingMounts.isEmpty() || !event.hasChangedBlock()) {
-                return;
-            }
-            final Entity mount = event.getEntity();
-            if (!riddenLivingMounts.contains(mount.getUniqueId())) {
-                return;
-            }
-            if (EventGate.disabled(event)) {
-                return;
-            }
-            if (deniedCrossing(mount, event.getFrom(), event.getTo())) {
-                event.setCancelled(true);
-            }
+    private void onMountMoved(
+        final LivingEntity mount, final Location from, final Location to, final @Nullable UUID driver
+    ) {
+        final World world = to.getWorld();
+        if (EventGate.disabled(world, "EntityMoveEvent")
+            || taskMode && !EventGate.disabled(world, "PlayerMoveEvent")) {
+            return;
         }
+        judgeRiders(mount, from, to, driver);
     }
 
     /**
-     * Brings the {@link MountMoves} registration in line with whether any living mount is being ridden.
-     *
-     * <p>The decision is made on the global region thread rather than by the caller: mounts and
-     * dismounts arrive on region threads that can interleave, and settling it in one place means a
-     * dismount racing a mount cannot leave the handler registered with nobody riding, or vice versa.
-     * {@code mountMovesRegistered} is only ever touched there, so it needs no synchronization.
+     * A teleport of the animal is judged by {@link RiderTeleportListener}, not as a ride.
      */
-    private void syncMountMoves() {
-        plugin.getServer().getGlobalRegionScheduler().execute(plugin, () -> {
-            final boolean wanted = !riddenLivingMounts.isEmpty();
-            if (wanted == mountMovesRegistered) {
-                return;
-            }
-            mountMovesRegistered = wanted;
-            if (wanted) {
-                plugin.getServer().getPluginManager().registerEvents(mountMoves, plugin);
-            } else {
-                HandlerList.unregisterAll(mountMoves);
-            }
-        });
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onMountTeleported(final EntityTeleportEvent event) {
+        rides.teleported(event.getEntity());
     }
 
     /**
-     * Same enforcement for boats and minecarts, which fire {@link VehicleMoveEvent} rather than
-     * {@link EntityMoveEvent}. {@link #deniedCrossing} ejects the denied rider and teleports them out.
-     * Vehicles register in {@code riddenMounts} on {@link EntityMountEvent} just like living mounts,
-     * so the guard skips the work for driverless boats/minecarts, which fire this event just as often.
+     * Same enforcement for boats and minecarts, which fire {@link VehicleMoveEvent}. They register in
+     * {@code riddenMounts} on {@link EntityMountEvent}, so the guard skips the work for driverless
+     * boats and minecarts, which fire this event just as often.
      */
     @EventHandler(priority = EventPriority.HIGH)
     public void onVehicleMove(final VehicleMoveEvent event) {
@@ -682,30 +643,32 @@ public final class MovementListener implements Listener {
         if (EventGate.disabled(event)) {
             return;
         }
-        deniedCrossing(event.getVehicle(), event.getFrom(), event.getTo());
+        judgeRiders(event.getVehicle(), event.getFrom(), event.getTo(), null);
     }
 
     /**
      * Shared entry/exit check for a moving vehicle/mount: every non-bypassing player passenger that
-     * would cross a region boundary it may not is ejected and teleported back to {@code from}. A
+     * would cross a region boundary it may not is let down and brought back, see {@link #refuge}. A
      * mounted player is glued to the client-driven vehicle, so a plain cancel or a vehicle teleport
-     * does not hold them — dismounting does. Returns true if any rider was denied (so the mount path
-     * can also cancel its move). Cheap guards first: same-block and no-boundary-change exits before
-     * any membership work.
+     * does not hold them, dismounting does. Cheap guards first: same-block and no-boundary-change exits
+     * before any membership work.
+     *
+     * <p>The riders are already where the vehicle is, so those not let in yet do not count towards
+     * {@code player-count-limit}, or the last free places would be refused to all of them.
+     *
+     * @param driver the rider {@link #onMove} has judged for this crossing, or null for nobody
      */
-    private boolean deniedCrossing(final Entity vehicle, final Location from, final Location to) {
+    private void judgeRiders(
+        final Entity vehicle, final Location from, final Location to, final @Nullable UUID driver
+    ) {
         if (from.getBlockX() == to.getBlockX()
             && from.getBlockY() == to.getBlockY()
             && from.getBlockZ() == to.getBlockZ()) {
-            return false;
+            return;
         }
         if (vehicle.isEmpty()) {
-            final UUID id = vehicle.getUniqueId();
-            riddenMounts.remove(id);
-            if (riddenLivingMounts.remove(id)) {
-                syncMountMoves();
-            }
-            return false;
+            riddenMounts.remove(vehicle.getUniqueId());
+            return;
         }
 
         final ApplicableRegionSet fromSet = query.getApplicableRegions(from);
@@ -713,7 +676,7 @@ public final class MovementListener implements Listener {
         final boolean entering = !isInside(fromSet, toSet);
         final boolean leaving = !isInside(toSet, fromSet);
         if (!entering && !leaving) {
-            return false;
+            return;
         }
 
         final boolean limited = entering && toSet.worldUses(Flags.PLAYER_COUNT_LIMIT);
@@ -721,11 +684,14 @@ public final class MovementListener implements Listener {
         final boolean sessions = SessionDispatch.ACTIVE;
         final World world = to.getWorld();
 
-        List<Player> denied = null;
+        final List<Player> riders = new ArrayList<>(2);
         for (final Entity passenger : vehicle.getPassengers()) {
-            if (!(passenger instanceof Player player) || Bypass.has(player)) {
-                continue;
+            if (passenger instanceof Player player && !player.getUniqueId().equals(driver) && !Bypass.has(player)) {
+                riders.add(player);
             }
+        }
+        final List<Player> outside = new ArrayList<>(riders);
+        for (final Player player : riders) {
             final UUID uuid = player.getUniqueId();
             if (entering && !toSet.testStateExemptingMembers(Flags.ENTRY, uuid)) {
                 DenyDebug.explain(player, Flags.ENTRY, toSet);
@@ -736,24 +702,28 @@ public final class MovementListener implements Listener {
                 messages.sendFlag(player, fromSet.queryValue(Flags.EXIT_DENY_MESSAGE, player.getUniqueId()), "exit-denied");
             } else if (levelled && !isMember(toSet, uuid) && levelDenied(player, toSet)) {
                 messages.send(player, "entry-denied");
-            } else if ((!limited || !countDenied(world, player, uuid, fromSet, toSet))
+            } else if ((!limited || !countDenied(world, player, uuid, fromSet, toSet, outside))
                 && (!sessions
                 || SessionDispatch.testMove(player, from, to, SessionDispatch.Move.RIDE, fromSet, toSet) == null)) {
-                continue;
+                outside.remove(player);
             }
-            if (denied == null) {
-                denied = new ArrayList<>(1);
-            }
-            denied.add(player);
         }
-        if (denied == null) {
-            return false;
+        for (final Player refused : outside) {
+            PutBack.to(refused, refuge(refused, from, fromSet));
         }
-        for (final Player rider : denied) {
-            rider.leaveVehicle();
-            rider.teleportAsync(from);
+    }
+
+    /**
+     * Where a refused rider goes: back to {@code from}. When a region there has come to refuse them too,
+     * it is the world spawn, unless that one refuses them as well or {@code from} does not let them out.
+     */
+    private Location refuge(final Player player, final Location from, final ApplicableRegionSet fromSet) {
+        final UUID uuid = player.getUniqueId();
+        if (!deniedInside(player, uuid, fromSet) || !fromSet.testStateExemptingMembers(Flags.EXIT, uuid)) {
+            return from;
         }
-        return true;
+        final Location spawn = from.getWorld().getSpawnLocation();
+        return deniedInside(player, uuid, query.getApplicableRegions(spawn)) ? from : spawn;
     }
 
     /**
@@ -809,24 +779,26 @@ public final class MovementListener implements Listener {
     }
 
     /**
-     * Starts tracking the mount so its movement is enforced, by {@link MountMoves#onMountMove} for a
-     * non-player living mount and by {@link #onVehicleMove} for a boat or minecart.
+     * Starts tracking the mount so its movement is enforced, by {@link MountRides} for an animal and by
+     * {@link #onVehicleMove} for a boat or minecart.
      */
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onMounted(final EntityMountEvent event) {
-        if (!(event.getEntity() instanceof Player) || EventGate.disabled(event)) {
-            return;
+        if (event.getEntity() instanceof Player && !EventGate.disabled(event)) {
+            track(event.getMount());
         }
-        final Entity mount = event.getMount();
-        final UUID id = mount.getUniqueId();
-        riddenMounts.add(id);
-        if (mount instanceof LivingEntity && !(mount instanceof Player) && riddenLivingMounts.add(id)) {
-            syncMountMoves();
+    }
+
+    private void track(final Entity mount) {
+        if (mount instanceof LivingEntity animal && !(mount instanceof Player)) {
+            rides.follow(animal);
+        } else {
+            riddenMounts.add(mount.getUniqueId());
         }
     }
 
     /**
-     * Stops tracking a mount once its last player rider steps off. The event fires before the
+     * Stops tracking a boat or minecart once its last player rider steps off. The event fires before the
      * dismount applies, so the leaver is still listed as a passenger and has to be excluded —
      * untracking on the first of two riders would silently stop enforcing the crossing for the one
      * still aboard. Cancelled dismounts leave the tracking alone, since the rider stays on.
@@ -842,11 +814,7 @@ public final class MovementListener implements Listener {
                 return;
             }
         }
-        final UUID id = mount.getUniqueId();
-        riddenMounts.remove(id);
-        if (riddenLivingMounts.remove(id)) {
-            syncMountMoves();
-        }
+        riddenMounts.remove(mount.getUniqueId());
     }
 
     /**
@@ -1081,7 +1049,7 @@ public final class MovementListener implements Listener {
      */
     private boolean countDenied(
         final World world, final Player player, final UUID uuid, final ApplicableRegionSet fromSet,
-        final ApplicableRegionSet toSet
+        final ApplicableRegionSet toSet, final List<Player> moving
     ) {
         for (int i = 0, n = toSet.size(); i < n; i++) {
             final ProtectedRegion region = toSet.get(i);
@@ -1092,7 +1060,7 @@ public final class MovementListener implements Listener {
             if (limit == null || world.getPlayerCount() < limit) {
                 continue;
             }
-            final int count = occupants(world, region, player);
+            final int count = occupants(world, region, moving);
             if (count >= limit) {
                 messages.send(player, "region-full",
                     Placeholder.unparsed("count", Integer.toString(count)),
@@ -1112,8 +1080,9 @@ public final class MovementListener implements Listener {
     }
 
     /**
-     * How many players stand inside {@code region} right now, excluding the one moving: on the polled
-     * path they have already physically entered, so counting them would read one over the truth.
+     * How many players stand inside {@code region} right now, excluding those {@code moving}: on the polled
+     * path and on an animal they have already physically entered, so counting them would read over the
+     * truth.
      *
      * <p>Only reached once the world's flag bitset says someone uses the limit and the player is
      * actually entering a region that sets it, so the walk over the world's players stays off every
@@ -1124,10 +1093,10 @@ public final class MovementListener implements Listener {
      * player's own scheduler to read three doubles would cost more than the imprecision, and a
      * capacity check that is momentarily off by one settles on the next crossing.
      */
-    private static int occupants(final World world, final ProtectedRegion region, final Player mover) {
+    private static int occupants(final World world, final ProtectedRegion region, final List<Player> moving) {
         int count = 0;
         for (final Player other : world.getPlayers()) {
-            if (other == mover) {
+            if (moving.contains(other)) {
                 continue;
             }
             if (region.contains(Location.locToBlock(other.getX()), Location.locToBlock(other.getY()),
@@ -1402,10 +1371,18 @@ public final class MovementListener implements Listener {
      *
      * <p>Unlike the disable path this may schedule: the plugin is enabled here, so an entity task
      * genuinely runs.
+     *
+     * <p>What they ride is tracked again too, since no mount event is coming either.
      */
     public void replayOnlineRestores() {
         for (final Player player : plugin.getServer().getOnlinePlayers()) {
-            player.getScheduler().run(plugin, _ -> replayPendingRestore(player), null);
+            player.getScheduler().run(plugin, _ -> {
+                replayPendingRestore(player);
+                final Entity mount = player.getVehicle();
+                if (mount != null && !EventGate.disabled(mount.getWorld(), "EntityMountEvent")) {
+                    track(mount);
+                }
+            }, null);
         }
     }
 
@@ -1470,6 +1447,7 @@ public final class MovementListener implements Listener {
         lastPosition.remove(uuid);
         stranded.remove(uuid);
         settling.remove(uuid);
+        PutBack.clear(uuid);
         Bypass.clear(uuid);
         DenyDebug.clear(uuid);
 
