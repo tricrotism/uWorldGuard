@@ -141,8 +141,8 @@ public final class ListedChunks implements Listener {
         final Path list = WorldEdit.getInstance().getWorkingDirectoryPath(FILE);
         try {
             takeOff(list, unwanted).forEach((path, chunks) -> plugin.getLogger().warning("World '" + locked.get(path)
-                + "' is locked, so " + chunks + " of its chunks that //delchunks would have deleted at the next start were"
-                + " taken off WorldEdit's list. Once the world is unlocked, //delchunks can be run again."));
+                + "' is locked, so what //delchunks has listed for it (chunks: " + chunks + ") will not be deleted at the"
+                + " next start. Once the world is unlocked, //delchunks can be run again."));
         } catch (final IOException e) {
             plugin.getLogger().log(Level.SEVERE, "WorldEdit's list of chunks to delete at the next start could not be"
                 + " checked for locked worlds. Look at " + list + " before starting the server, and delete the file if the"
