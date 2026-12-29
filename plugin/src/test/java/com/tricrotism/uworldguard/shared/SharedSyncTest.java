@@ -38,6 +38,10 @@ class SharedSyncTest {
         long revision;
         int writes;
         boolean down;
+        /**
+         * The next write is stored, and its answer lost.
+         */
+        boolean losesAnswer;
 
         SharedTable connect() {
             return new SharedTable() {
@@ -61,6 +65,10 @@ class SharedSyncTest {
                     answer();
                     writes++;
                     rows.put(world + "/" + id, new Row(world, id, ++revision, state, parent, data));
+                    if (losesAnswer) {
+                        losesAnswer = false;
+                        throw new IOException("lost");
+                    }
                     return revision;
                 }
 
@@ -105,6 +113,14 @@ class SharedSyncTest {
 
         void exchange() throws Exception {
             sync.exchange(Map.of(WORLD, regions));
+        }
+
+        void tryExchange() throws Exception {
+            try {
+                exchange();
+            } catch (final IOException _) {
+                assertFalse(sync.isAnswering());
+            }
         }
 
         ProtectedRegion define(final String id, final int x) {
@@ -369,6 +385,33 @@ class SharedSyncTest {
     }
 
     @Test
+    void aWriteWhoseAnswerIsLostCountsOnce() throws Exception {
+        final Server[] servers = servers(2);
+        servers[0].define("spawn", 0);
+        database.losesAnswer = true;
+        assertThrows(IOException.class, () -> servers[0].sync.share(WORLD, "spawn"));
+        servers[0].get("spawn").setPriority(3);
+        exchangeAll(servers);
+        assertTrue(servers[0].sync.isShared(WORLD, "spawn"));
+        assertEquals(3, servers[1].get("spawn").getPriority());
+
+        servers[0].get("spawn").setPriority(4);
+        database.losesAnswer = true;
+        assertThrows(IOException.class, servers[0]::exchange);
+        exchangeAll(servers);
+        assertEquals(4, servers[0].get("spawn").getPriority());
+        assertEquals(4, servers[1].get("spawn").getPriority());
+
+        servers[1].regions.removeRegion("spawn");
+        database.losesAnswer = true;
+        assertThrows(IOException.class, servers[1]::exchange);
+        exchangeAll(servers);
+        assertFalse(servers[0].regions.hasRegion("spawn"));
+        assertFalse(servers[1].regions.hasRegion("spawn"));
+        assertTrue(servers[0].said.isEmpty(), servers[0].said.toString());
+    }
+
+    @Test
     void theGlobalRegionStaysHome() throws Exception {
         final Server[] servers = servers(1);
         servers[0].regions.addRegion(new com.tricrotism.uworldguard.region.GlobalProtectedRegion());
@@ -378,7 +421,8 @@ class SharedSyncTest {
 
     @Test
     void randomEditsAlwaysEndUpEqualEverywhere() throws Exception {
-        for (int seed = 0; seed < 60; seed++) {
+        for (int seed = 0; seed < 120; seed++) {
+            final boolean outages = seed % 2 == 1;
             database.rows.clear();
             final Random random = new Random(seed);
             final Server[] servers = new Server[4];
@@ -390,11 +434,20 @@ class SharedSyncTest {
                 final Server server = servers[random.nextInt(4)];
                 final String id = "r" + random.nextInt(6);
                 final ProtectedRegion region = server.regions.getRegion(id);
+                if (outages && random.nextInt(8) == 0) {
+                    database.down = !database.down;
+                    database.losesAnswer = !database.down && random.nextBoolean();
+                }
                 switch (random.nextInt(9)) {
                     case 0 -> {
-                        if (region == null && Arrays.stream(servers).noneMatch(s -> s.regions.hasRegion(id))) {
+                        if (region == null && !database.down && server.sync.isAnswering()
+                            && Arrays.stream(servers).noneMatch(s -> s.regions.hasRegion(id))) {
                             server.define(id, step);
-                            server.sync.share(WORLD, id);
+                            try {
+                                server.sync.share(WORLD, id);
+                            } catch (final IOException _) {
+                                continue;
+                            }
                         }
                     }
                     case 1 -> {
@@ -426,14 +479,23 @@ class SharedSyncTest {
                         if (random.nextInt(6) == 0) {
                             server.restart();
                         }
-                        server.exchange();
+                        server.tryExchange();
                     }
-                    default -> server.exchange();
+                    default -> server.tryExchange();
                 }
             }
+            database.down = false;
+            database.losesAnswer = false;
             for (int round = 0; round < 4; round++) {
                 exchangeAll(servers);
             }
+            for (final Server server : servers) {
+                for (final String id : server.sync.inTheWay().getOrDefault(WORLD, java.util.Set.of())) {
+                    assertTrue(outages, "only a restart after a lost answer leaves one, and it is told, seed " + seed);
+                    assertEquals(Outcome.DONE, server.sync.take(WORLD, id));
+                }
+            }
+            exchangeAll(servers);
             final int writes = database.writes;
             exchangeAll(servers);
             assertEquals(writes, database.writes, "still writing, seed " + seed);

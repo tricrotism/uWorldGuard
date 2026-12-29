@@ -74,6 +74,11 @@ public final class SharedSync {
      * Rows this version cannot read, so each is named once.
      */
     private final Set<Row> unreadable = new HashSet<>();
+    /**
+     * What this server began to share without hearing whether it was stored, by world and id. If it was,
+     * the region here is the shared one and not another of the same name.
+     */
+    private final Map<String, String> unanswered = new HashMap<>();
     private long seen;
     private volatile boolean connected;
     private volatile long lastAnswer;
@@ -119,6 +124,7 @@ public final class SharedSync {
             for (final Map.Entry<String, Synced> world : worlds.entrySet()) {
                 takeIn(world.getKey(), world.getValue());
             }
+            unanswered.clear();
             if (back) {
                 send();
             }
@@ -237,6 +243,11 @@ public final class SharedSync {
     private void place(final Row row, final @Nullable Exchanged last, final Synced synced, final Set<String> blocked) {
         final RegionManager manager = synced.manager();
         final ProtectedRegion present = manager.getRegion(row.id());
+        if (present != null && last == null && row.data().equals(unanswered.get(row.world() + '/' + row.id()))) {
+            synced.regions().put(row.id(), new Exchanged(row.revision(), row.data(), null));
+            names.add(row.world(), row.id());
+            return;
+        }
         final ProtectedRegion region;
         try {
             region = serializer.readSingle(row.data(), row.id(), row.parent());
@@ -392,7 +403,9 @@ public final class SharedSync {
         }
         final String parentId = parent == null ? null : lower(parent.getId());
         final String text = serializer.toYaml(region);
+        unanswered.put(world + '/' + id, text);
         final long revision = reach(() -> table.create(world, id, parentId, text));
+        unanswered.remove(world + '/' + id);
         if (revision < 0) {
             return Outcome.TAKEN;
         }
