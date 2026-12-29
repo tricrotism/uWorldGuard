@@ -24,6 +24,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.logging.Level;
 import java.util.logging.Logger;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * JDBC-backed store: one row per world holding the same YAML document {@link YamlRegionStore}
@@ -168,6 +170,25 @@ public final class SqlRegionStore implements RegionStore {
         final String state = e.getSQLState();
         return e instanceof SQLSyntaxErrorException || e instanceof SQLFeatureNotSupportedException
             || state != null && (state.startsWith("42") || state.startsWith("0A"));
+    }
+
+    private static final Pattern DENIED = Pattern.compile("\\b([A-Z]+(?:, [A-Z]+)*) command denied");
+    /**
+     * The errors MySQL and MariaDB answer with when a login may not use a table or a column of it.
+     */
+    private static final Set<Integer> NO_ACCESS = Set.of(1142, 1143);
+
+    /**
+     * Only the permission is taken from the message, which also names the login and its address.
+     *
+     * @return what the login lacks, or {@code null} when {@code failure} has another cause
+     */
+    private static @Nullable String missingPermission(final Exception failure) {
+        if (!(failure instanceof final SQLException sql) || !NO_ACCESS.contains(sql.getErrorCode())) {
+            return null;
+        }
+        final Matcher denied = DENIED.matcher(String.valueOf(sql.getMessage()));
+        return denied.find() ? denied.group(1) : "a permission";
     }
 
     /**
@@ -470,8 +491,8 @@ public final class SqlRegionStore implements RegionStore {
      * server allows that. The limit is read again before each document it could matter to, since it can
      * be raised while the database runs and falls back when it restarts.
      *
-     * @throws SQLException when the row was not written. For a world over the limit it names the size,
-     *     the limit and the setting to raise
+     * @throws SQLException when the row was not written. It names a permission the login lacks, and for a
+     *     world over the limit the size, the limit and the setting to raise
      */
     private void write(
         final String worldName, final String data, final byte[] bytes, final byte[] hash
@@ -493,6 +514,14 @@ public final class SqlRegionStore implements RegionStore {
                 upsert(connection, worldName, data);
             }
         } catch (final SQLException | IOException e) {
+            final String missing = missingPermission(e);
+            if (missing != null) {
+                throw new SQLException("World '" + worldName + "' was not saved, and what was stored before is untouched:"
+                    + " the user in storage.sql lacks " + missing + " on the table uwg_regions. Grant it SELECT, INSERT,"
+                    + " UPDATE, DELETE, CREATE and ALTER there. The next save then goes through without a restart." + (large
+                    ? " The world is too large for one statement, and the file upload used instead needs INSERT and"
+                    + " DELETE. A higher limit does without the upload: " + advice(size) : ""), e);
+            }
             if (!large) {
                 throw e;
             }

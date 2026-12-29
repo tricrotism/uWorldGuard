@@ -60,6 +60,22 @@ final class FakeDatabase implements Driver, AutoCloseable {
         faults.put(verb, fault);
     }
 
+    /**
+     * The permissions the login lacks.
+     */
+    final Set<String> denied = ConcurrentHashMap.newKeySet();
+    private static final Map<String, List<String>> NEEDED = Map.of(
+        "INSERT", List.of("INSERT", "UPDATE"), "UPDATE", List.of("UPDATE"), "LOAD", List.of("INSERT", "DELETE"));
+
+    private void checkPermissions(final String verb) throws SQLException {
+        for (final String permission : NEEDED.getOrDefault(verb, List.of())) {
+            if (denied.contains(permission)) {
+                throw new SQLSyntaxErrorException("(conn=4) " + permission
+                    + " command denied to user 'regions'@'10.0.0.7' for table 'uwg_regions'", "42000", 1142);
+            }
+        }
+    }
+
     long count(final String verb) {
         return statements.stream().filter(sql -> sql.startsWith(verb)).count();
     }
@@ -138,6 +154,7 @@ final class FakeDatabase implements Driver, AutoCloseable {
         if (fault == Fault.LOST) {
             throw new SQLNonTransientConnectionException("connection lost", "08S01");
         }
+        checkPermissions(verb);
         if (fault == Fault.UNSUPPORTED) {
             throw new SQLSyntaxErrorException("unknown syntax", "42000");
         }
