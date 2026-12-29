@@ -562,10 +562,7 @@ public class UWorldGuard extends com.sk89q.worldguard.bukkit.WorldGuardPlugin {
         final ConfiguredStorage storage = new ConfiguredStorage(getDataFolder(), getLogger());
         final RegionStore configured = storage.open(settings, configProblem);
         final RegionStore universe = createUniverseStore(configured);
-        if (universe != null) {
-            return universe;
-        }
-        return configProblem == null ? storage.watchingTheOther(configured, settings) : configured;
+        return universe != null ? universe : storage.watchingTheOther(configured);
     }
 
     /**
