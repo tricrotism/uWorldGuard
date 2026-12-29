@@ -84,9 +84,7 @@ class ConfiguredStorageTest {
 
     private RegionStore open(final String config) throws IOException {
         final Settings settings = write(config);
-        final String problem = ConfigFile.problem(data.resolve("config.yml"));
-        final RegionStore opened = storage.open(settings, problem);
-        return problem == null ? storage.watchingTheOther(opened, settings) : opened;
+        return storage.watchingTheOther(storage.open(settings, ConfigFile.problem(data.resolve("config.yml"))));
     }
 
     private static RegionManager claims(final int count) {
@@ -145,6 +143,80 @@ class ConfiguredStorageTest {
         assertFalse(store.isDown());
         assertEquals(1, logged.size(), logged.toString());
         assertTrue(logged.getFirst().contains("near line 4") && logged.getFirst().contains("default"), logged.getFirst());
+    }
+
+    private String config(final String type, final String enabled) {
+        return "storage:\n" + type + "  sql:\n" + enabled + "    url: \"" + db.url + "\"\n    password: hunter2\n";
+    }
+
+    @Test
+    void aWrongWordNextToOneThatSelectsSqlLocksUntilItIsRepaired() throws Exception {
+        db.rows.put("world", new RegionSerializer().toYaml(claims(3)));
+        final List<List<String>> cases = List.of(
+            List.of("  type: sqll\n", "    enabled: true\n", "storage.type is 'sqll'", "yaml or sql"),
+            List.of("  type: mysql\n", "    enabled: yes\n", "storage.type is 'mysql'", "yaml or sql"),
+            List.of("  type: \"sql \"\n", "    enabled: true\n", "storage.type is 'sql '", "yaml or sql"),
+            List.of("  type: [sql]\n", "    enabled: true\n", "storage.type is not a single word", "yaml or sql"),
+            List.of("  type: sql\n", "    enabled: ture\n", "storage.sql.enabled is 'ture'", "true or false"),
+            List.of("  type: SQL\n", "    enabled: 1\n", "storage.sql.enabled is '1'", "true or false"),
+            List.of("  type: sql\n", "    enabled: \"true\"\n", "storage.sql.enabled is 'true' in quotes", "true or false"),
+            List.of("  type: sql\n", "    enabled:\n      password: hunter2\n", "storage.sql.enabled is not a single word", "true or false"),
+            List.of("  type: sql\n", "    enabled: jdbc:mysql://db/uwg?password=hunter2\n", "storage.sql.enabled is not a single word", "true or false"));
+        for (final List<String> wrong : cases) {
+            logged.clear();
+            final RegionStore store = open(config(wrong.get(0), wrong.get(1)));
+
+            final IOException refused = assertThrows(IOException.class, () -> loaded(store, "world"), wrong.toString());
+            assertTrue(refused.getMessage().contains(wrong.get(2)) && refused.getMessage().contains(wrong.get(3)), refused.getMessage());
+            assertTrue(store.isDown(), wrong.toString());
+            assertEquals(1, logged.size(), logged.toString());
+            final String told = logged.getFirst();
+            assertTrue(told.contains("Every world is LOCKED") && told.contains(wrong.get(2)) && told.contains("/uwg reload"), told);
+            assertFalse(told.contains("hunter2") || told.contains("jdbc:") || told.contains("at its default"), told);
+
+            write(sqlConfig());
+            store.retryNow();
+            assertEquals(4, loaded(store, "world"), wrong.toString());
+        }
+    }
+
+    @Test
+    void theKnownPairsSelectWhatTheyAlwaysDid() throws Exception {
+        new YamlRegionStore(data.toFile()).save("world", claims(2));
+        db.rows.put("world", new RegionSerializer().toYaml(claims(3)));
+        final List<List<String>> files = List.of(
+            List.of("  type: yaml\n", "    enabled: false\n", "0"), List.of("  type: yaml\n", "", "0"),
+            List.of("", "", "0"), List.of("", "    enabled: false\n", "0"), List.of("  type: YAML\n", "    enabled: ture\n", "0"),
+            List.of("  type: yaml\n", "    enabled: true\n", "1"), List.of("", "    enabled: true\n", "1"),
+            List.of("  type: sql\n", "    enabled: false\n", "1"), List.of("  type: sql\n", "", "1"),
+            List.of("  type: sql\n", "    enabled:\n", "1"), List.of("  type: sql\n", "    enabled: \"false\"\n", "1"),
+            List.of("  type: sqll\n", "    enabled: false\n", "1"), List.of("  type: sqll\n", "", "1"),
+            List.of("  type: sqll\n", "    enabled: ture\n", "1"));
+        for (final List<String> known : files) {
+            logged.clear();
+            assertEquals(3, loaded(open(config(known.get(0), known.get(1))), "world"), known.toString());
+            assertEquals(Integer.parseInt(known.get(2)), logged.size(), known + " " + logged);
+        }
+        for (final List<String> known : List.of(List.of("  type: sql\n", "    enabled: true\n"),
+            List.of("  type:   SQL   \n", "    enabled:   TRUE  \n"), List.of("  type: 'Sql'\n", "    enabled: on\n"))) {
+            assertEquals(4, loaded(open(config(known.get(0), known.get(1))), "world"), known.toString());
+        }
+    }
+
+    /**
+     * Such a server has stored its regions in files all along, so the repair is a switch to a new database.
+     */
+    @Test
+    void repairingAWrongWordNamesTheRegionsLeftInFiles() throws Exception {
+        new YamlRegionStore(data.toFile()).save("world", claims(1));
+        final RegionStore store = open(config("  type: sql\n", "    enabled: ture\n"));
+        assertThrows(IOException.class, () -> loaded(store, "world"));
+
+        write(sqlConfig());
+        store.retryNow();
+        assertEquals(0, loaded(store, "world"));
+        assertEquals(1, warnings().size(), logged.toString());
+        assertTrue(warnings().getFirst().contains("has no regions, but 1 region for it is stored in"), warnings().getFirst());
     }
 
     @Test

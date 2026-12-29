@@ -504,6 +504,10 @@ The same happens when `config.yml` has a typo and may say that the regions are i
 the console names the line. Repair it and run `/wg reload`. If the file clearly selects YAML, the server runs on with
 every setting at its default until then. A typo that turns up at `/wg reload` changes nothing, the settings in force stay.
 
+A wrong word also locks every world when the other setting selects SQL: `type: sqll` with `sql.enabled: true`, or
+`type: sql` with `enabled: ture`. Correct it and run `/wg reload`. `type: yaml` or no `type` always means YAML, and so does
+`type: sql` with `enabled: false` or without `enabled`, with a warning in the console.
+
 **Moving regions between YAML and SQL.** Changing `storage.type` moves nothing. A world without regions in the new
 storage is open like a new one, and the console warns if its regions are still in the other one. From SQL to YAML it can
 only see that for an SQLite file. To move a world by hand, stop the server first. Its region file and its row in the table

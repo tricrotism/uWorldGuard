@@ -24,6 +24,10 @@ public final class ConfiguredStorage {
     private final File dataFolder;
     private final Path config;
     private final Logger log;
+    /**
+     * The settings that selected the storage, or {@code null} as long as nothing clear has.
+     */
+    private volatile @Nullable Settings selected;
 
     public ConfiguredStorage(final File dataFolder, final Logger log) {
         this.dataFolder = dataFolder;
@@ -37,15 +41,16 @@ public final class ConfiguredStorage {
      * split every later edit between two stores, and disabling the plugin would leave every world open.
      *
      * <p>The same goes for a config that cannot be read, unless it says clearly that the regions are in
-     * YAML files. It is read again at every try, so repairing it is enough to unlock the worlds.
+     * YAML files, and for one with a {@link Settings#storageProblem}. It is read again at every try, so
+     * repairing it is enough to unlock the worlds.
      *
      * @param problem why {@code config.yml} cannot be read, or {@code null} when {@code settings} hold it
      */
     public RegionStore open(final Settings settings, final @Nullable String problem) {
-        if (problem == null) {
+        if (problem == null && settings.storageProblem() == null) {
             return open(settings);
         }
-        if (saysYaml()) {
+        if (problem != null && saysYaml()) {
             log.severe("config.yml cannot be read: " + problem + ". Every setting is at its default until the file is"
                 + " repaired. The regions are loaded from their files as usual. What to do: repair that line, then run"
                 + " /uwg reload.");
@@ -54,11 +59,17 @@ public final class ConfiguredStorage {
         return new ReopeningRegionStore(() -> {
             final String still = ConfigFile.problem(config);
             if (still != null) {
-                throw new UnreadableConfigException(still);
+                throw UnclearStorageException.unreadable(still);
             }
             final Settings repaired = new Settings();
             repaired.load(YamlConfiguration.loadConfiguration(config.toFile()));
-            return repaired.isSqlEnabled() ? sql(repaired) : new YamlRegionStore(dataFolder);
+            final String wrongWord = repaired.storageProblem();
+            if (wrongWord != null) {
+                throw UnclearStorageException.wrongWord(wrongWord);
+            }
+            final RegionStore store = repaired.isSqlEnabled() ? sql(repaired) : new YamlRegionStore(dataFolder);
+            selected = repaired;
+            return store;
         }, log);
     }
 
@@ -71,7 +82,12 @@ public final class ConfiguredStorage {
     }
 
     private RegionStore open(final Settings settings) {
-        if (settings.storageSettingsDisagree()) {
+        selected = settings;
+        final String unknownType = settings.unknownStorageType();
+        if (unknownType != null) {
+            log.warning("storage.type is " + unknownType + ", but has to be yaml or sql. Regions are stored in YAML"
+                + " until it is sql and storage.sql.enabled is true.");
+        } else if (settings.storageSettingsDisagree()) {
             log.warning("storage.type is '" + settings.storageType() + "' but storage.sql.enabled"
                 + " does not match it. SQL storage is only used when both select it, so regions are"
                 + " stored in YAML.");
@@ -93,13 +109,23 @@ public final class ConfiguredStorage {
      * that is not in use. While files are in use that is only an SQLite file, as nothing says whether
      * another database is there at all. Not for UniverseSpigot, which reads the configured storage only
      * to move its regions once.
+     *
+     * @param store what {@link #open} returned
      */
-    public RegionStore watchingTheOther(final RegionStore store, final Settings settings) {
+    public RegionStore watchingTheOther(final RegionStore store) {
+        return new OtherStorageNotice(store, log, this::other);
+    }
+
+    private @Nullable RegionStore other() throws SQLException {
+        final Settings settings = selected;
+        if (settings == null) {
+            return null;
+        }
         if (settings.isSqlEnabled()) {
-            return new OtherStorageNotice(store, log, () -> new YamlRegionStore(dataFolder));
+            return new YamlRegionStore(dataFolder);
         }
         final String url = settings.sqlUrl();
-        final File database = new File(url.startsWith(SQLITE) ? url.substring(SQLITE.length()).replaceFirst("\\?.*", "") : "");
-        return new OtherStorageNotice(store, log, () -> database.isFile() ? sql(settings) : null);
+        return url.startsWith(SQLITE) && new File(url.substring(SQLITE.length()).replaceFirst("\\?.*", "")).isFile()
+            ? sql(settings) : null;
     }
 }

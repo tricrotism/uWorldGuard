@@ -69,7 +69,7 @@ final class OtherStorageNotice implements RegionStore {
     private void tell(final String worldName, final RegionManager found, final String place) {
         final long regions = found.getRegions().stream().filter(region -> region.getType() != RegionType.GLOBAL).count();
         log.warning("World '" + worldName + "' has no regions, but " + (regions == 0 ? "settings for the whole world"
-            : regions + (regions == 1 ? " region" : " regions")) + " for it are stored in " + place + ". They are NOT in"
+            : regions + (regions == 1 ? " region" : " regions")) + " for it " + (regions == 1 ? "is" : "are") + " stored in " + place + ". They are NOT in"
             + " force, because config.yml selects another storage. If you have changed storage.type, set it back, or"
             + " move the regions by hand as the README explains under Storage. If they are not wanted, delete them"
             + " there and this warning stops.");
