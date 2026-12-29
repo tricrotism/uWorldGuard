@@ -1,5 +1,6 @@
 package com.tricrotism.uworldguard.service;
 
+import com.tricrotism.uworldguard.config.ConfigFile;
 import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
 import org.bukkit.GameMode;
 import org.bukkit.configuration.ConfigurationSection;
@@ -47,8 +48,8 @@ import java.util.logging.Level;
  * pending covers them all.
  *
  * <p>The file is read and deleted at enable, replayed as those players log in, and written out again
- * at disable with whatever is still outstanding. Absent file, empty file and unreadable file all mean
- * the same thing: nothing to undo.
+ * at disable with whatever is still outstanding. An absent or empty file means that there is nothing to
+ * undo. What an unreadable one said is lost, which the console says, as it cannot be undone any more.
  */
 @NullMarked
 public final class PendingRestores {
@@ -105,6 +106,13 @@ public final class PendingRestores {
         this.target = file.toPath();
         this.temp = new File(plugin.getDataFolder(), "pending-restores.yml.tmp").toPath();
         if (!file.exists()) {
+            return;
+        }
+        final String problem = ConfigFile.problem(target);
+        if (problem != null) {
+            plugin.getLogger().severe("pending-restores.yml cannot be read: " + problem + ". Players who were in a region"
+                + " with game-mode, walk-speed, fly-speed or fly when the server last stopped may keep what it gave them."
+                + " Check their game mode and flight.");
             return;
         }
         final YamlConfiguration cfg = YamlConfiguration.loadConfiguration(file);

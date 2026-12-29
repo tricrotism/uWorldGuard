@@ -549,7 +549,13 @@ uWorldGuard tries again after 10 seconds and then less and less often, up to eve
 and is open as usual.
 
 If uWorldGuard itself fails while starting, every world is locked in the same way until the server is restarted, and the
-console shows the error. `/wg reload` can't undo that.
+console shows the error. `/wg reload` can't undo that. Staff with `uworldguard.reload` are told when they join, and
+`/wg bypass` works as always, so staff with `uworldguard.bypass` can go on working until the restart.
+
+Parts nobody needs to be protected only cost themselves when they fail: menus, statistics, the update check, the log
+files of the blacklist. So does the `disable-collision` flag, and the console then says that this flag doesn't work until
+a restart. A mistake in `messages.yml` locks nothing either. The built-in messages are shown until you have repaired the
+file and run `/wg reload`.
 
 A region file ends with `# end of regions`. If its first line is there and that last line isn't, the file was cut off
 and the world is locked, so keep both when you edit it by hand. Add regions between them. Whatever stands outside of them

@@ -88,6 +88,10 @@ public final class CollisionService {
     private volatile @Nullable ScheduledTask resync;
     // set once when the main scoreboard refuses the team (Folia), after which only packets are sent
     private volatile boolean packetsOnly;
+    /**
+     * Without a complete {@link #start} nobody's collision is turned off, rather than some players' only.
+     */
+    private volatile boolean started;
 
     public CollisionService(final Plugin plugin) {
         this.plugin = plugin;
@@ -101,7 +105,7 @@ public final class CollisionService {
      * region exits before touching the set at all.
      */
     public void set(final Player player, final boolean collisionDisabled) {
-        if (!collisionDisabled && disabled.isEmpty()) {
+        if (!collisionDisabled && disabled.isEmpty() || !started) {
             return;
         }
         final UUID uuid = player.getUniqueId();
@@ -130,6 +134,7 @@ public final class CollisionService {
     public void start() {
         tab.start();
         Bukkit.getGlobalRegionScheduler().execute(plugin, this::clearLeftovers);
+        started = true;
     }
 
     /**

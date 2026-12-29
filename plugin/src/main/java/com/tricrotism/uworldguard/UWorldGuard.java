@@ -321,7 +321,8 @@ public class UWorldGuard extends com.sk89q.worldguard.bukkit.WorldGuardPlugin {
     /**
      * Runs a step of {@link #enable} the server is just as safe without: it has no part in protection, in
      * loading or saving regions, or in what staff need to repair them. Any other step has to throw, which
-     * locks every world.
+     * locks every world. The one exception is {@code disable-collision}, the only flag without which nobody
+     * can harm anything, and the console names it.
      *
      * @param missing what does not work without it
      */
@@ -335,7 +336,7 @@ public class UWorldGuard extends com.sk89q.worldguard.bukkit.WorldGuardPlugin {
     }
 
     private void enable() {
-        InvUI.getInstance().setPlugin(this);
+        startOptional("its menus do not open until a restart. Every command works.", () -> InvUI.getInstance().setPlugin(this));
         saveDefaultConfig();
         final List<String> addedSettings = readConfig() != null ? List.of()
             : ConfigUpdater.merge(this, new File(getDataFolder(), "config.yml"), "config.yml");
@@ -383,13 +384,15 @@ public class UWorldGuard extends com.sk89q.worldguard.bukkit.WorldGuardPlugin {
         final MessageService messages = new MessageService(this);
         final CollisionService collision = new CollisionService(this);
         this.collision = collision;
-        collision.start();
+        attempt(Level.SEVERE, "uWorldGuard has started, but the region flag disable-collision does NOT work until a"
+            + " restart, so players push each other in those regions. Every other flag protects as usual.", collision::start);
         final ChamberedPearlTracker pearls = new ChamberedPearlTracker(this);
         final ChatInputService chatInput = new ChatInputService();
         final ChatTags chatTags = new ChatTags();
         final BlacklistService blacklist = new BlacklistService(this, messages);
         blacklist.load(getConfig(), getLogger());
-        blacklist.start();
+        startOptional("the blacklist writes nothing into its log files until a restart. It still refuses, and the console"
+            + " still gets its lines.", blacklist::start);
         this.blacklist = blacklist;
 
         final PendingRestores restores = new PendingRestores(this);
@@ -560,8 +563,10 @@ public class UWorldGuard extends com.sk89q.worldguard.bukkit.WorldGuardPlugin {
             PacketSink.install(this);
             packetsInstalled = true;
         } catch (final LinkageError | RuntimeException e) {
-            getLogger().log(Level.WARNING, "PacketEvents is installed but its API could not be used;"
-                + " players on a per-player scoreboard will not get client-side disable-collision.", e);
+            getLogger().log(Level.SEVERE, "PacketEvents is installed but its API could not be used. Until that is fixed and"
+                + " the server restarted, the region flag disable-collision does NOT work for players with a scoreboard of"
+                + " their own, on Folia and Canvas for nobody, and a spear still pushes during its item-cooldowns"
+                + " cooldown. Every other flag protects as usual.", e);
         }
     }
 
