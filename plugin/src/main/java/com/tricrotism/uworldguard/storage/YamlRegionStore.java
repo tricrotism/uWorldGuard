@@ -235,6 +235,16 @@ public final class YamlRegionStore implements RegionStore {
     }
 
     /**
+     * Reads the file again, which a full disk or a missing permission to write does not prevent.
+     */
+    @Override
+    public boolean holds(final String worldName, final RegionManager manager) throws Exception {
+        final RegionManager stored = new RegionManager();
+        load(worldName, stored);
+        return serializer.toYaml(stored).equals(serializer.toYaml(manager));
+    }
+
+    /**
      * Writes a temporary file, forces it to disk, then moves it over the old one. Without the force a
      * power loss after the move can leave the renamed file empty, as the rename reaches disk before
      * the data does.

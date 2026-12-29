@@ -1,6 +1,6 @@
 package com.tricrotism.uworldguard.storage;
 
-import com.tricrotism.uworldguard.region.ProtectedRegion;
+import com.tricrotism.uworldguard.region.RegionContainerImpl;
 import com.tricrotism.uworldguard.region.RegionManager;
 import com.tricrotism.uworldguard.region.RegionType;
 import com.tricrotism.uworldguard.region.SpatialIndex;
@@ -38,7 +38,7 @@ final class OtherStorageNotice implements RegionStore {
     @Override
     public void load(final String worldName, final RegionManager manager) throws Exception {
         store.load(worldName, manager);
-        if (holdsNothing(manager) && !told.contains(worldName)) {
+        if (RegionContainerImpl.holdsNothing(manager) && !told.contains(worldName)) {
             lookInTheOther(worldName);
         }
     }
@@ -55,7 +55,7 @@ final class OtherStorageNotice implements RegionStore {
             try {
                 final RegionManager found = new RegionManager();
                 unused.load(worldName, found);
-                if (!holdsNothing(found) && told.add(worldName)) {
+                if (!RegionContainerImpl.holdsNothing(found) && told.add(worldName)) {
                     tell(worldName, found, unused.location(worldName));
                 }
             } finally {
@@ -75,16 +75,6 @@ final class OtherStorageNotice implements RegionStore {
             + " there and this warning stops.");
     }
 
-    private static boolean holdsNothing(final RegionManager manager) {
-        for (final ProtectedRegion region : manager.getRegions()) {
-            if (region.getType() != RegionType.GLOBAL || !region.getFlags().isEmpty() || !region.getUnresolvedFlags().isEmpty()
-                || region.getOwners().size() > 0 || region.getMembers().size() > 0) {
-                return false;
-            }
-        }
-        return true;
-    }
-
     @Override
     public String location(final String worldName) {
         return store.location(worldName);
@@ -98,6 +88,11 @@ final class OtherStorageNotice implements RegionStore {
     @Override
     public void saveIfChanged(final String worldName, final RegionManager manager) throws Exception {
         store.saveIfChanged(worldName, manager);
+    }
+
+    @Override
+    public boolean holds(final String worldName, final RegionManager manager) throws Exception {
+        return store.holds(worldName, manager);
     }
 
     @Override
