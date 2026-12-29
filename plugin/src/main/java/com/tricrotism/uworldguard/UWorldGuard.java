@@ -252,7 +252,9 @@ public final class UWorldGuard extends com.sk89q.worldguard.bukkit.WorldGuardPlu
         getServer().getPluginManager().registerEvents(new ItemUseListener(this, regionContainer, query, messages), this);
         getServer().getPluginManager().registerEvents(new EndCrystalListener(query, messages), this);
         getServer().getPluginManager().registerEvents(new WorkbenchListener(regionContainer, query, messages), this);
-        getServer().getPluginManager().registerEvents(new DeathListener(query, messages), this);
+        final DeathListener deaths = new DeathListener(query, messages);
+        getServer().getPluginManager().registerEvents(deaths, this);
+        CanvasRespawns.register(this, deaths, movement);
         final TravelListener travel = new TravelListener(query);
         getServer().getPluginManager().registerEvents(travel, this);
         if (!CanvasTeleports.register(this, playerState, movement, travel)) {
