@@ -249,6 +249,14 @@ public final class ReopeningRegionStore implements RegionStore {
         }
     }
 
+    @Override
+    public void stopping(final long seconds) {
+        final RegionStore current = opened;
+        if (current != null) {
+            current.stopping(seconds);
+        }
+    }
+
     /**
      * Does not wait for a try that is still running, which closes what it opened by itself.
      */

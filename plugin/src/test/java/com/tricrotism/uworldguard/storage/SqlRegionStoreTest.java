@@ -11,12 +11,15 @@ import com.tricrotism.uworldguard.util.BlockVector3;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.mockbukkit.mockbukkit.MockBukkit;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.SQLException;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.logging.Handler;
 import java.util.logging.LogRecord;
 import java.util.logging.Logger;
@@ -312,6 +315,84 @@ class SqlRegionStoreTest {
         store.save("world", regions(1));
         assertEquals(1, db.count("UPDATE"));
         assertEquals(2, loaded(open()).size());
+    }
+
+    @Test
+    @Timeout(value = 30, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void aSaveTheDatabaseStopsReadingEndsAndTheNextOneGoesThrough() throws Exception {
+        store = new SqlRegionStore(db.url, "", "", 1, 1);
+        final RegionManager manager = regions(3);
+        store.save("world", manager);
+        manager.getRegion("region0").setPriority(5);
+        db.fail("INSERT", Fault.STUCK);
+        final long start = System.nanoTime();
+        final SQLException e = assertThrows(SQLException.class, () -> store.save("world", manager));
+        assertTrue(System.nanoTime() - start >= TimeUnit.SECONDS.toNanos(3), "a slow save must not be ended early");
+        assertTrue(e.getMessage().contains("World 'world' was not saved"), e.getMessage());
+
+        store.saveIfChanged("world", manager);
+        assertEquals(content(manager), content(loaded(open())));
+    }
+
+    @Test
+    @Timeout(value = 30, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void aStopEndsAStuckSaveSoonerAndNoOther() throws Exception {
+        final RegionManager manager = regions(3);
+        db.fail("INSERT", Fault.STUCK);
+        final CompletableFuture<Exception> ended = new CompletableFuture<>();
+        Thread.ofPlatform().daemon().start(() -> ended.complete(assertThrows(SQLException.class, () -> store.save("world", manager))));
+        while (db.mostWritingAtOnce.get() == 0) {
+            Thread.sleep(5);
+        }
+        store.stopping(1);
+        ended.get(20, TimeUnit.SECONDS);
+        store.save("world", manager);
+        assertEquals(content(manager), content(loaded(open())));
+        assertEquals(1, db.mostWritingAtOnce.get());
+    }
+
+    @Test
+    @Timeout(value = 30, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void aCallerInterruptedAtTheStopEndsTheSaveBeforeItReturns() throws Exception {
+        db.fail("INSERT", Fault.STUCK);
+        final CompletableFuture<Boolean> interrupted = new CompletableFuture<>();
+        final Thread caller = Thread.ofVirtual().start(() -> {
+            assertThrows(SQLException.class, () -> store.save("world", regions(1)));
+            interrupted.complete(Thread.currentThread().isInterrupted());
+        });
+        while (db.mostWritingAtOnce.get() == 0) {
+            Thread.sleep(5);
+        }
+        caller.interrupt();
+        assertTrue(interrupted.get(20, TimeUnit.SECONDS));
+    }
+
+    /**
+     * A silent network can deliver the statement of a save that was given up after a later save went
+     * through. The older regions would then replace the newer ones for good.
+     */
+    @Test
+    void aSaveThatWasGivenUpNeverArrivesAfterALaterOne() throws Exception {
+        final RegionManager manager = regions(3);
+        db.fail("INSERT", Fault.LATE);
+        assertThrows(SQLException.class, () -> store.save("world", manager));
+        manager.getRegion("region0").setPriority(8);
+        store.save("world", manager);
+        db.arriveLate();
+        assertEquals(8, loaded(open()).getRegion("region0").getPriority());
+        assertEquals(1, db.count("KILL"));
+    }
+
+    @Test
+    void savesGoOnWhereTheDatabaseHasNoNamedLocks() throws Exception {
+        db.noLocks = true;
+        final RegionManager manager = regions(3);
+        store.save("world", manager);
+        db.fail("INSERT", Fault.LOST);
+        assertThrows(SQLException.class, () -> store.save("world", manager));
+        store.save("world", manager);
+        assertEquals(content(manager), content(loaded(open())));
+        assertEquals(0, db.count("KILL"));
     }
 
     private static List<String> warnings(final Executable body) throws Exception {
