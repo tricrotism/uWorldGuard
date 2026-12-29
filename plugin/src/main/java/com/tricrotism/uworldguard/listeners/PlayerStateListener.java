@@ -274,6 +274,10 @@ public final class PlayerStateListener implements Listener {
         }
     }
 
+    /**
+     * A player whom the server puts back on their mount at login is let down instead, see
+     * {@link LoginMounts}.
+     */
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onRide(final VehicleEnterEvent event) {
         if (EventGate.disabled(event)) {
@@ -284,7 +288,7 @@ public final class PlayerStateListener implements Listener {
         }
         final ApplicableRegionSet set = query.getApplicableRegions(event.getVehicle());
         if (!set.testBuild(player.getUniqueId(), Flags.RIDE)) {
-            if (Bypass.has(player)) {
+            if (Bypass.has(player) || LoginMounts.letDownLater(player, event.getVehicle())) {
                 return;
             }
             event.setCancelled(true);

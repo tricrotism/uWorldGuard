@@ -47,6 +47,13 @@ public final class PacketHooks {
          * @param inside everyone whose collision is off
          */
         void clearCollision(List<String> inside);
+
+        /**
+         * Keeps every packet about the scoreboard team {@code name} from every client, from now until
+         * disable. Has to be called before the team exists: a client that never heard of a team ignores
+         * whatever still reaches it about that team.
+         */
+        void hideTeam(String name);
     }
 
     /**
@@ -118,6 +125,20 @@ public final class PacketHooks {
         if (current != null) {
             current.collision(entered, left, inside, everyone);
         }
+    }
+
+    /**
+     * See {@link Sink#hideTeam}.
+     *
+     * @return whether the team is hidden, which it is not without PacketEvents
+     */
+    public static boolean hideTeam(final String name) {
+        final Sink current = sink;
+        if (current == null) {
+            return false;
+        }
+        current.hideTeam(name);
+        return true;
     }
 
     /**

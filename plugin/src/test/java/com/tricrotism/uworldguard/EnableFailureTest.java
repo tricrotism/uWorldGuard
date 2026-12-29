@@ -89,6 +89,7 @@ class EnableFailureTest {
         Map.entry("MessageService.<init>", Outcome.LOCKED),
         Map.entry("BlacklistLog.start", Outcome.LOCKED),
         Map.entry("TabNametags.start", Outcome.LOCKED),
+        Map.entry("CollisionService.start", Outcome.LOCKED),
         Map.entry("PlayerTickService.start", Outcome.LOCKED),
         Map.entry("MovementListener.replayOnlineRestores", Outcome.LOCKED),
         Map.entry("ChunkUnloadService.start", Outcome.LOCKED),
