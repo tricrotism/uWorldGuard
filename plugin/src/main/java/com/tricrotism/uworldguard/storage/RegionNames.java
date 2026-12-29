@@ -76,6 +76,15 @@ final class RegionNames {
     private RegionNames() {}
 
     static void check(final String text) throws InvalidConfigurationException {
+        if (!DistinctNames.proven(text)) {
+            checkFully(text);
+        }
+    }
+
+    /**
+     * Parses the whole document again, which costs about as much as loading it.
+     */
+    static void checkFully(final String text) throws InvalidConfigurationException {
         final LoaderOptions options = new LoaderOptions();
         options.setCodePointLimit(Integer.MAX_VALUE);
         final RegionNames names = new RegionNames();
