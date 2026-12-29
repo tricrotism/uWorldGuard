@@ -1,5 +1,6 @@
 package com.tricrotism.uworldguard.packet;
 
+import com.github.retrooper.packetevents.PacketEvents;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerTeams;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerTeams.ScoreBoardTeamInfo;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerTeams.TeamMode;
@@ -73,6 +74,7 @@ class CollisionPacketsTest {
         collision.shutdown();
         PacketSink.uninstall();
         clients.drain();
+        PacketEvents.setAPI(null);
         MockBukkit.unmock();
     }
 

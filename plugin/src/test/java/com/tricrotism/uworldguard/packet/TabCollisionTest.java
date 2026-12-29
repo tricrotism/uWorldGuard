@@ -1,5 +1,6 @@
 package com.tricrotism.uworldguard.packet;
 
+import com.github.retrooper.packetevents.PacketEvents;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerTeams;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerTeams.ScoreBoardTeamInfo;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerTeams.TeamMode;
@@ -14,6 +15,7 @@ import me.neznamy.tab.api.event.TabEvent;
 import me.neznamy.tab.api.event.player.PlayerLoadEvent;
 import me.neznamy.tab.api.event.plugin.TabLoadEvent;
 import me.neznamy.tab.api.nametag.NameTagManager;
+import me.neznamy.tab.shared.features.nametags.NameTagPlayerData;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.entity.Entity;
@@ -30,6 +32,13 @@ import org.mockbukkit.mockbukkit.ServerMock;
 import org.mockbukkit.mockbukkit.entity.PlayerMock;
 import org.mockbukkit.mockbukkit.plugin.PluginMock;
 
+import java.lang.classfile.ClassFile;
+import java.lang.constant.ClassDesc;
+import java.lang.constant.ConstantDescs;
+import java.lang.constant.MethodTypeDesc;
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
 import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
@@ -68,6 +77,7 @@ class TabCollisionTest {
     private @Nullable FakeTab tab;
     private @Nullable PluginMock tabPlugin;
     private boolean ownsViewers;
+    private @Nullable MethodHandle withoutLuckPerms;
 
     @BeforeEach
     void setUp() {
@@ -90,6 +100,7 @@ class TabCollisionTest {
     private void end() {
         disableOurs();
         clients.drain();
+        PacketEvents.setAPI(null);
         MockBukkit.unmock();
         TabAPI.instance = null;
         tab = null;
@@ -154,15 +165,15 @@ class TabCollisionTest {
     /**
      * Public with a public {@code teamData}, as in TAB, where uWorldGuard reads it by name.
      */
-    public static final class FakePlayer implements TabPlayer {
-        public final Data teamData = new Data();
+    public static class FakePlayer implements TabPlayer {
+        public final NameTagPlayerData teamData = new NameTagPlayerData();
         private final String name;
         private final FakeClients.Connection connection;
         private final Set<FakePlayer> registered = new HashSet<>();
         private boolean loaded;
         private @Nullable Boolean forced;
 
-        private FakePlayer(final String name, final FakeClients.Connection connection) {
+        FakePlayer(final String name, final FakeClients.Connection connection) {
             this.name = name;
             this.connection = connection;
         }
@@ -171,15 +182,28 @@ class TabCollisionTest {
         public boolean isLoaded() {
             return loaded;
         }
+    }
 
-        public static final class Data {
-            private boolean condition;
-            private boolean paused;
-
-            public boolean isDisabled() {
-                return condition || paused;
-            }
-        }
+    /**
+     * A TAB player class with a public field of a type that is not installed, as TAB's has for LuckPerms.
+     * It is generated, as no source with a missing type compiles.
+     */
+    private static MethodHandle playerWithAMissingFieldType() throws ReflectiveOperationException {
+        final ClassDesc parent = ClassDesc.ofDescriptor(FakePlayer.class.descriptorString());
+        final MethodTypeDesc arguments = MethodTypeDesc.of(ConstantDescs.CD_void, ConstantDescs.CD_String,
+            ClassDesc.ofDescriptor(FakeClients.Connection.class.descriptorString()));
+        final byte[] code = ClassFile.of().build(
+            ClassDesc.of(TabCollisionTest.class.getPackageName(), "PlayerWithoutLuckPerms"), type -> type
+                .withFlags(ClassFile.ACC_PUBLIC)
+                .withSuperclass(parent)
+                .withField("luckPermsUser", ClassDesc.of("not.installed.User"), ClassFile.ACC_PUBLIC)
+                .withMethodBody(ConstantDescs.INIT_NAME, arguments, ClassFile.ACC_PUBLIC, body -> body
+                    .aload(0).aload(1).aload(2)
+                    .invokespecial(parent, ConstantDescs.INIT_NAME, arguments)
+                    .return_()));
+        final MethodHandles.Lookup lookup = MethodHandles.lookup();
+        return lookup.findConstructor(lookup.defineClass(code),
+            MethodType.methodType(void.class, String.class, FakeClients.Connection.class));
     }
 
     /**
@@ -257,7 +281,15 @@ class TabCollisionTest {
         }
 
         private FakePlayer player(final String name) {
-            return new FakePlayer(name, clients.connections.get(online.get(name).getUniqueId()));
+            final FakeClients.Connection connection = clients.connections.get(online.get(name).getUniqueId());
+            if (withoutLuckPerms == null) {
+                return new FakePlayer(name, connection);
+            }
+            try {
+                return (FakePlayer) withoutLuckPerms.invoke(name, connection);
+            } catch (final Throwable e) {
+                throw new AssertionError(e);
+            }
         }
 
         private void join(final String name) {
@@ -635,6 +667,20 @@ class TabCollisionTest {
         tab.condition("a", false);
         ticks(PASS);
         check("condition no longer met");
+    }
+
+    /**
+     * Without LuckPerms, listing the fields of TAB's player class fails.
+     */
+    @Test
+    void withoutLuckPermsTabStillKeepsTheNametagAndItsConditionIsNoticed() throws ReflectiveOperationException {
+        withoutLuckPerms = playerWithAMissingFieldType();
+        assertThrows(NoClassDefFoundError.class, () -> withoutLuckPerms.type().returnType().getField("teamData"));
+        theDisableConditionIsNoticedByThePass();
+        cross("a", false);
+        ticks(2);
+        check("left");
+        assertNull(tab.players.get("a").forced, "the decision goes back to TAB");
     }
 
     /**
