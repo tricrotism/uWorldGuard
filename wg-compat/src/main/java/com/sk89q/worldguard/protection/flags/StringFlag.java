@@ -13,11 +13,11 @@ public class StringFlag extends Flag<String> {
     private final String defaultValue;
 
     public StringFlag(final String name) {
-        this(name, null, null);
+        this(name, RegionGroup.ALL, null);
     }
 
     public StringFlag(final String name, final String defaultValue) {
-        this(name, null, defaultValue);
+        this(name, RegionGroup.ALL, defaultValue);
     }
 
     public StringFlag(final String name, final RegionGroup defaultGroup) {
