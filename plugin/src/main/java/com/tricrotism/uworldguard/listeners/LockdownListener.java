@@ -3,6 +3,7 @@ package com.tricrotism.uworldguard.listeners;
 import com.tricrotism.uworldguard.config.Bypass;
 import io.papermc.paper.event.entity.EntityPushedByEntityAttackEvent;
 import io.papermc.paper.event.entity.ItemTransportingEntityValidateTargetEvent;
+import io.papermc.paper.event.player.PlayerClientLoadedWorldEvent;
 import io.papermc.paper.event.player.PlayerFlowerPotManipulateEvent;
 import io.papermc.paper.event.player.PlayerInsertLecternBookEvent;
 import io.papermc.paper.event.player.PlayerNameEntityEvent;
@@ -104,6 +105,8 @@ public final class LockdownListener implements Listener {
             event -> ((ItemTransportingEntityValidateTargetEvent) event).setAllowed(false));
         register(() -> PlayerJoinEvent.class, event -> Bypass.armOnJoin(((PlayerJoinEvent) event).getPlayer()));
         register(() -> PlayerJoinEvent.class, event -> LoginMounts.joined(plugin, ((PlayerJoinEvent) event).getPlayer()));
+        register(() -> PlayerClientLoadedWorldEvent.class,
+            event -> LoginMounts.clientLoaded(((PlayerClientLoadedWorldEvent) event).getPlayer()));
         register(() -> PlayerJoinEvent.class, event -> tellStaff(((PlayerJoinEvent) event).getPlayer()));
         register(() -> PlayerQuitEvent.class, event -> Bypass.clear(((PlayerQuitEvent) event).getPlayer().getUniqueId()));
         register(() -> PlayerCommandPreprocessEvent.class, EventPriority.HIGHEST,

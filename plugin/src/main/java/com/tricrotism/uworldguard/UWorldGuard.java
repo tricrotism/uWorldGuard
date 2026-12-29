@@ -451,6 +451,8 @@ public class UWorldGuard extends com.sk89q.worldguard.bukkit.WorldGuardPlugin {
         if (!CanvasTeleports.register(this, playerState, movement, travel)) {
             FoliaTeleports.register(this, playerState, movement, travel, regionContainer);
         }
+        startOptional("the server can stop for a moment when a player logs in riding, far from where they left.",
+            () -> LoginMountChunks.register(this));
         getServer().getPluginManager().registerEvents(new PearlListener(regionContainer, pearls), this);
         getServer().getPluginManager().registerEvents(new ChatInputListener(this, chatInput), this);
         final WandSelectionProvider wand = selection.wandListener();

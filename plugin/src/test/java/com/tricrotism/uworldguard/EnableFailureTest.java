@@ -56,6 +56,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.logging.Handler;
 import java.util.logging.LogRecord;
 import java.util.logging.Logger;
@@ -95,7 +96,8 @@ class EnableFailureTest {
         "InvUI.setPlugin", "its menus do not open until a restart",
         "BlacklistLog.start", "the blacklist writes nothing into its log files",
         "TabNametags.start", "the region flag disable-collision does NOT work until a restart",
-        "CollisionService.start", "the region flag disable-collision does NOT work until a restart");
+        "CollisionService.start", "the region flag disable-collision does NOT work until a restart",
+        "LoginMountChunks.register", "the server can stop for a moment when a player logs in riding");
 
     /**
      * What a failure in each part of the start leads to, by the method that calls the server.
@@ -118,6 +120,7 @@ class EnableFailureTest {
         Map.entry("UWorldGuard.scheduleAutoSave", Outcome.LOCKED),
         Map.entry("RegionContainerImpl.watchLoad", Outcome.WORLD_LOCKED),
         Map.entry("RegionContainerImpl.announce", Outcome.CARRIED_ON),
+        Map.entry("LoginMountChunks.register", Outcome.PART_MISSING),
         Map.entry("UWorldGuard.expireMessages", Outcome.CARRIED_ON),
         Map.entry("UpdateChecker.start", Outcome.CARRIED_ON),
         Map.entry("HotSwap.reloadDependents", Outcome.CARRIED_ON));
@@ -300,7 +303,7 @@ class EnableFailureTest {
     private List<String> healthySteps() throws Exception {
         start(-1);
         final List<String> steps = List.copyOf(server.steps);
-        healthyListeners = listeners();
+        healthyListeners = countNeededListeners();
         MockBukkit.unmock();
         return steps;
     }
@@ -308,10 +311,10 @@ class EnableFailureTest {
     /**
      * Without those of the parts that may be missing, and the one that is there only while a world is locked.
      */
-    private int listeners() {
+    private int countNeededListeners() {
         return (int) HandlerList.getRegisteredListeners(plugin).stream().map(registered -> registered.getListener().getClass())
-            .filter(type -> type.getName().contains("tricrotism") && !type.getSimpleName().equals("LockedWorldListener")
-                && !type.getSimpleName().equals("TabNametags"))
+            .filter(type -> type.getName().contains("tricrotism")
+                && !Set.of("LockedWorldListener", "TabNametags", "LoginMountChunks").contains(type.getSimpleName()))
             .count();
     }
 
@@ -399,10 +402,10 @@ class EnableFailureTest {
     }
 
     /**
-     * Every handler is there, and every step was reached.
+     * Every handler that protects something is there, and every step was reached.
      */
     private void assertTheRestOfTheStartRan(final List<String> healthy) {
-        assertEquals(healthyListeners, listeners());
+        assertEquals(healthyListeners, countNeededListeners());
         assertEquals(outsideTheContainer(healthy), outsideTheContainer(server.steps));
     }
 
