@@ -33,8 +33,9 @@ public final class Flags {
     private static final List<Flag<?>> ALL_VIEW = java.util.Collections.unmodifiableList(ALL);
 
     public static final StateFlag PASSTHROUGH = add(state("passthrough", false));
-    public static final SetFlag<String> NONPLAYER_PROTECTION_DOMAINS = add(strings("nonplayer-protection-domains"));
-    public static final StateFlag BUILD = add(state("build", true));
+    public static final SetFlag<String> NONPLAYER_PROTECTION_DOMAINS =
+        add(new SetFlag<>("nonplayer-protection-domains", null, new StringFlag("nonplayer-protection-domains")));
+    public static final StateFlag BUILD = add(new BuildFlag());
     public static final StateFlag INTERACT = add(state("interact", false));
     public static final StateFlag BLOCK_BREAK = add(state("block-break", false));
     public static final StateFlag BLOCK_PLACE = add(state("block-place", false));
@@ -101,9 +102,11 @@ public final class Flags {
     public static final StateFlag EXIT_VIA_TELEPORT = add(state("exit-via-teleport", true));
     public static final BooleanFlag EXIT_OVERRIDE = add(new BooleanFlag("exit-override", RegionGroup.ALL));
     @Deprecated
-    public static final StringFlag ENTRY_DENY_MESSAGE = add(new StringFlag("entry-deny-message", RegionGroup.ALL));
+    public static final StringFlag ENTRY_DENY_MESSAGE = add(new StringFlag("entry-deny-message", RegionGroup.ALL,
+        "\u00a7cYou can't enter this area."));
     @Deprecated
-    public static final StringFlag EXIT_DENY_MESSAGE = add(new StringFlag("exit-deny-message", RegionGroup.ALL));
+    public static final StringFlag EXIT_DENY_MESSAGE = add(new StringFlag("exit-deny-message", RegionGroup.ALL,
+        "\u00a7cYou can't leave this area."));
     public static final BooleanFlag NOTIFY_ENTER = add(new BooleanFlag("notify-enter", RegionGroup.ALL));
     public static final BooleanFlag NOTIFY_LEAVE = add(new BooleanFlag("notify-leave", RegionGroup.ALL));
 
@@ -118,16 +121,18 @@ public final class Flags {
 
     public static final StateFlag ENDERPEARL = add(state("enderpearl", true));
     public static final StateFlag CHORUS_TELEPORT = add(state("chorus-fruit-teleport", true));
-    public static final LocationFlag TELE_LOC = add(new LocationFlag("teleport", RegionGroup.MEMBERS));
+    public static final LocationFlag TELE_LOC = add(new LocationFlag("teleport", RegionGroup.ALL));
     public static final LocationFlag SPAWN_LOC = add(new LocationFlag("spawn", RegionGroup.MEMBERS));
     @Deprecated
-    public static final StringFlag TELE_MESSAGE = add(new StringFlag("teleport-message", RegionGroup.ALL));
+    public static final StringFlag TELE_MESSAGE = add(new StringFlag("teleport-message", RegionGroup.ALL,
+        "\u00a77Teleported to the region \u00a7b%id%\u00a77."));
 
     public static final StateFlag ITEM_PICKUP = add(state("item-pickup", true));
     public static final StateFlag ITEM_DROP = add(state("item-drop", true));
     public static final StateFlag EXP_DROPS = add(state("exp-drops", true));
     @Deprecated
-    public static final StringFlag DENY_MESSAGE = add(new StringFlag("deny-message", RegionGroup.ALL));
+    public static final StringFlag DENY_MESSAGE = add(new StringFlag("deny-message", RegionGroup.ALL,
+        "\u00a7cYou can't %what% here."));
 
     public static final StateFlag INVINCIBILITY = add(state("invincible", false));
     public static final StateFlag FALL_DAMAGE = add(state("fall-damage", true));
@@ -198,6 +203,36 @@ public final class Flags {
     private static <F extends Flag<?>> F add(final F flag) {
         ALL.add(flag);
         return flag;
+    }
+
+    /**
+     * The one flag that membership answers for when it is not set.
+     */
+    private static final class BuildFlag extends StateFlag {
+
+        BuildFlag() {
+            super("build", true, RegionGroup.ALL);
+        }
+
+        @Override
+        public boolean implicitlySetWithMembership() {
+            return true;
+        }
+
+        @Override
+        public boolean usesMembershipAsDefault() {
+            return true;
+        }
+
+        @Override
+        public boolean requiresSubject() {
+            return true;
+        }
+
+        @Override
+        public boolean preventsAllowOnGlobal() {
+            return true;
+        }
     }
 
     private static StateFlag state(final String name, final boolean def) {
