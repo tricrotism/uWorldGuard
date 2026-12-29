@@ -83,6 +83,15 @@ final class RegionNames {
     private RegionNames() {}
 
     static void check(final String text) throws InvalidConfigurationException {
+        if (!DistinctNames.proven(text)) {
+            checkFully(text);
+        }
+    }
+
+    /**
+     * Parses the whole document again, which costs about as much as loading it.
+     */
+    static void checkFully(final String text) throws InvalidConfigurationException {
         final RegionNames names = new RegionNames();
         for (final Event event : events(text)) {
             names.read(event);
