@@ -678,6 +678,14 @@ public final class RegionManager {
     }
 
     /**
+     * Internal (persistence): whether {@link #clearDirty} would find the bit set. Plugins should not
+     * call this.
+     */
+    public boolean uwgIsUnsaved() {
+        return dirty.get();
+    }
+
+    /**
      * Mark this world's regions as needing a save — call after mutating a region's
      * flags, domains, priority, or parent directly.
      */
