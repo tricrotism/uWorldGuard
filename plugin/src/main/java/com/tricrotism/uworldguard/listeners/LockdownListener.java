@@ -97,6 +97,7 @@ public final class LockdownListener implements Listener {
         register(() -> ItemTransportingEntityValidateTargetEvent.class,
             event -> ((ItemTransportingEntityValidateTargetEvent) event).setAllowed(false));
         register(() -> PlayerJoinEvent.class, event -> Bypass.armOnJoin(((PlayerJoinEvent) event).getPlayer()));
+        register(() -> PlayerJoinEvent.class, event -> LoginMounts.joined(plugin, ((PlayerJoinEvent) event).getPlayer()));
         register(() -> PlayerQuitEvent.class, event -> Bypass.clear(((PlayerQuitEvent) event).getPlayer().getUniqueId()));
     }
 
@@ -122,15 +123,19 @@ public final class LockdownListener implements Listener {
         if (isHarmless(event, player) || player != null && Bypass.has(player)) {
             return;
         }
+        if (event instanceof final VehicleEnterEvent mount && player != null && LoginMounts.letDownLater(player, mount.getVehicle())) {
+            return;
+        }
         ((Cancellable) event).setCancelled(true);
         tell(player);
     }
 
     /**
-     * Tells a player that the world is locked. Safe from any thread.
+     * Tells a player that the world is locked. Safe from any thread. Other plugins act through players
+     * nobody is connected as, WorldEdit's item brush for one, and sending those anything throws.
      */
     public void tell(final @Nullable Player player) {
-        if (player != null) {
+        if (player != null && player.isOnline()) {
             player.sendActionBar(message);
         }
     }
