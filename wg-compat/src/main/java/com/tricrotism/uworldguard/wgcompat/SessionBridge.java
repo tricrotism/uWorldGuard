@@ -88,11 +88,19 @@ public final class SessionBridge extends com.sk89q.worldguard.bukkit.session.Buk
     public boolean hasBypass(
         final com.sk89q.worldguard.LocalPlayer player, final com.sk89q.worldedit.world.World world
     ) {
-        final com.sk89q.worldguard.session.Session session = sessions.get(player.getUniqueId());
+        return hasBypass(player.getUniqueId());
+    }
+
+    /**
+     * Internal: {@link #hasBypass(com.sk89q.worldguard.LocalPlayer, com.sk89q.worldedit.world.World)}
+     * for a caller that has only the player's id.
+     */
+    public boolean hasBypass(final UUID player) {
+        final com.sk89q.worldguard.session.Session session = sessions.get(player);
         if (session != null && session.hasBypassDisabled()) {
             return false;
         }
-        final org.bukkit.entity.Player bukkit = org.bukkit.Bukkit.getPlayer(player.getUniqueId());
+        final org.bukkit.entity.Player bukkit = org.bukkit.Bukkit.getPlayer(player);
         return bukkit != null && WgCompatBridge.hasBypass(bukkit);
     }
 

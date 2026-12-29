@@ -824,6 +824,14 @@ plugins, …) link against a bundled compatibility layer that answers with uWorl
 - **Importing** with `/wg migrate worldguard` (`uworldguard.admin.migrate`) warns when a world's `__global__` has
   members or owners, since building outside every region is then limited to them. An imported `spawn` flag with no
   group gets the `members` group, as WorldGuard implies.
+- **Staff and other plugins:** ChestShop, LWC, BreweryX and others let staff past their region check. They go by
+  `/uwg bypass`, so it has to be on. The permission alone does nothing, and neither does
+  `worldguard.region.bypass.<world>`. When a plugin asks whether a player may claim, redefine or otherwise change a
+  region, WorldGuard's documented permissions count (`worldguard.region.claim`,
+  `worldguard.region.redefine.own.<region>` and so on), and so does uWorldGuard's own one for the same command.
+- **Not there:** WorldGuard's own commands, listeners, blacklist and storage classes. WGExtender and
+  WorldGuard-Translator change WorldGuard through those, so they do not work with uWorldGuard. BlokClaims needs one
+  only for undoing its import from other claim plugins.
 - **Group flags** (`group.<name>` domains) resolve from the `group.<name>` permission node, which is what Vault-backed
   permissions plugins publish. Offline players never match.
 - `/uwg compat` shows whether the layer is active, what API surface plugins have used, and which calls hit unimplemented
