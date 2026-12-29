@@ -250,6 +250,7 @@ class EnableFailureTest {
         menuOwner.setAccessible(true);
         menuOwner.set(InvUI.getInstance(), null);
         server = MockBukkit.mock(new Server());
+        RefusedLikeAServer.install();
         said.clear();
         PLUGIN_LOG.removeHandler(listener);
         PLUGIN_LOG.addHandler(listener);
