@@ -249,6 +249,7 @@ public final class UWorldGuard extends com.sk89q.worldguard.bukkit.WorldGuardPlu
         entities.registerEntityBreaks(this);
         final PlayerStateListener playerState = new PlayerStateListener(query, messages);
         getServer().getPluginManager().registerEvents(playerState, this);
+        getServer().getPluginManager().registerEvents(new RiderTeleportListener(playerState, movement), this);
         getServer().getPluginManager().registerEvents(new ItemUseListener(this, regionContainer, query, messages), this);
         getServer().getPluginManager().registerEvents(new EndCrystalListener(query, messages), this);
         getServer().getPluginManager().registerEvents(new WorkbenchListener(regionContainer, query, messages), this);
