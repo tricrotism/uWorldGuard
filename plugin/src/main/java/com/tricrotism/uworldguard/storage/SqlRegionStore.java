@@ -36,6 +36,7 @@ public final class SqlRegionStore implements RegionStore {
     private final String user;
     private final String password;
     private final long connectTimeoutMillis;
+    private final long readTimeoutMillis;
     private final RegionSerializer serializer = new RegionSerializer();
     private final String upsertSql;
     /**
@@ -64,9 +65,11 @@ public final class SqlRegionStore implements RegionStore {
         final String url,
         final String user,
         final String password,
-        final int connectTimeoutSeconds
+        final int connectTimeoutSeconds,
+        final int readTimeoutSeconds
     ) throws SQLException {
         this.connectTimeoutMillis = connectTimeoutSeconds * 1000L;
+        this.readTimeoutMillis = readTimeoutSeconds * 1000L;
         this.url = url;
         this.user = user;
         this.password = password;
@@ -115,6 +118,16 @@ public final class SqlRegionStore implements RegionStore {
             + " AND data_type = 'longtext' AND character_set_name = 'utf8mb4' AND is_nullable = 'NO'")) {
             return rs.next();
         }
+    }
+
+    /**
+     * Whether the database refused the statement as one it does not know, going by the SQL standard's
+     * classes for syntax errors (42) and unsupported features (0A).
+     */
+    private static boolean isUnsupported(final SQLException e) {
+        final String state = e.getSQLState();
+        return e instanceof SQLSyntaxErrorException || e instanceof SQLFeatureNotSupportedException
+            || state != null && (state.startsWith("42") || state.startsWith("0A"));
     }
 
     /**
@@ -311,7 +324,8 @@ public final class SqlRegionStore implements RegionStore {
      * that both found no row would both go on to insert one, and the second would fail on the
      * primary key. SQLite and Postgres take {@code ON CONFLICT}, MySQL and MariaDB take
      * {@code ON DUPLICATE KEY}, so the fallback below covers a backend that takes neither rather
-     * than the race.
+     * than the race. A lost connection does not take it, as that would wait out the read timeout a
+     * second time and report the second failure instead of the first.
      */
     private void write(final String worldName, final String data, final byte[] hash) throws SQLException {
         storedHashes.remove(worldName);
@@ -321,6 +335,9 @@ public final class SqlRegionStore implements RegionStore {
                 upsert.setString(2, data);
                 upsert.executeUpdate();
             } catch (final SQLException e) {
+                if (!isUnsupported(e)) {
+                    throw e;
+                }
                 saveInTransaction(connection, worldName, data);
             }
         }
@@ -328,10 +345,10 @@ public final class SqlRegionStore implements RegionStore {
     }
 
     /**
-     * The connect timeout goes in as a connection property, which MySQL and MariaDB both read in
-     * milliseconds. {@code DriverManager.setLoginTimeout} would do it too, but it is JVM-wide and
-     * would change every other plugin's connections. A URL that sets its own timeout is left alone,
-     * and SQLite opens a file, so it gets none.
+     * The timeouts go in as connection properties, which MySQL and MariaDB both read in
+     * milliseconds. {@code DriverManager.setLoginTimeout} would cover the first too, but it is
+     * JVM-wide and would change every other plugin's connections. A URL that sets its own timeout is
+     * left alone, and SQLite opens a file, so it gets none.
      */
     private Connection connect() throws SQLException {
         final Properties info = new Properties();
@@ -339,11 +356,17 @@ public final class SqlRegionStore implements RegionStore {
             info.setProperty("user", user);
             info.setProperty("password", password);
         }
-        if (connectTimeoutMillis > 0 && (url.startsWith("jdbc:mysql:") || url.startsWith("jdbc:mariadb:"))
-            && !url.contains("connectTimeout")) {
-            info.setProperty("connectTimeout", Long.toString(connectTimeoutMillis));
+        if (url.startsWith("jdbc:mysql:") || url.startsWith("jdbc:mariadb:")) {
+            timeout(info, "connectTimeout", connectTimeoutMillis);
+            timeout(info, "socketTimeout", readTimeoutMillis);
         }
         return DriverManager.getConnection(url, info);
+    }
+
+    private void timeout(final Properties info, final String name, final long millis) {
+        if (millis > 0 && !url.contains(name)) {
+            info.setProperty(name, Long.toString(Math.min(millis, Integer.MAX_VALUE)));
+        }
     }
 
     /**

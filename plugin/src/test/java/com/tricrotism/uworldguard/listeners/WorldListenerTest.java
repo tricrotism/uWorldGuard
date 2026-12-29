@@ -357,7 +357,7 @@ class WorldListenerTest {
         assertTrue(has(next, "old"));
         edit(next, "new");
         aSecondPasses();
-        container.saveAllBlocking(5);
+        container.saveAllBlocking(5, 20);
 
         assertEquals(Set.of("old", "new"), store.stored.get("arena"));
         assertFalse(holds(arena), "both worlds of that name are held");

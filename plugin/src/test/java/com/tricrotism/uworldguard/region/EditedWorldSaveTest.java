@@ -98,7 +98,7 @@ class EditedWorldSaveTest {
         container.load(untouched);
         until(() -> container.get(untouched) != null);
         edit();
-        container.saveAllBlocking(1);
+        container.saveAllBlocking(1, 30);
 
         assertEquals(List.of("if changed", "write"), calls.stream().sorted().toList());
     }

@@ -41,7 +41,7 @@ class SqlRegionStoreTest {
     }
 
     private SqlRegionStore open() throws SQLException {
-        return new SqlRegionStore(db.url, "", "", 10);
+        return new SqlRegionStore(db.url, "", "", 10, 120);
     }
 
     private static RegionManager regions(final int count) {
@@ -251,5 +251,38 @@ class SqlRegionStoreTest {
         open().close();
         assertEquals(1, db.count("CREATE"));
         assertEquals(1, db.count("ALTER"));
+    }
+
+    private Properties connectWith(final String url, final int connectSeconds, final int readSeconds) throws SQLException {
+        new SqlRegionStore(url, "", "", connectSeconds, readSeconds).close();
+        return db.connects.getLast();
+    }
+
+    @Test
+    void timeoutsReachTheDriverInMilliseconds() throws Exception {
+        final Properties both = connectWith(db.url, 10, 120);
+        assertEquals("10000", both.getProperty("connectTimeout"));
+        assertEquals("120000", both.getProperty("socketTimeout"));
+
+        assertNull(connectWith(db.url + "?socketTimeout=5000", 10, 120).getProperty("socketTimeout"));
+        assertNull(connectWith(db.url, 10, 0).getProperty("socketTimeout"));
+        assertEquals("2147483647", connectWith(db.url, 10, 99_999_999).getProperty("socketTimeout"));
+
+        try (FakeDatabase sqlite = new FakeDatabase("jdbc:sqlite:")) {
+            new SqlRegionStore(sqlite.url, "", "", 10, 120).close();
+            assertTrue(sqlite.connects.getLast().isEmpty());
+        }
+    }
+
+    @Test
+    void theFallbackIsForAnUnknownStatementOnly() throws Exception {
+        db.fail("INSERT", Fault.LOST);
+        assertThrows(SQLException.class, () -> store.save("world", regions(1)));
+        assertEquals(0, db.count("UPDATE"));
+
+        db.fail("INSERT", Fault.UNSUPPORTED);
+        store.save("world", regions(1));
+        assertEquals(1, db.count("UPDATE"));
+        assertEquals(2, loaded(open()).size());
     }
 }
