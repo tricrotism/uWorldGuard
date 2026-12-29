@@ -34,6 +34,7 @@ import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -101,7 +102,7 @@ class TabCollisionTest {
         PacketSink.install(plugin);
         collision = new CollisionService(plugin);
         packetsOnly(true);
-        collision.followTab();
+        collision.start();
     }
 
     private void disableOurs() {
@@ -742,6 +743,186 @@ class TabCollisionTest {
         tab.condition("a", false);
         ticks(PASS);
         assertFalse(server.getScoreboardManager().getMainScoreboard().getTeam("uwg_nocollision").hasEntry("a"));
+    }
+
+    private Set<String> serverTeam(final String name) {
+        final Team team = server.getScoreboardManager().getMainScoreboard().getTeam(name);
+        if (team == null) {
+            return Set.of();
+        }
+        assertEquals(Team.OptionStatus.NEVER, team.getOption(Team.Option.COLLISION_RULE));
+        return team.getEntries();
+    }
+
+    /**
+     * The server asks its own scoreboard whether a player pushes mobs, minecarts and boats.
+     */
+    @Test
+    void onPaperTheServerKnowsWhoTabHolds() {
+        packetsOnly(false);
+        enableTab(true);
+        join("a");
+        ticks(2);
+        cross("a", true);
+        ticks(2);
+        assertEquals(Set.of("a"), serverTeam("uwg_nopush"));
+        reloadTab(true);
+        ticks(PASS);
+        assertEquals(Set.of("a"), serverTeam("uwg_nopush"));
+        disableTab();
+        ticks(PASS);
+        assertEquals(Set.of(), serverTeam("uwg_nopush"));
+        assertEquals(Set.of("a"), serverTeam("uwg_nocollision"));
+        enableTab(true);
+        ticks(PASS);
+        assertEquals(Set.of("a"), serverTeam("uwg_nopush"));
+        cross("a", false);
+        ticks(2);
+        assertEquals(Set.of(), serverTeam("uwg_nopush"));
+        cross("a", true);
+        ticks(2);
+        disableOurs();
+        assertNull(server.getScoreboardManager().getMainScoreboard().getTeam("uwg_nopush"));
+        enableOurs();
+    }
+
+    @Test
+    void aPlayerInAnotherPluginsMainTeamStaysThere() {
+        packetsOnly(false);
+        enableTab(true);
+        join("a");
+        ticks(2);
+        final Team red = server.getScoreboardManager().getMainScoreboard().registerNewTeam("red");
+        red.addEntry("a");
+        cross("a", true);
+        ticks(PASS);
+        assertTrue(red.hasEntry("a"));
+        assertEquals(Set.of(), serverTeam("uwg_nopush"));
+    }
+
+    @Test
+    void membersACrashLeftInTheHiddenTeamAreDropped() {
+        packetsOnly(false);
+        server.getScoreboardManager().getMainScoreboard().registerNewTeam("uwg_nopush").addEntry("ghost");
+        enableTab(true);
+        join("a");
+        ticks(2);
+        cross("a", true);
+        ticks(2);
+        assertEquals(Set.of("a"), serverTeam("uwg_nopush"));
+    }
+
+    /**
+     * A player who was inside at the crash joins before anybody enters a region.
+     */
+    private void crashLeftoversGoBeforeAnyoneEnters(final boolean withTab) {
+        packetsOnly(false);
+        for (final String name : List.of("uwg_nopush", "uwg_nocollision")) {
+            final Team saved = server.getScoreboardManager().getMainScoreboard().registerNewTeam(name);
+            saved.setOption(Team.Option.COLLISION_RULE, Team.OptionStatus.NEVER);
+            saved.addEntry(name.equals("uwg_nopush") ? "a" : "b");
+        }
+        if (withTab) {
+            enableTab(true);
+        }
+        join("a");
+        join("b");
+        ticks(1);
+        assertNull(server.getScoreboardManager().getMainScoreboard().getTeam("uwg_nopush"));
+        assertEquals(Set.of(), serverTeam("uwg_nocollision"));
+        cross("a", true);
+        ticks(2);
+        assertEquals(Set.of("a"), serverTeam(withTab ? "uwg_nopush" : "uwg_nocollision"));
+        assertEquals(Set.of(), serverTeam(withTab ? "uwg_nocollision" : "uwg_nopush"));
+    }
+
+    @Test
+    void crashLeftoversGoBeforeAnyoneEntersWithTab() {
+        crashLeftoversGoBeforeAnyoneEnters(true);
+    }
+
+    @Test
+    void crashLeftoversGoBeforeAnyoneEntersWithoutTab() {
+        crashLeftoversGoBeforeAnyoneEnters(false);
+    }
+
+    @Test
+    void aCleanStartMakesNoTeam() {
+        packetsOnly(false);
+        join("a");
+        ticks(PASS);
+        assertEquals(Set.of(), server.getScoreboardManager().getMainScoreboard().getTeams());
+    }
+
+    @Test
+    void nothingAboutTheHiddenTeamReachesAClient() {
+        packetsOnly(false);
+        enableTab(true);
+        join("a");
+        join("b");
+        ticks(2);
+        cross("a", true);
+        ticks(2);
+        final FakeClients.Client client = client(online.get("b"));
+        final int before = client.packets;
+        final FakeClients.Connection connection = clients.connections.get(online.get("b").getUniqueId());
+        final ScoreBoardTeamInfo info = info(tab.players.get("a"));
+        connection.server("uwg_nopush", TeamMode.CREATE, info, List.of("a"));
+        connection.server("uwg_nopush", TeamMode.REMOVE_ENTITIES, null, List.of("a"));
+        connection.server("uwg_nopush", TeamMode.REMOVE, null, List.of());
+        drain();
+        assertEquals(before, client.packets);
+        connection.server("other", TeamMode.CREATE, info, List.of());
+        drain();
+        assertEquals(before + 1, client.packets);
+    }
+
+    /**
+     * After any order of events the server holds exactly the players inside, each in one team.
+     */
+    @Test
+    void randomSequencesKeepTheServerRight() {
+        for (int seed = 0; seed < 300; seed++) {
+            end();
+            begin();
+            packetsOnly(false);
+            final Random random = new Random(seed);
+            for (int i = 0; i < 5; i++) {
+                join("p" + i);
+            }
+            for (int step = 0; step < 60; step++) {
+                final String name = "p" + random.nextInt(5);
+                final int choice = random.nextInt(100);
+                if (!online.containsKey(name)) {
+                    join(name);
+                } else if (choice < 45) {
+                    cross(name, random.nextBoolean());
+                } else if (choice < 65) {
+                    ticks(1 + random.nextInt(3));
+                } else if (choice < 70) {
+                    quit(name);
+                } else if (choice < 73) {
+                    disableOurs();
+                    assertEquals(Set.of(), serverTeam("uwg_nopush"), "seed " + seed);
+                    enableOurs();
+                    packetsOnly(false);
+                    List.copyOf(inside).forEach(player -> cross(player, true));
+                } else if (tab == null) {
+                    enableTab(random.nextInt(4) > 0);
+                } else if (choice < 80) {
+                    reloadTab(random.nextInt(4) > 0);
+                } else if (choice < 83) {
+                    disableTab();
+                } else {
+                    tab.condition(name, random.nextBoolean());
+                }
+            }
+            ticks(SETTLE);
+            final Set<String> held = new HashSet<>(serverTeam("uwg_nopush"));
+            assertTrue(Collections.disjoint(held, serverTeam("uwg_nocollision")), "seed " + seed);
+            held.addAll(serverTeam("uwg_nocollision"));
+            assertEquals(inside, held, "seed " + seed);
+        }
     }
 
     @Test

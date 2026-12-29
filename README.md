@@ -755,9 +755,12 @@ and puts those players back, re-sending the packet team with them.
 **With the TAB plugin**, uWorldGuard sends no team for a player whose nametag TAB draws. It asks TAB to turn collision off
 in the team TAB already gave them, and hands the decision back when they leave, so a collision rule set in TAB's config
 applies again. Where TAB draws no nametag (its `scoreboard-teams` are off, or its `disable-condition` applies to the
-player) uWorldGuard's own team is used, and a change between the two is picked up within 2 seconds.
+player) uWorldGuard's own team is used, and a change between the two is picked up within 2 seconds. On Paper the server
+also keeps these players in a team named `uwg_nopush`, which no client is told about, so they do not push animals,
+minecarts and boats either. A player who is already in another plugin's team on the main scoreboard is left there.
 
-**On Folia and Canvas**, the server refuses teams on the main scoreboard, so there is no server-side team at all.
+**On Folia and Canvas**, the server refuses teams on the main scoreboard, so there is no server-side team at all. The
+server still lets players inside push animals, minecarts and boats there, with or without TAB.
 `disable-collision` then works only through PacketEvents: every client is sent the team, and players who join while
 someone is collision-free get it within 2 seconds. Another tab plugin that blocks other plugins' team packets stops it,
 so use that plugin's own collision setting instead.
