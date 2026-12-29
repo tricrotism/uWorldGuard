@@ -2,6 +2,7 @@ package com.tricrotism.uworldguard.text;
 
 import com.tricrotism.uworldguard.config.ConfigFile;
 import com.tricrotism.uworldguard.config.ConfigUpdater;
+import com.tricrotism.uworldguard.config.SettingReader;
 import com.tricrotism.uworldguard.flags.Flag;
 import com.tricrotism.uworldguard.flags.Flags;
 import com.tricrotism.uworldguard.region.ApplicableRegionSet;
@@ -100,7 +101,10 @@ public final class MessageService {
             }
             cfg = packaged;
         }
-        this.cooldownMillis = Math.max(0L, cfg.getLong("cooldown-seconds", 3L)) * 1000L;
+        final SettingReader read = new SettingReader("messages.yml", cfg);
+        read.expectSections("messages");
+        this.cooldownMillis = Math.max(0L, read.number("cooldown-seconds", 3)) * 1000L;
+        read.publish("messages");
         final ConfigurationSection section = cfg.getConfigurationSection("messages");
         boolean overrides = false;
         final Set<String> present = section == null ? Set.of() : section.getKeys(false);

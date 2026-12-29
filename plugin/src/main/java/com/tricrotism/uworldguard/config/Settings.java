@@ -65,45 +65,52 @@ public final class Settings {
     public void load(final FileConfiguration config) {
         storageType = config.getString("storage.type", storageType);
         storageProblem = storageProblem(config.get("storage.type", null), config.get("storage.sql.enabled", null));
-        autoSaveMinutes = config.getInt("storage.auto-save-minutes", autoSaveMinutes);
-        unloadSaveWaitSeconds = Math.max(0, config.getInt("storage.unload-save-wait-seconds", unloadSaveWaitSeconds));
+        final SettingReader read = new SettingReader("config.yml", config);
+        read.expectSections("storage", "storage.sql", "selection", "interaction", "blacklist", "blacklist.logging", "movement",
+            "updates", "logging", "regions", "compatibility", "worlds");
+        autoSaveMinutes = read.number("storage.auto-save-minutes", autoSaveMinutes);
+        unloadSaveWaitSeconds = Math.max(0, read.number("storage.unload-save-wait-seconds", unloadSaveWaitSeconds));
         shutdownSaveLimitSeconds = Math.max(0,
-            config.getInt("storage.shutdown-save-limit-seconds", shutdownSaveLimitSeconds));
+            read.number("storage.shutdown-save-limit-seconds", shutdownSaveLimitSeconds));
 
         final String mode = config.getString("movement.mode", movementMode.name());
         try {
             movementMode = MovementMode.valueOf(mode.trim().toUpperCase(Locale.ROOT));
         } catch (final IllegalArgumentException e) {
             movementMode = MovementMode.EVENT;
+            read.unclear("movement.mode", "EVENT is used");
         }
-        movementTaskTicks = Math.max(1, config.getInt("movement.task-interval-ticks", movementTaskTicks));
+        movementTaskTicks = Math.max(1, read.number("movement.task-interval-ticks", movementTaskTicks));
 
         final String wand = config.getString("selection.wand-item", wandItem.name());
         final Material parsed = Material.matchMaterial(wand);
         if (parsed != null) {
             wandItem = parsed;
+        } else {
+            read.unclear("selection.wand-item", wandItem.name() + " is used");
         }
 
-        updateCheck = config.getBoolean("updates.check", updateCheck);
+        updateCheck = read.yes("updates.check", updateCheck, updateCheck);
 
-        verboseLogging = config.getBoolean("logging.verbose", verboseLogging);
+        verboseLogging = read.yes("logging.verbose", verboseLogging, verboseLogging);
         VerboseLogging.set(verboseLogging);
 
-        membershipGrantsTrust = config.getBoolean("regions.membership-grants-trust", membershipGrantsTrust);
+        membershipGrantsTrust = read.yes("regions.membership-grants-trust", membershipGrantsTrust, false);
         Membership.set(membershipGrantsTrust);
-        safezoneIsolation = config.getBoolean("regions.safezone-isolation", safezoneIsolation);
-        stopGhostClimb = config.getBoolean("regions.stop-ghost-climb", stopGhostClimb);
-        infiniteEffects = config.getBoolean("regions.infinite-effects", infiniteEffects);
-        bypassJoinLocation = config.getBoolean("regions.bypass-join-location", bypassJoinLocation);
+        safezoneIsolation = read.yes("regions.safezone-isolation", safezoneIsolation, true);
+        stopGhostClimb = read.yes("regions.stop-ghost-climb", stopGhostClimb, true);
+        infiniteEffects = read.yes("regions.infinite-effects", infiniteEffects, false);
+        bypassJoinLocation = read.yes("regions.bypass-join-location", bypassJoinLocation, false);
 
         sqlEnabled = config.getBoolean("storage.sql.enabled", sqlEnabled);
         sqlUrl = config.getString("storage.sql.url", sqlUrl);
         sqlUser = config.getString("storage.sql.user", sqlUser);
         sqlPassword = config.getString("storage.sql.password", sqlPassword);
         sqlConnectTimeoutSeconds = Math.max(0,
-            config.getInt("storage.sql.connect-timeout-seconds", sqlConnectTimeoutSeconds));
+            read.number("storage.sql.connect-timeout-seconds", sqlConnectTimeoutSeconds));
         sqlReadTimeoutSeconds = Math.max(0,
-            config.getInt("storage.sql.read-timeout-seconds", sqlReadTimeoutSeconds));
+            read.number("storage.sql.read-timeout-seconds", sqlReadTimeoutSeconds));
+        read.publish("settings");
     }
 
     public boolean verboseLogging() {

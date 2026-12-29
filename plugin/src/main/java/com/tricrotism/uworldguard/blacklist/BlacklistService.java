@@ -3,6 +3,7 @@ package com.tricrotism.uworldguard.blacklist;
 import com.tricrotism.uworldguard.blacklist.Blacklist.Action;
 import com.tricrotism.uworldguard.blacklist.Blacklist.Entry;
 import com.tricrotism.uworldguard.blacklist.Blacklist.Rule;
+import com.tricrotism.uworldguard.config.SettingReader;
 import com.tricrotism.uworldguard.text.MessageService;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
@@ -75,8 +76,9 @@ public final class BlacklistService {
     }
 
     public void load(final FileConfiguration config, final Logger logger) {
-        final boolean whitelist = config.getBoolean("blacklist.use-as-whitelist", false);
-        final List<Entry> shared = Blacklist.parse(config.getMapList("blacklist.entries"), "blacklist.entries", logger);
+        final SettingReader read = new SettingReader("config.yml", config);
+        final boolean whitelist = read.yes("blacklist.use-as-whitelist", false, true);
+        final List<Entry> shared = Blacklist.parse(read.entries("blacklist.entries"), "blacklist.entries", logger);
 
         final Map<String, Blacklist> map = new HashMap<>();
         boolean anyNotify = notifies(shared);
@@ -87,12 +89,12 @@ public final class BlacklistService {
                 if (section == null) {
                     continue;
                 }
-                final List<Entry> own = Blacklist.parse(section.getMapList("entries"),
-                    "worlds." + world + ".blacklist.entries", logger);
+                final String path = "worlds." + world + ".blacklist";
+                final List<Entry> own = Blacklist.parse(read.entries(path + ".entries"), path + ".entries", logger);
                 anyNotify |= notifies(own);
                 final List<Entry> entries = new ArrayList<>(shared);
                 entries.addAll(own);
-                final Blacklist list = Blacklist.of(section.getBoolean("use-as-whitelist", whitelist), entries);
+                final Blacklist list = Blacklist.of(read.yes(path + ".use-as-whitelist", whitelist, true), entries);
                 if (list != null) {
                     map.put(world, list);
                 }
@@ -101,8 +103,8 @@ public final class BlacklistService {
         this.global = Blacklist.of(whitelist, shared);
         this.byWorld = Map.copyOf(map);
         this.notifies = anyNotify;
-        log.configure(config.getBoolean("blacklist.logging.console", true),
-            config.getBoolean("blacklist.logging.file", true));
+        log.configure(read.yes("blacklist.logging.console", true, true), read.yes("blacklist.logging.file", true, true));
+        read.publish("blacklist");
         lastReported.clear();
     }
 

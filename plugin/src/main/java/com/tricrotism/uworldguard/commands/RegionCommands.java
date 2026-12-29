@@ -17,6 +17,7 @@ import com.tricrotism.uworldguard.event.RegionMembershipChangeEvent;
 import com.tricrotism.uworldguard.flags.*;
 import com.tricrotism.uworldguard.flags.Flag;
 import com.tricrotism.uworldguard.gui.*;
+import com.tricrotism.uworldguard.listeners.SettingNotice;
 import com.tricrotism.uworldguard.region.*;
 import com.tricrotism.uworldguard.selection.Selection;
 import com.tricrotism.uworldguard.selection.SelectionService;
@@ -1356,6 +1357,7 @@ public final class RegionCommands {
             error(sender, "Reloaded messages, but config.yml cannot be read: <problem>. The settings in force stay as"
                 + " they are. Repair the file and run this again.", Placeholder.unparsed("problem", problem));
         }
+        SettingNotice.tell(sender, container);
         retryLocked(sender);
     }
 
