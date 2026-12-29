@@ -20,6 +20,7 @@ import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.util.List;
 import java.util.logging.Logger;
+import java.util.regex.Pattern;
 
 /**
  * Stores each world's regions in {@code <dataFolder>/regions/<world>.yml}, and never outside that folder.
@@ -36,6 +37,7 @@ public final class YamlRegionStore implements RegionStore {
     private static final String FIRST_LINE =
         "# uWorldGuard regions. Keep the last line of this file, it shows that nothing is missing.";
     private static final String LAST_LINE = "# end of regions";
+    private static final Pattern CHANGED_LAST_LINE = Pattern.compile("#\\s*end of regions\\b.*\\s*", Pattern.CASE_INSENSITIVE);
     private static final String NO_REGIONS = "regions: {}\n";
     private static final String OUTSIDE_NAME = ".yaml";
     private static final List<String> OWN_FILES = List.of("config.yml", "messages.yml", "pending-restores.yml");
@@ -57,12 +59,12 @@ public final class YamlRegionStore implements RegionStore {
         refuseDeadLink(fileOf(worldName));
         final String text;
         try {
-            final String read = Files.readString(fileToRead(worldName));
-            text = read.startsWith("\ufeff") ? read.substring(1) : read;
+            text = withoutOddities(Files.readString(fileToRead(worldName)));
         } catch (final NoSuchFileException _) {
             return;
         } catch (final CharacterCodingException e) {
-            throw new IOException("the file is not readable as text, so it is damaged", e);
+            throw new IOException("the file is not readable as text. It is damaged, or an editor has saved it in another"
+                + " encoding. In that case open it there and save it as UTF-8", e);
         } catch (final IOException e) {
             throw new IOException("the file could not be read: " + e, e);
         }
@@ -74,18 +76,30 @@ public final class YamlRegionStore implements RegionStore {
         final int start = text.indexOf('\n', first) + 1;
         final int end = start == 0 ? -1 : lastLine(text, start);
         if (end < 0) {
-            throw new IOException("the file has lost its end, as its last line should be '" + LAST_LINE + "'");
+            throw new IOException("the file has lost its end, as its last line should be '" + LAST_LINE + "'. If you are"
+                + " sure that no region is missing, add that line at the end");
         }
         final String between = text.substring(start, end);
         final String document = holdsNoRegions(between) ? NO_REGIONS : between;
+        final int linesBefore = (int) text.substring(0, start).chars().filter(c -> c == '\n').count();
         final boolean above = !holdsOnlyComments(text.substring(0, first));
         final boolean below = !holdsOnlyComments(text.substring(end));
         if (above || below) {
-            loadWithWhatIsOutside(text, document, manager, above ? below ? "above its first line or below its last line"
-                : "above its first line" : "below its last line ('" + LAST_LINE + "')");
+            loadWithWhatIsOutside(text, document, linesBefore, manager, above
+                ? below ? "above its first line or below its last line" : "above its first line"
+                : "below its last line ('" + LAST_LINE + "')");
         } else {
-            serializer.fromYaml(document, manager);
+            serializer.fromYaml(document, linesBefore, manager);
         }
+    }
+
+    /**
+     * What some editors put into a file without changing what it says: a byte order mark, and line breaks
+     * as old Macs wrote them.
+     */
+    private static String withoutOddities(final String read) {
+        final String text = read.startsWith("\ufeff") ? read.substring(1) : read;
+        return text.indexOf('\n') < 0 ? text.replace('\r', '\n') : text;
     }
 
     /**
@@ -110,7 +124,21 @@ public final class YamlRegionStore implements RegionStore {
                 return at;
             }
         }
-        return -1;
+        return changedLastLine(text, from);
+    }
+
+    /**
+     * The last line as somebody may have typed or added to it. Only at the very start of a line, where
+     * nothing a region holds can stand, so a file that was cut off is never taken for a complete one.
+     */
+    private static int changedLastLine(final String text, final int from) {
+        int found = -1;
+        for (int at = from; at < text.length(); at = nextLine(text, at)) {
+            if (text.charAt(at) == '#' && CHANGED_LAST_LINE.matcher(text.substring(at, nextLine(text, at))).matches()) {
+                found = at;
+            }
+        }
+        return found;
     }
 
     private static int nextLine(final String text, final int from) {
@@ -145,16 +173,17 @@ public final class YamlRegionStore implements RegionStore {
     /**
      * Both lines are comments, so with something outside them the whole file is one document.
      *
-     * @param between the document without what stands outside, to tell in which part a mistake is
-     * @param where   where something stands
+     * @param between     the document without what stands outside, to tell in which part a mistake is
+     * @param linesBefore how many lines of the file come before it
+     * @param where       where something stands
      */
     private void loadWithWhatIsOutside(
-        final String text, final String between, final RegionManager manager, final String where
+        final String text, final String between, final int linesBefore, final RegionManager manager, final String where
     ) throws InvalidConfigurationException {
         try {
             serializer.fromYaml(text, manager);
         } catch (final InvalidConfigurationException e) {
-            serializer.fromYaml(between, new RegionManager());
+            serializer.fromYaml(between, linesBefore, new RegionManager());
             throw new InvalidConfigurationException("what stands " + where + " is wrong: " + e.getMessage(), e);
         }
     }
