@@ -8,11 +8,11 @@ package com.sk89q.worldguard.protection;
 import com.sk89q.worldguard.domains.Association;
 import com.sk89q.worldguard.protection.association.RegionAssociable;
 import com.sk89q.worldguard.protection.flags.Flag;
-import com.sk89q.worldguard.protection.flags.Flags;
 import com.sk89q.worldguard.protection.flags.MapFlag;
 import com.sk89q.worldguard.protection.flags.StateFlag;
 import com.sk89q.worldguard.protection.regions.GlobalProtectedRegion;
 import com.sk89q.worldguard.protection.regions.ProtectedRegion;
+import com.tricrotism.uworldguard.wgcompat.BuildAnswer;
 import com.tricrotism.uworldguard.wgcompat.FlagQueryAlgorithms;
 
 import java.util.Collection;
@@ -42,27 +42,15 @@ public class FlagValueCalculator {
     }
 
     /**
-     * Whether {@code subject} is a member of the regions that decide building here. Passthrough
-     * regions are ignored.
+     * Whether {@code subject} is a member of the regions that decide building here: those of the
+     * highest priority that are not passthrough, or the global region where there are none and it has
+     * members or denies {@code passthrough}.
      *
-     * @return {@link Result#NO_REGIONS} when every region is passthrough, {@link Result#SUCCESS} for
-     * a member or owner, {@link Result#FAIL} otherwise
+     * @return {@link Result#NO_REGIONS} when no region decides, {@link Result#SUCCESS} for a member or
+     * owner of all that do, {@link Result#FAIL} otherwise
      */
     public Result getMembership(final RegionAssociable subject) {
-        boolean anyProtecting = false;
-        for (int i = 0, n = regions.size(); i < n; i++) {
-            if (regions.get(i).uwgInheritedFlag(Flags.PASSTHROUGH) != StateFlag.State.ALLOW) {
-                anyProtecting = true;
-                break;
-            }
-        }
-        if (!anyProtecting) {
-            return Result.NO_REGIONS;
-        }
-        final Association association = FlagQueryAlgorithms.association(subject, regions);
-        return association == Association.OWNER || association == Association.MEMBER
-            ? Result.SUCCESS
-            : Result.FAIL;
+        return BuildAnswer.membership(regions, globalRegion, subject);
     }
 
     public StateFlag.State queryState(final RegionAssociable subject, final StateFlag... flags) {
@@ -70,7 +58,7 @@ public class FlagValueCalculator {
         StateFlag.State result = null;
         for (int i = 0; i < flags.length; i++) {
             final StateFlag.State state =
-                FlagQueryAlgorithms.queryState(regions, globalRegion, association, flags[i]);
+                FlagQueryAlgorithms.queryState(regions, globalRegion, subject, association, flags[i]);
             if (state == StateFlag.State.DENY) {
                 return StateFlag.State.DENY;
             }
@@ -82,7 +70,7 @@ public class FlagValueCalculator {
     }
 
     public StateFlag.State queryState(final RegionAssociable subject, final StateFlag flag) {
-        return FlagQueryAlgorithms.queryState(regions, globalRegion,
+        return FlagQueryAlgorithms.queryState(regions, globalRegion, subject,
             FlagQueryAlgorithms.association(subject, regions), flag);
     }
 
@@ -147,7 +135,7 @@ public class FlagValueCalculator {
     }
 
     public <V> Collection<V> queryAllValues(final RegionAssociable subject, final Flag<V> flag) {
-        return FlagQueryAlgorithms.queryAllValues(regions, globalRegion,
+        return FlagQueryAlgorithms.queryAllValues(regions, globalRegion, subject,
             FlagQueryAlgorithms.association(subject, regions), flag);
     }
 

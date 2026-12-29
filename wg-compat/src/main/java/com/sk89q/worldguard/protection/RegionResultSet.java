@@ -125,8 +125,7 @@ public class RegionResultSet extends AbstractRegionSet {
      * {@code RegionQuery.testBuild}.
      */
     public boolean uwgCanBuild(final RegionAssociable subject) {
-        return FlagQueryAlgorithms.canBuild(regions, globalRegion,
-            FlagQueryAlgorithms.association(subject, regions));
+        return FlagQueryAlgorithms.canBuild(regions, globalRegion, subject);
     }
 
     @Override

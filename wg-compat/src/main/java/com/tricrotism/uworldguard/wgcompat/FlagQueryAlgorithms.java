@@ -21,7 +21,8 @@ import java.util.List;
  * by UUID. A consumer that passes its own {@code RegionAssociable} — one that is not a
  * {@link UuidSubject} — has to be asked what it associates as, so resolution is redone here: highest
  * priority wins, {@code DENY} beats {@code ALLOW} within a priority, group-qualified values that do
- * not cover the subject are skipped, then the global region, then the flag default.
+ * not cover the subject are skipped, then the global region, then the flag default. The {@code build}
+ * flag has its own rule, in {@link BuildAnswer}.
  *
  * <p>Every {@code regions} list passed in must already be sorted by priority descending; the
  * early-out depends on it.
@@ -31,12 +32,19 @@ public final class FlagQueryAlgorithms {
     private FlagQueryAlgorithms() {
     }
 
+    /**
+     * @param association what {@link #association} said about {@code subject} here
+     */
     public static StateFlag.State queryState(
         final List<ProtectedRegion> regions,
         final ProtectedRegion global,
+        final RegionAssociable subject,
         final Association association,
         final StateFlag flag
     ) {
+        if (flag == Flags.BUILD) {
+            return BuildAnswer.state(regions, global, subject, null);
+        }
         boolean found = false;
         int bestPriority = 0;
         StateFlag.State result = null;
@@ -101,15 +109,22 @@ public final class FlagQueryAlgorithms {
      * Values from the highest priority that set one, skipping parents of regions already walked,
      * then the global region, then the flag default.
      *
+     * @param association what {@link #association} said about {@code subject} here
      * @return the values found, or a list of the default when none is set
      */
+    @SuppressWarnings("unchecked")
     public static <V> Collection<V> queryAllValues(
         final List<ProtectedRegion> regions,
         final ProtectedRegion global,
+        final RegionAssociable subject,
         final Association association,
         final Flag<V> flag
     ) {
         final List<V> values = new ArrayList<>(4);
+        if (flag == Flags.BUILD) {
+            BuildAnswer.state(regions, global, subject, (List<StateFlag.State>) values);
+            return values;
+        }
         List<com.tricrotism.uworldguard.region.ProtectedRegion> ignoredParents = null;
         boolean found = false;
         int minimum = 0;
@@ -152,54 +167,18 @@ public final class FlagQueryAlgorithms {
     }
 
     /**
-     * WorldGuard's build check: {@code passthrough} regions are transparent, an explicit
-     * {@code build} value on the highest-priority stack wins, otherwise membership of that stack
-     * decides, otherwise the presence of any region means protected.
+     * Whether {@code subject} may build across {@code regions}, as {@link BuildAnswer} decides it.
      */
     public static boolean canBuild(
-        final List<ProtectedRegion> regions,
-        final ProtectedRegion global,
-        final Association association
+        final List<ProtectedRegion> regions, final ProtectedRegion global, final RegionAssociable subject
     ) {
-        ProtectedRegion top = null;
-        for (int i = 0, n = regions.size(); i < n; i++) {
-            final ProtectedRegion region = regions.get(i);
-            if (region.uwgInheritedFlag(Flags.PASSTHROUGH) != StateFlag.State.ALLOW) {
-                top = region;
-                break;
-            }
-        }
-        if (top == null) {
-            return global == null || global.getFlag(Flags.BUILD) != StateFlag.State.DENY;
-        }
-
-        final int topPriority = top.getPriority();
-        StateFlag.State explicit = null;
-        for (int i = 0, n = regions.size(); i < n; i++) {
-            final ProtectedRegion region = regions.get(i);
-            if (region.uwgInheritedFlag(Flags.PASSTHROUGH) == StateFlag.State.ALLOW) {
-                continue;
-            }
-            if (region.getPriority() != topPriority) {
-                break;
-            }
-            if (!appliesTo(region, Flags.BUILD, association)) {
-                continue;
-            }
-            final StateFlag.State value = region.uwgInheritedFlag(Flags.BUILD);
-            if (value != null) {
-                explicit = explicit == StateFlag.State.DENY ? StateFlag.State.DENY : value;
-            }
-        }
-        if (explicit != null) {
-            return explicit == StateFlag.State.ALLOW;
-        }
-        return association == Association.OWNER || association == Association.MEMBER;
+        return BuildAnswer.state(regions, global, subject, null) == StateFlag.State.ALLOW;
     }
 
     /**
-     * What {@code subject} associates as across {@code regions}. Resolved once per query, as
-     * WorldGuard does, rather than per region.
+     * What {@code subject} associates as across {@code regions}. Resolved once per query rather than
+     * per region. {@link BuildAnswer} asks per region, since a member of one region here may be a
+     * stranger in the one that decides.
      */
     public static Association association(final RegionAssociable subject, final List<ProtectedRegion> regions) {
         if (subject == null) {
