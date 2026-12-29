@@ -258,7 +258,7 @@ public final class TabNametags implements Listener {
             resumeTeamHandling = nametags.getMethod("resumeTeamHandling", target);
             unregister = events.getMethod("unregister", handlerType);
             final Class<?> load = Class.forName(PACKAGE + "event.plugin.TabLoadEvent", true, loader);
-            handler =Proxy.newProxyInstance(loader, new Class<?>[] {handlerType}, (self, method, args) -> {
+            handler = Proxy.newProxyInstance(loader, new Class<?>[] {handlerType}, (self, method, args) -> {
                 switch (method.getName()) {
                     case "handle" -> (load.isInstance(args[0]) ? reloaded : playerLoaded).run();
                     case "equals" -> {
@@ -291,7 +291,7 @@ public final class TabNametags implements Listener {
                 if (bus != null) {
                     unregister.invoke(bus, handler);
                 }
-            } catch (final ReflectiveOperationException | RuntimeException | LinkageError ignored) {
+            } catch (final ReflectiveOperationException | RuntimeException | LinkageError _) {
             }
         }
 
@@ -312,7 +312,7 @@ public final class TabNametags implements Listener {
                     final Field data = target.getClass().getField("teamData");
                     isDisabled = data.getType().getMethod("isDisabled");
                     teamData = data;
-                } catch (final NoSuchFieldException | NoSuchMethodException ignored) {
+                } catch (final NoSuchFieldException | NoSuchMethodException _) {
                 }
             }
             if (teamData != null && isDisabled != null) {
