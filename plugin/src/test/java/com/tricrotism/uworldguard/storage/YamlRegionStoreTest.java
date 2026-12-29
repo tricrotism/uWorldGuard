@@ -234,8 +234,7 @@ class YamlRegionStoreTest {
         final String whole = Files.readString(file);
         final Set<String> all = Set.of("claim-0", "claim-1", "claim-2");
 
-        for (final String line : List.of("#end of regions", "# End of regions", "#  END OF REGIONS  ", "# end of regions, edited by Ann",
-            "# end of regions.")) {
+        for (final String line : List.of("#end of regions", "# End of regions", "#  END OF REGIONS  ", "# end  of regions")) {
             assertEquals(all, ids(store, file, whole.replace("# end of regions", line)), line);
         }
         assertEquals(all, ids(store, file, whole.replace("\n", "\r")), "line breaks of an old Mac");
@@ -262,8 +261,34 @@ class YamlRegionStoreTest {
             assertFalse(loads(store, file, whole.substring(0, cut)), "cut at " + cut);
         }
         final String open = whole.substring(0, whole.lastIndexOf("# end of regions"));
-        for (final String line : List.of("", "# end of regionsandmore", "  # end of regions, c", "end of regions", "# the end of regions", "# end")) {
+        for (final String line : List.of("", "# end of regionsandmore", "  # end of regions", "# end of regions, c", "end of regions", "# the end of regions", "# end")) {
             assertFalse(loads(store, file, open + line + "\n"), line);
+        }
+    }
+
+    /**
+     * An admin's own comment between two regions that reads like the last line. Only a cut right behind the
+     * very words of the last line cannot be told from a complete file.
+     */
+    @Test
+    void aCommentLikeTheLastLineDoesNotCompleteACutOffFile(@TempDir final Path folder) throws Exception {
+        final YamlRegionStore store = new YamlRegionStore(folder.toFile());
+        store.save("world", threeClaims());
+        final Path file = folder.resolve("regions").resolve("world.yml");
+        final String whole = Files.readString(file);
+        final int second = whole.indexOf("\n  claim-", whole.indexOf("\n  claim-") + 1) + 1;
+
+        for (final String comment : List.of("# end of regions for the shops\n", "# End of regions, more below\n", "#end of regions 1 of 2\n")) {
+            final String commented = whole.substring(0, second) + comment + whole.substring(second);
+            assertEquals(Set.of("claim-0", "claim-1", "claim-2"), ids(store, file, commented), comment);
+            for (int cut = commented.indexOf('\n') + 1; cut < commented.length() - 1; cut++) {
+                final String left = commented.substring(0, cut);
+                assertEquals(left.stripTrailing().endsWith("\n# end of regions"), loads(store, file, left), comment + "cut at " + cut);
+            }
+        }
+        final String retyped = whole.substring(0, second) + "# End of regions\n" + whole.substring(second);
+        for (int cut = second + "# End of regions\n".length() + "  c".length(); cut < retyped.length() - 1; cut++) {
+            assertFalse(loads(store, file, retyped.substring(0, cut)), "cut at " + cut);
         }
     }
 

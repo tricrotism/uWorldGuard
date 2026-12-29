@@ -37,7 +37,7 @@ public final class YamlRegionStore implements RegionStore {
     private static final String FIRST_LINE =
         "# uWorldGuard regions. Keep the last line of this file, it shows that nothing is missing.";
     private static final String LAST_LINE = "# end of regions";
-    private static final Pattern CHANGED_LAST_LINE = Pattern.compile("#\\s*end of regions\\b.*\\s*", Pattern.CASE_INSENSITIVE);
+    private static final Pattern CHANGED_LAST_LINE = Pattern.compile("#\\s*end\\s+of\\s+regions\\s*\\n", Pattern.CASE_INSENSITIVE);
     private static final String NO_REGIONS = "regions: {}\n";
     private static final String OUTSIDE_NAME = ".yaml";
     private static final List<String> OWN_FILES = List.of("config.yml", "messages.yml", "pending-restores.yml");
@@ -128,8 +128,10 @@ public final class YamlRegionStore implements RegionStore {
     }
 
     /**
-     * The last line as somebody may have typed or added to it. Only at the very start of a line, where
-     * nothing a region holds can stand, so a file that was cut off is never taken for a complete one.
+     * The last line as somebody may have typed it again, with other capitals or spaces. Only at the very
+     * start of a line, where nothing a region holds can stand, and only with nothing but comments below it.
+     * With other words behind it, or cut off before its line break, it may be an admin's own comment between
+     * two regions, and a file cut off there would be taken for a complete one.
      */
     private static int changedLastLine(final String text, final int from) {
         int found = -1;
@@ -138,7 +140,7 @@ public final class YamlRegionStore implements RegionStore {
                 found = at;
             }
         }
-        return found;
+        return found >= 0 && holdsOnlyComments(text.substring(found)) ? found : -1;
     }
 
     private static int nextLine(final String text, final int from) {
