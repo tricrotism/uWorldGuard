@@ -10,7 +10,9 @@ import com.sk89q.worldedit.event.Cancellable;
 import com.sk89q.worldedit.event.extent.EditSessionEvent;
 import com.sk89q.worldedit.extension.platform.Actor;
 import com.sk89q.worldedit.extent.AbstractDelegateExtent;
+import com.sk89q.worldedit.extent.Extent;
 import com.sk89q.worldedit.math.BlockVector3;
+import com.sk89q.worldedit.regions.Region;
 import com.sk89q.worldedit.util.Location;
 import com.sk89q.worldedit.util.eventbus.Subscribe;
 import com.sk89q.worldedit.world.biome.BiomeType;
@@ -25,6 +27,7 @@ import org.bukkit.entity.Player;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
 
+import java.util.List;
 import java.util.UUID;
 import java.util.function.Consumer;
 
@@ -132,7 +135,8 @@ public final class WorldEditFlagGuard {
     /**
      * Refuses a whole edit. FastAsyncWorldEdit throws away an extent it does not know, so there the event
      * itself is cancelled, at every stage, as each one is asked for on its own. WorldEdit's event cannot be
-     * cancelled, and its edits only lose their changes, so that copying and counting still work.
+     * cancelled, and its edits only lose their changes, removing entities included, so that copying and
+     * counting still work.
      *
      * @param tell run once, when the edit is refused
      */
@@ -171,7 +175,59 @@ public final class WorldEditFlagGuard {
                 refused();
                 return null;
             }
+
+            @Override
+            public List<? extends Entity> getEntities() {
+                return readOnly(super.getEntities());
+            }
+
+            @Override
+            public List<? extends Entity> getEntities(final Region region) {
+                return readOnly(super.getEntities(region));
+            }
+
+            /**
+             * An edit removes the entities it is given one by one, without asking the extent again.
+             */
+            private List<? extends Entity> readOnly(final List<? extends Entity> entities) {
+                return entities.stream().map(entity -> new ReadOnlyEntity(entity, this::refused)).toList();
+            }
         });
+    }
+
+    private record ReadOnlyEntity(Entity entity, Runnable refused) implements Entity {
+
+        @Override
+        public @Nullable BaseEntity getState() {
+            return entity.getState();
+        }
+
+        @Override
+        public boolean remove() {
+            refused.run();
+            return false;
+        }
+
+        @Override
+        public Location getLocation() {
+            return entity.getLocation();
+        }
+
+        @Override
+        public boolean setLocation(final Location location) {
+            refused.run();
+            return false;
+        }
+
+        @Override
+        public Extent getExtent() {
+            return entity.getExtent();
+        }
+
+        @Override
+        public <T> @Nullable T getFacet(final Class<? extends T> type) {
+            return entity.getFacet(type);
+        }
     }
 
     private static boolean allowed(

@@ -49,6 +49,7 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 import java.util.logging.Level;
 
 @NullMarked
@@ -59,6 +60,7 @@ public class UWorldGuard extends com.sk89q.worldguard.bukkit.WorldGuardPlugin {
     private @Nullable MovementListener movement;
     private @Nullable CollisionService collision;
     private @Nullable WorldEditFlagGuard worldEditGuard;
+    private @Nullable ListedChunks listedChunks;
     private @Nullable RegionStore store;
     private @Nullable MetricsBase metrics;
     private boolean packetsInstalled;
@@ -286,13 +288,19 @@ public class UWorldGuard extends com.sk89q.worldguard.bukkit.WorldGuardPlugin {
                 activateWorldGuardCompat(regions);
             }
         });
-        attempt(() -> {
-            if (getServer().getPluginManager().getPlugin("WorldEdit") != null) {
-                final WorldEditFlagGuard guard = new WorldEditFlagGuard(regions, lockdown::tell);
-                guard.register();
-                this.worldEditGuard = guard;
-            }
-        });
+        attempt(() -> guardWorldEdit(regions, lockdown::tell));
+    }
+
+    private void guardWorldEdit(final RegionContainerImpl regions, final Consumer<Player> tellLocked) {
+        if (getServer().getPluginManager().getPlugin("WorldEdit") == null) {
+            return;
+        }
+        final WorldEditFlagGuard guard = new WorldEditFlagGuard(regions, tellLocked);
+        guard.register();
+        this.worldEditGuard = guard;
+        final ListedChunks chunks = new ListedChunks(this, regions, tellLocked);
+        chunks.register();
+        this.listedChunks = chunks;
     }
 
     /**
@@ -471,12 +479,7 @@ public class UWorldGuard extends com.sk89q.worldguard.bukkit.WorldGuardPlugin {
         movement.replayOnlineRestores();
         chunkUnload.start();
 
-        if (getServer().getPluginManager().getPlugin("WorldEdit") != null) {
-            final WorldEditFlagGuard guard = new WorldEditFlagGuard(regionContainer,
-                player -> messages.send(player, MessageService.WORLD_LOCKED));
-            guard.register();
-            this.worldEditGuard = guard;
-        }
+        guardWorldEdit(regionContainer, player -> messages.send(player, MessageService.WORLD_LOCKED));
 
         scheduleAutoSave(settings);
         startOptional("messages it has shown stay in memory until a restart.", this::expireMessages);
@@ -740,6 +743,11 @@ public class UWorldGuard extends com.sk89q.worldguard.bukkit.WorldGuardPlugin {
         this.worldEditGuard = null;
         if (guard != null) {
             attempt(guard::unregister);
+        }
+        final ListedChunks listed = this.listedChunks;
+        this.listedChunks = null;
+        if (listed != null) {
+            attempt(listed::stop);
         }
         final CollisionService collisions = this.collision;
         this.collision = null;

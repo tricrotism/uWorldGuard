@@ -93,6 +93,7 @@ class EnableFailureTest {
         Map.entry("MovementListener.replayOnlineRestores", Outcome.LOCKED),
         Map.entry("ChunkUnloadService.start", Outcome.LOCKED),
         Map.entry("WorldListener.start", Outcome.LOCKED),
+        Map.entry("UWorldGuard.guardWorldEdit", Outcome.LOCKED),
         Map.entry("UWorldGuard.scheduleAutoSave", Outcome.LOCKED),
         Map.entry("RegionContainerImpl.watchLoad", Outcome.WORLD_LOCKED),
         Map.entry("RegionContainerImpl.announce", Outcome.CARRIED_ON),
