@@ -191,7 +191,7 @@ public final class MovementListener implements Listener {
     private boolean teleportDenied(final PlayerTeleportEvent event) {
         final Location from = event.getFrom();
         final Location to = event.getTo();
-        if (sameBlock(from, to) || PutBack.running(event.getPlayer()) || EventGate.disabled(event)) {
+        if (sameBlock(from, to) || PutBack.covers(event) || EventGate.disabled(event)) {
             return false;
         }
         final ApplicableRegionSet toSet = query.getApplicableRegions(to);
@@ -244,8 +244,10 @@ public final class MovementListener implements Listener {
         }
     }
 
-    private void settleAfter(final Event event, final Player player, final Location from, final Location to) {
-        if (!EventGate.disabled(event)) {
+    private void settleAfter(
+        final PlayerTeleportEvent event, final Player player, final Location from, final Location to
+    ) {
+        if (!EventGate.disabled(event) && !PutBack.covers(event)) {
             settleAfter(player, from, to);
         }
     }
@@ -257,7 +259,7 @@ public final class MovementListener implements Listener {
      * travel can fire both a portal and a teleport event, and the first one's origin is the true one.
      */
     private void settleAfter(final Player player, final Location from, final Location to) {
-        if (sameBlock(from, to) || PutBack.running(player)) {
+        if (sameBlock(from, to)) {
             return;
         }
         if (from.getWorld() == to.getWorld()) {
@@ -710,7 +712,7 @@ public final class MovementListener implements Listener {
             }
         }
         for (final Player refused : outside) {
-            PutBack.to(refused, refuge(refused, from, fromSet));
+            PutBack.to(plugin, refused, refuge(refused, from, fromSet));
         }
     }
 

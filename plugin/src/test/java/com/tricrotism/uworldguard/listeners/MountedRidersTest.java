@@ -158,6 +158,11 @@ class MountedRidersTest {
      */
     private static final class Rider extends PlayerMock {
 
+        /**
+         * The next teleport waits for a chunk that never comes.
+         */
+        private boolean stuck;
+
         private Rider(final ServerMock server, final String name) {
             super(server, name, UUID.nameUUIDFromBytes(name.getBytes(StandardCharsets.UTF_8)));
         }
@@ -166,6 +171,10 @@ class MountedRidersTest {
         public CompletableFuture<Boolean> teleportAsync(
             final Location target, final PlayerTeleportEvent.TeleportCause cause, final TeleportFlag... flags
         ) {
+            if (stuck) {
+                stuck = false;
+                return new CompletableFuture<>();
+            }
             final boolean goes = new PlayerTeleportEvent(this, getLocation(), target, cause).callEvent();
             if (goes) {
                 setLocation(target);
@@ -459,6 +468,65 @@ class MountedRidersTest {
         assertEquals(List.of(), crossings, "they never entered, so they do not leave");
         assertNotNull(guest.nextComponentMessage(), "told once that they may not enter");
         assertNull(guest.nextComponentMessage(), "and no farewell");
+    }
+
+    private boolean mayTeleport(final Location to, final PlayerTeleportEvent.TeleportCause cause) {
+        return new PlayerTeleportEvent(guest, guest.getLocation(), to, cause).callEvent();
+    }
+
+    /**
+     * The guest is refused at the border and the way back stays open.
+     */
+    private void refuseTheGuestForever() {
+        keep.setFlag(Flags.ENTRY, State.DENY);
+        mount(guest);
+        guest.stuck = true;
+        wander(9.5);
+        wander(10.5);
+        assertNull(guest.getVehicle());
+        guest.setLocation(at(9));
+        server.getScheduler().performTicks(100);
+    }
+
+    @Test
+    void anyOtherTeleportIsJudgedWhileTheWayBackIsOpen() {
+        refuseTheGuestForever();
+
+        assertFalse(mayTeleport(at(20.5), PlayerTeleportEvent.TeleportCause.PLUGIN));
+        assertFalse(mayTeleport(at(20.5), PlayerTeleportEvent.TeleportCause.ENDER_PEARL));
+        assertFalse(mayTeleport(at(20.5), PlayerTeleportEvent.TeleportCause.COMMAND));
+        assertFalse(mayTeleport(at(20.5), PlayerTeleportEvent.TeleportCause.DISMOUNT),
+            "getting off something else later is not part of it");
+        assertTrue(mayTeleport(at(2.5), PlayerTeleportEvent.TeleportCause.PLUGIN));
+    }
+
+    @Test
+    void aLaterTripIsAnnouncedWhileTheWayBackIsOpen() {
+        refuseTheGuestForever();
+        final ProtectedCuboidRegion shop = region("shop", 100, 120);
+        shop.setFlag(Flags.GREETING, "Welcome");
+        while (guest.nextComponentMessage() != null) {
+            continue;
+        }
+
+        assertTrue(mayTeleport(at(110.5), PlayerTeleportEvent.TeleportCause.PLUGIN));
+        guest.setLocation(at(110.5));
+        server.getScheduler().performTicks(2);
+
+        assertNotNull(guest.nextComponentMessage());
+    }
+
+    @Test
+    void theWayBackIsForgottenOnceItIsDone() {
+        keep.setFlag(Flags.ENTRY, State.DENY);
+        mount(guest);
+        wander(9.5);
+        wander(10.5);
+        server.getScheduler().performTicks(2);
+        region("late", 9, 9).setFlag(Flags.ENTRY, State.DENY);
+        guest.setLocation(at(2.5));
+
+        assertFalse(mayTeleport(at(9.5), PlayerTeleportEvent.TeleportCause.PLUGIN));
     }
 
     @Test
