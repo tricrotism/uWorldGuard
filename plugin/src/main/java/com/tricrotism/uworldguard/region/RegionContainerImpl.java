@@ -1246,7 +1246,7 @@ public final class RegionContainerImpl implements RegionContainer {
                         store.save(name, manager);
                     }
                 });
-            } catch (final Exception e) {
+            } catch (final Exception | Error e) {
                 onFailure.run();
                 plugin.getLogger().log(Level.WARNING, "Failed to save regions for world " + name, e);
             }
