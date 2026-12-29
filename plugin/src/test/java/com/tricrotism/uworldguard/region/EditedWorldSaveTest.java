@@ -1,6 +1,7 @@
 package com.tricrotism.uworldguard.region;
 
 import com.tricrotism.uworldguard.storage.RegionStore;
+import com.tricrotism.uworldguard.util.BlockVector3;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -31,7 +32,9 @@ class EditedWorldSaveTest {
         world = server.addSimpleWorld("world");
         container = new RegionContainerImpl(MockBukkit.createMockPlugin("uWorldGuard"), new RegionStore() {
             @Override
-            public void load(final String worldName, final RegionManager manager) {}
+            public void load(final String worldName, final RegionManager manager) {
+                manager.addRegion(new ProtectedCuboidRegion("stored", BlockVector3.at(0, 0, 0), BlockVector3.at(9, 9, 9)));
+            }
 
             @Override
             public void save(final String worldName, final RegionManager manager) {

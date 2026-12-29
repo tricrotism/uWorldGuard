@@ -228,7 +228,23 @@ public final class RegionContainerImpl implements RegionContainer {
     }
 
     /**
-     * The managers nothing was stored for when they loaded and that were never marked as edited since.
+     * SQLite takes one writer at a time and refuses the ones that wait too long, and a MySQL server only
+     * takes so many connections.
+     */
+    private static final int AUTOSAVES_AT_ONCE = 4;
+    private static final long SLOW_AUTOSAVE_SECONDS = 30;
+    /**
+     * Edited worlds waiting for the autosave. Guards {@link #autosavesRunning} and the places as well.
+     */
+    private final LinkedHashSet<Loaded> autosaves = new LinkedHashSet<>();
+    private int autosavesRunning;
+    /**
+     * The names of the worlds being saved by the autosave, those of saves that hang included.
+     */
+    private final Set<String> autosaving = ConcurrentHashMap.newKeySet();
+
+    /**
+     * The managers that held nothing when they loaded and that were never marked as edited since.
      * Weak, so none has to be taken out when its world goes.
      */
     private final Set<RegionManager> neverEdited = Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
@@ -1020,15 +1036,113 @@ public final class RegionContainerImpl implements RegionContainer {
     }
 
     /**
-     * Persist every dirty world off-thread. Locked worlds are left out.
+     * Persist every dirty world off-thread, {@link #AUTOSAVES_AT_ONCE} at a time. Locked worlds are left
+     * out. A world that is still waiting from the last call is not queued again, and one that is still
+     * being saved is left to the next call.
      */
     public void saveAll() {
-        loaded.forEach((_, world) -> {
-            final RegionManager manager = world.manager();
-            if (world.lock() == null && takeEdited(manager)) {
-                saveAsync(world.name(), manager, manager::uwgMarkUnsaved);
+        synchronized (autosaves) {
+            for (final Loaded world : loaded.values()) {
+                if (world.lock() == null && world.manager().uwgIsUnsaved() && !autosaving.contains(world.name())) {
+                    autosaves.add(world);
+                }
             }
-        });
+        }
+        startAutosaves();
+    }
+
+    /**
+     * Fills the free places. A save that takes longer than {@link #SLOW_AUTOSAVE_SECONDS} gives its
+     * place back while it goes on, so a few that hang cannot keep the other worlds from being saved.
+     */
+    private void startAutosaves() {
+        while (true) {
+            final AutosavePlace place;
+            synchronized (autosaves) {
+                if (stopping || autosaves.isEmpty() || autosavesRunning == AUTOSAVES_AT_ONCE) {
+                    return;
+                }
+                autosavesRunning++;
+                place = new AutosavePlace();
+            }
+            try {
+                plugin.getServer().getAsyncScheduler().runNow(plugin, _ -> runAutosaves(place));
+            } catch (final RuntimeException | Error e) {
+                place.giveBack();
+                if (isRefusedByTheStop(e)) {
+                    return;
+                }
+                throw e;
+            }
+        }
+    }
+
+    /**
+     * Saves waiting worlds one after another until none is left or the place is gone.
+     */
+    private void runAutosaves(final AutosavePlace place) {
+        try {
+            while (place.isHeld()) {
+                final Loaded next;
+                synchronized (autosaves) {
+                    if (autosaves.isEmpty() || stopping) {
+                        place.giveBack();
+                        return;
+                    }
+                    next = autosaves.removeFirst();
+                    place.saving = next;
+                }
+                plugin.getServer().getAsyncScheduler().runDelayed(plugin, _ -> {
+                    if (place.giveBackIfStill(next)) {
+                        startAutosaves();
+                    }
+                }, SLOW_AUTOSAVE_SECONDS, TimeUnit.SECONDS);
+                autosave(next);
+            }
+        } catch (final IllegalPluginAccessException e) {
+            if (!isRefusedByTheStop(e)) {
+                throw e;
+            }
+        } finally {
+            place.giveBack();
+        }
+    }
+
+    /**
+     * One of the {@link #AUTOSAVES_AT_ONCE} places, given back once.
+     */
+    private final class AutosavePlace {
+        private boolean held = true;
+        private @Nullable Loaded saving;
+
+        boolean isHeld() {
+            synchronized (autosaves) {
+                return held;
+            }
+        }
+
+        void giveBack() {
+            synchronized (autosaves) {
+                if (held) {
+                    held = false;
+                    saving = null;
+                    autosavesRunning--;
+                }
+            }
+        }
+
+        /**
+         * @return whether {@code world} was still being saved, so the place was given back
+         */
+        boolean giveBackIfStill(final Loaded world) {
+            synchronized (autosaves) {
+                if (saving != world) {
+                    return false;
+                }
+                giveBack();
+                return true;
+            }
+        }
     }
 
     /**
@@ -1215,12 +1329,19 @@ public final class RegionContainerImpl implements RegionContainer {
      * Stores a world whether or not it is marked as edited. An edited one is always written, any other
      * only if the store finds a difference. The mark comes back when the write fails. A locked manager is
      * refused whatever a caller checked, since writing it would replace the stored regions.
+     *
+     * <p>A world that held nothing when it loaded, was never marked and still holds nothing is not
+     * written, or a server with a new world per match would keep an empty file or row for each. Members
+     * can be added without a mark, which is why its content counts as well.
      */
     private void write(final String name, final RegionManager manager) throws Exception {
         if (manager.isLocked()) {
             return;
         }
         if (!takeEdited(manager)) {
+            if (neverEdited.contains(manager) && holdsNothing(manager)) {
+                return;
+            }
             store.saveIfChanged(name, manager);
             return;
         }
@@ -1233,24 +1354,23 @@ public final class RegionContainerImpl implements RegionContainer {
     }
 
     /**
-     * @param onFailure run when the write throws. The autosave consumes the dirty bit before
-     *                  dispatching — it has to, or edits made while the write is in flight would be
-     *                  cleared by it — so a failed write has to put the bit back, otherwise the world
-     *                  looks clean and is never retried until something else edits it.
+     * Saves a world that was edited when it was queued. The mark is only taken now, under the lock, so
+     * edits made while it waited are in this save, and a world that has been unloaded or saved since is
+     * left alone: its unload save has taken the mark, or still will.
      */
-    private void saveAsync(final String name, final RegionManager manager, final Runnable onFailure) {
-        plugin.getServer().getAsyncScheduler().runNow(plugin, task -> {
-            try {
-                withStoreLock(name, () -> {
-                    if (!closed && !manager.isLocked()) {
-                        store.save(name, manager);
-                    }
-                });
-            } catch (final Exception e) {
-                onFailure.run();
-                plugin.getLogger().log(Level.WARNING, "Failed to save regions for world " + name, e);
-            }
-        });
+    private void autosave(final Loaded world) {
+        autosaving.add(world.name());
+        try {
+            withStoreLock(world.name(), () -> {
+                if (!closed && loaded.get(world.world().getUID()) == world && world.manager().uwgIsUnsaved()) {
+                    write(world.name(), world.manager());
+                }
+            });
+        } catch (final Exception | Error e) {
+            plugin.getLogger().log(Level.WARNING, "Failed to save regions for world " + world.name(), e);
+        } finally {
+            autosaving.remove(world.name());
+        }
     }
 
     /**

@@ -494,6 +494,8 @@ storage:
         url: "jdbc:sqlite:plugins/uWorldGuard/regions.db"
 ```
 
+A world gets its file or row with the first region or setting, so worlds nobody has edited leave nothing behind.
+
 Give each server its own database: two servers sharing one overwrite each other's regions, which is not supported.
 
 If the database can't be opened at startup, every world is locked until it can, as described below. The console says what
@@ -522,6 +524,12 @@ or twice that with the MySQL driver on an encrypted connection. Autosaves try ag
 less often, until it is stored. If it is loaded again first, it stays locked until then. When the server stops, the
 final saves get `storage.shutdown-save-limit-seconds` (180) in total. A world that could not be saved by then is named
 in the console and keeps what its last save stored.
+
+For a remote MySQL or MariaDB on a slow link, add `?useCompression=true` to `storage.sql.url`. It sends about an eighth
+of the data: with 30,000 regions at 20 Mbit/s and 50 ms, a save took 1.4 instead of 4.7 seconds and a load 1.1 instead of 4.2.
+
+MySQL 8 keeps a log of every change for replication and restores (the binary log). Each save of a changed world adds
+about twice the size of that world to it, 18 MB for 30,000 regions. A default MariaDB has this log switched off.
 
 Each world is one row, and a default MariaDB takes at most 16 MB in one statement, which is roughly 50,000 regions. A
 larger world is sent as a file upload (`LOAD DATA LOCAL`) and stored as the same row. That needs `local_infile` on the

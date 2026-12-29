@@ -40,7 +40,8 @@ class FinalSaveTest {
         final List<String> order = Collections.synchronizedList(new ArrayList<>());
         final Set<String> waiting = ConcurrentHashMap.newKeySet();
         final Set<String> held = ConcurrentHashMap.newKeySet();
-        volatile Consumer<RegionManager> stored = _ -> {};
+        volatile Consumer<RegionManager> stored = manager -> manager.addRegion(
+            new ProtectedCuboidRegion("stored", BlockVector3.at(0, 0, 0), BlockVector3.at(9, 9, 9)));
 
         @Override
         public void load(final String worldName, final RegionManager manager) {
@@ -281,6 +282,9 @@ class FinalSaveTest {
 
     @Test
     void onlyWorldsSomebodyEditedAreReportedAsLost() throws Exception {
+        store.stored = _ -> {};
+        container = new RegionContainerImpl(plugin, store, 200, 300);
+        container.loadAll();
         for (final String name : List.of("world", "world_nether", "spawn", "hub")) {
             store.failures.put(name, 1000);
         }
@@ -293,8 +297,7 @@ class FinalSaveTest {
         container.saveAllBlocking(0, 30);
 
         assertEquals(3, lost().size(), log.toString());
-        assertFalse(lost().toString().contains("spawn"), "nobody has ever edited it");
-        assertEquals(1, log.stream().filter(line -> line.contains("spawn") && line.contains("nothing is lost")).count(), log.toString());
+        assertFalse(log.toString().contains("spawn"), "nobody has ever edited it, so there is nothing to save");
     }
 
     @Test
@@ -313,6 +316,9 @@ class FinalSaveTest {
 
     @Test
     void aStuckWorldNobodyEditedIsNotReportedAsLost() throws Exception {
+        store.stored = _ -> {};
+        container = new RegionContainerImpl(plugin, store, 200, 300);
+        container.loadAll();
         store.stuck.put("world", new CountDownLatch(1));
         store.stuck.put("hub", new CountDownLatch(1));
         edited("hub");
