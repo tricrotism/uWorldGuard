@@ -132,6 +132,9 @@ public final class RegionCommands {
         Map.entry("reload", "admin"),
         Map.entry("migrate", "admin"),
         Map.entry("blacklist", "admin"),
+        Map.entry("share", "admin"),
+        Map.entry("unshare", "admin"),
+        Map.entry("shared", "admin"),
         Map.entry("compat", "admin"));
 
     /**

@@ -62,12 +62,19 @@ public final class Settings {
     private int sqlConnectTimeoutSeconds = 10;
     private int sqlReadTimeoutSeconds = 120;
 
+    private static final Pattern SHARED_GROUP = Pattern.compile("[A-Za-z0-9_-]{1,64}");
+    private boolean sharedEnabled = false;
+    private String sharedGroup = "";
+    private String sharedUrl = "";
+    private String sharedUser = "";
+    private String sharedPassword = "";
+
     public void load(final FileConfiguration config) {
         storageType = config.getString("storage.type", storageType);
         storageProblem = storageProblem(config.get("storage.type", null), config.get("storage.sql.enabled", null));
         final SettingReader read = new SettingReader("config.yml", config);
         read.expectSections("storage", "storage.sql", "selection", "interaction", "blacklist", "blacklist.logging", "movement",
-            "updates", "logging", "regions", "compatibility", "worlds");
+            "updates", "logging", "regions", "shared-regions", "compatibility", "worlds");
         autoSaveMinutes = read.number("storage.auto-save-minutes", autoSaveMinutes);
         unloadSaveWaitSeconds = Math.max(0, read.number("storage.unload-save-wait-seconds", unloadSaveWaitSeconds));
         shutdownSaveLimitSeconds = Math.max(0,
@@ -110,7 +117,45 @@ public final class Settings {
             read.number("storage.sql.connect-timeout-seconds", sqlConnectTimeoutSeconds));
         sqlReadTimeoutSeconds = Math.max(0,
             read.number("storage.sql.read-timeout-seconds", sqlReadTimeoutSeconds));
+
+        sharedEnabled = read.yes("shared-regions.enabled", sharedEnabled, false);
+        sharedGroup = config.getString("shared-regions.group", sharedGroup).trim();
+        sharedUrl = config.getString("shared-regions.url", sharedUrl).trim();
+        sharedUser = config.getString("shared-regions.user", sharedUser);
+        sharedPassword = config.getString("shared-regions.password", sharedPassword);
         read.publish("settings");
+    }
+
+    public boolean sharedEnabled() {
+        return sharedEnabled;
+    }
+
+    public String sharedGroup() {
+        return sharedGroup;
+    }
+
+    public String sharedUrl() {
+        return sharedUrl;
+    }
+
+    public String sharedUser() {
+        return sharedUser;
+    }
+
+    public String sharedPassword() {
+        return sharedPassword;
+    }
+
+    /**
+     * What keeps the {@code shared-regions} section from working, as the middle of a sentence, or
+     * {@code null}. Never repeats a value.
+     */
+    public @Nullable String sharedProblem() {
+        if (!SHARED_GROUP.matcher(sharedGroup).matches()) {
+            return "group has to be a name of letters, digits, - and _";
+        }
+        return sharedUrl.startsWith("jdbc:mysql:") || sharedUrl.startsWith("jdbc:mariadb:") ? null
+            : "url has to be a MySQL or MariaDB address that starts with jdbc:mysql: or jdbc:mariadb:";
     }
 
     public boolean verboseLogging() {

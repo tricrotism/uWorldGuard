@@ -750,6 +750,19 @@ public final class RegionContainerImpl implements RegionContainer {
     }
 
     /**
+     * The worlds whose regions are loaded, by name. Safe on any thread.
+     */
+    public Map<String, RegionManager> openWorlds() {
+        final Map<String, RegionManager> open = new HashMap<>();
+        for (final Loaded entry : loaded.values()) {
+            if (entry.lock() == null) {
+                open.put(entry.name(), entry.manager());
+            }
+        }
+        return open;
+    }
+
+    /**
      * Whether the regions of a world of that name are loaded.
      */
     public boolean isOpen(final String world) {

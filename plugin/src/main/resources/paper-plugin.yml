@@ -115,3 +115,6 @@ permissions:
     uworldguard.region.setparent:
         description: Set and clear a region's parent.
         default: op
+    uworldguard.region.share:
+        description: Share regions with other servers (/uwg share, unshare and shared).
+        default: op

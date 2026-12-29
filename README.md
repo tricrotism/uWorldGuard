@@ -162,6 +162,10 @@ like.
 | `/wg blacklist set <scope> <number> <option> [value]`        | Set or clear one option of an entry (`on-place`, `message`, …)              |
 | `/wg blacklist remove <scope> <number>`                      | Remove an entry                                                             |
 | `/wg blacklist whitelist <scope> <true\|false>`              | Turn whitelist mode on or off                                               |
+| `/wg share <id>`                                             | Share a region with your other servers (see [Sharing regions](#sharing-regions-between-servers)) |
+| `/wg unshare <id>`                                           | Stop sharing it. Every server keeps it as its own                           |
+| `/wg shared`                                                 | List the shared regions, and whether their database answers                 |
+| `/wg shared take <id>`                                       | Replace this server's own region with the shared one of the same name       |
 
 Older spellings still work and always will. They are only left out of the help to keep the list short:
 `define-cylinder`, `define-sphere`, `define-polygon` and their `redefine-` twins,
@@ -187,6 +191,7 @@ Flags such as `-w <world>` go after the other arguments: `/wg flag spawn pvp den
 | `uworldguard.region.priority`  | `priority`                                        |
 | `uworldguard.region.setparent` | `parent`                                          |
 | `uworldguard.region.members`   | Owner and member commands                         |
+| `uworldguard.region.share`     | `share`, `unshare`, `shared`                      |
 | `uworldguard.menu`             | `menu`                                            |
 | `uworldguard.settings`         | `settings`                                        |
 | `uworldguard.reload`           | `reload`                                          |
@@ -506,7 +511,8 @@ storage:
 
 A world gets its file or row with the first region or setting, so worlds nobody has edited leave nothing behind.
 
-Give each server its own database: two servers sharing one overwrite each other's regions, which is not supported.
+Give each server its own database: two servers sharing one overwrite each other's regions, which is not supported. To
+have some regions on several servers, see [Sharing regions](#sharing-regions-between-servers).
 
 If the database can't be opened at startup, every world is locked until it can, as described below. The console says what
 is wrong, and nothing falls back to YAML files. Once the database runs, the worlds unlock without a restart. A change to
@@ -724,6 +730,32 @@ WorldGuard's does: a listed item is refused for every rule that doesn't say `all
 
 Edit it in game with `/wg blacklist`, which applies changes at once and saves `config.yml`, or edit the file and run
 `/wg reload`.
+
+### Sharing regions between servers
+
+Servers with the same map can share single regions, such as spawn on survival 1 to 4. It is off by default. Everything
+else stays on its own server.
+
+1. Make a MySQL or MariaDB database, and fill in `shared-regions` in `config.yml` on every server: the same `url`, a
+   login, and the same `group`. Set `enabled: true` and restart. The login needs `SELECT`, `INSERT`, `UPDATE`, `DELETE`
+   and `CREATE`.
+2. Run `/wg share spawn` on one server. The others have it within about 2 seconds.
+
+- **Same place, same world name.** A region lands in the world of the same name at the same coordinates. A server
+  without that world leaves it out.
+- **Everybody edits.** Flags, members, priority, shape and parent can be changed on any server, with the usual
+  permissions. When two servers change the same region at the same moment, the last change counts.
+- **`/wg remove` removes it everywhere.** `/wg unshare` leaves a copy on every server.
+- **Parents.** The parent of a shared region has to be shared too, and first.
+- **A server that has a region with that name already** keeps its own. The console and `/wg shared` say so, and
+  `/wg shared take <id>` replaces it with the shared one.
+- **Database down.** Shared regions still protect, also after a restart, but nobody can edit them until it is back. If
+  another plugin edits one meanwhile and another server does too, the other server's version counts.
+- A flag of a plugin only some servers have is kept by the others, but only works where that plugin is.
+- Turning `enabled` off on one server leaves it with its own copies. When it is turned on again, it takes over what the
+  others have.
+
+The regions are also in each server's normal storage. Which of them are shared is in `shared-regions.yml`.
 
 ### Messages
 

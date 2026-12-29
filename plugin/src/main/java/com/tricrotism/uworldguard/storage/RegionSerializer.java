@@ -58,10 +58,45 @@ public final class RegionSerializer {
     }
 
     /**
+     * A document with only this region in it. The same region gives the same text until it is edited.
+     */
+    public String toYaml(final ProtectedRegion region) {
+        final List<ProtectedRegion> single = List.of(region);
+        final String text = streamed(single);
+        return text != null ? text : toYamlTree(single);
+    }
+
+    /**
+     * Reads what {@link #toYaml(ProtectedRegion)} wrote.
+     *
+     * @param id     the region's id, in any case
+     * @param parent the parent the document names, or {@code null}
+     * @return the region, in no world and without a parent
+     * @throws InvalidConfigurationException also when the document does not hold that region
+     */
+    public ProtectedRegion readSingle(final String text, final String id, final @Nullable String parent)
+        throws InvalidConfigurationException {
+        final RegionManager alone = new RegionManager();
+        if (parent != null) {
+            final BlockVector3 anywhere = BlockVector3.at(0, 0, 0);
+            alone.addRegion(new ProtectedCuboidRegion(parent, anywhere, anywhere));
+        }
+        fromYaml(text, alone);
+        final ProtectedRegion region = alone.removeRegion(id);
+        if (region == null) {
+            throw new InvalidConfigurationException("it holds no region '" + id + "'");
+        }
+        return region;
+    }
+
+    /**
      * The document as {@link #toYaml} streams it, or {@code null} when a value needs a YAML library.
      */
     @Nullable String streamed(final RegionManager manager) {
-        final Collection<ProtectedRegion> regions = manager.getRegions();
+        return streamed(manager.getRegions());
+    }
+
+    private @Nullable String streamed(final Collection<ProtectedRegion> regions) {
         final StringBuilder out = new StringBuilder(64 + regions.size() * 320);
         out.append("regions:");
         int written = 0;
@@ -370,10 +405,14 @@ public final class RegionSerializer {
      * to, and what the streamed writer is checked against.
      */
     String toYamlTree(final RegionManager manager) {
+        return toYamlTree(manager.getRegions());
+    }
+
+    private String toYamlTree(final Collection<ProtectedRegion> regions) {
         final YamlConfiguration yaml = new YamlConfiguration();
         yaml.options().pathSeparator(SEPARATOR);
         final ConfigurationSection root = yaml.createSection("regions");
-        for (final ProtectedRegion region : manager.getRegions()) {
+        for (final ProtectedRegion region : regions) {
             writeRegion(root.createSection(region.getId()), region);
         }
         return yaml.saveToString();
