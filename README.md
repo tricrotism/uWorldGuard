@@ -482,7 +482,17 @@ its list. An entry with several words matches whole words, so `warp pvp` matches
 
 `config.yml` ships with comments explaining every option. `/wg reload` applies all of it, `safezone-isolation` and
 `stop-ghost-climb` included, except `storage`, `selection.wand-item`, `updates.check` and `compatibility`, which need a
-restart. The main settings:
+restart.
+
+A value counts as what it says, in quotes or not: `"false"`, `off` and `no` mean false, `"20"` means 20, and a single
+name may stand where a list belongs. Up to 1.2.3 such a value was ignored and the default applied. The console names
+those that count now at every start, until you write them without the quotes or as a list. A value nobody can make sense
+of is named in the console, and in chat to staff with `uworldguard.reload`, together with what is used instead. Where
+the choice affects protection, that is the stricter one. The same goes for region files, where a height or size that
+can't be read locks the world like any other damage. `storage.sql.enabled` still has to be `true` or `false` without
+quotes.
+
+The main settings:
 
 **Storage.** YAML by default, one file per world, with no setup. Switch to SQL if you'd rather:
 

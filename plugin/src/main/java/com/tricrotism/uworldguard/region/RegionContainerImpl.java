@@ -554,10 +554,27 @@ public final class RegionContainerImpl implements RegionContainer {
         }
         FlagLifecycle.resolvePending(manager);
         warnAboutUnenforcedGroups(lock.name, manager);
+        for (final String note : manager.uwgLoadNotes()) {
+            plugin.getLogger().warning("Unclear in world '" + lock.name + "': " + note + ". The next save writes it that way.");
+        }
         Bukkit.getPluginManager().callEvent(new RegionsLoadedEvent(world, manager));
         if (wasAnnounced) {
             lockWatcher.run();
         }
+    }
+
+    /**
+     * The values that were unclear when the regions of the worlds here were loaded, and what is used
+     * instead.
+     */
+    public List<String> regionNotes() {
+        final List<String> notes = new ArrayList<>();
+        for (final Loaded entry : loaded.values()) {
+            for (final String note : entry.manager().uwgLoadNotes()) {
+                notes.add("world '" + entry.name() + "': " + note);
+            }
+        }
+        return notes;
     }
 
     /**

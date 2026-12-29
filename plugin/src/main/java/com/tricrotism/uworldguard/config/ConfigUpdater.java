@@ -66,7 +66,7 @@ public final class ConfigUpdater {
                 }
                 continue;
             }
-            if (live.contains(key)) {
+            if (live.contains(key) || standsBelowAValue(live, key)) {
                 continue;
             }
             live.set(key, packaged.get(key));
@@ -86,6 +86,20 @@ public final class ConfigUpdater {
             return List.of();
         }
         return added;
+    }
+
+    /**
+     * Whether the file has a plain value where a section belongs. Setting a key below it would replace
+     * what the admin wrote, and nobody would learn of the mistake.
+     */
+    private static boolean standsBelowAValue(final YamlConfiguration live, final String key) {
+        for (int dot = key.indexOf('.'); dot >= 0; dot = key.indexOf('.', dot + 1)) {
+            final String parent = key.substring(0, dot);
+            if (live.contains(parent) && !live.isConfigurationSection(parent)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

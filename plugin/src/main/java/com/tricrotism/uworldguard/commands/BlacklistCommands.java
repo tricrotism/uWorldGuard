@@ -11,6 +11,7 @@ import com.tricrotism.uworldguard.commands.framework.Permission;
 import com.tricrotism.uworldguard.commands.framework.SuggestionContext;
 import com.tricrotism.uworldguard.commands.framework.Suggestions;
 import com.tricrotism.uworldguard.config.ConfigFile;
+import com.tricrotism.uworldguard.config.SettingReader;
 import com.tricrotism.uworldguard.text.Messages;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 import net.kyori.adventure.text.minimessage.tag.resolver.TagResolver;
@@ -77,7 +78,8 @@ public final class BlacklistCommands {
         synchronized (editLock) {
             final FileConfiguration config = plugin.getConfig();
             entries = entries(config, path);
-            whitelist = config.getBoolean(path + ".use-as-whitelist", config.getBoolean("blacklist.use-as-whitelist", false));
+            final SettingReader read = new SettingReader("config.yml", config);
+            whitelist = read.yes(path + ".use-as-whitelist", read.yes("blacklist.use-as-whitelist", false, true), true);
         }
         send(sender, "<gray>Blacklist <aqua><scope></aqua>, <mode>. <count> entr<plural>.",
             Placeholder.unparsed("scope", scope),
@@ -388,7 +390,7 @@ public final class BlacklistCommands {
      */
     private static List<Map<String, Object>> entries(final FileConfiguration config, final String path) {
         final List<Map<String, Object>> entries = new ArrayList<>();
-        for (final Map<?, ?> raw : config.getMapList(path + ".entries")) {
+        for (final Map<?, ?> raw : new SettingReader("config.yml", config).entries(path + ".entries")) {
             final Map<String, Object> entry = new LinkedHashMap<>();
             for (final Map.Entry<?, ?> option : raw.entrySet()) {
                 entry.put(String.valueOf(option.getKey()), option.getValue());

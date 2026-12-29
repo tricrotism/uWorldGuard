@@ -51,6 +51,10 @@ public final class RegionManager {
      */
     private @Nullable String lockedWorld;
     /**
+     * Set before the manager is published.
+     */
+    private List<String> loadNotes = List.of();
+    /**
      * Its own monitor rather than the manager's: {@link #rebuildFlagIndex} holds that one across a
      * walk of every region, and a world's first compat query has no reason to wait behind it.
      */
@@ -684,6 +688,21 @@ public final class RegionManager {
     public void markDirty() {
         dirty.set(true);
         flagsKept();
+    }
+
+    /**
+     * Internal: values that were unclear when the regions were loaded, and what is used instead. Plugins
+     * should not call this.
+     */
+    public void uwgLoadNotes(final List<String> notes) {
+        loadNotes = List.copyOf(notes);
+    }
+
+    /**
+     * Internal: see {@link #uwgLoadNotes(List)}.
+     */
+    public List<String> uwgLoadNotes() {
+        return loadNotes;
     }
 
     /**

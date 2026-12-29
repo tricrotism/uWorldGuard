@@ -10,6 +10,7 @@ import org.jspecify.annotations.Nullable;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.logging.Logger;
 
 /**
@@ -51,26 +52,19 @@ public final class InteractionWhitelist {
      * and skipped, rather than failing the load and taking the rest of the list with them.
      */
     public static void load(final FileConfiguration config, final Logger log) {
-        global = read(config.getStringList("interaction.whitelist"), "interaction.whitelist", log);
+        final SettingReader settings = new SettingReader("config.yml", config);
+        global = read(settings, "interaction.whitelist", log);
 
         final ConfigurationSection worlds = config.getConfigurationSection("worlds");
-        if (worlds == null) {
-            byWorld = Map.of();
-            return;
-        }
         final Map<String, boolean[]> map = new HashMap<>();
-        for (final String world : worlds.getKeys(false)) {
-            final ConfigurationSection worldSection = worlds.getConfigurationSection(world);
-            if (worldSection == null) {
-                continue;
-            }
-            final boolean[] table = read(worldSection.getStringList("interaction.whitelist"),
-                "worlds." + world + ".interaction.whitelist", log);
+        for (final String world : worlds == null ? Set.<String>of() : worlds.getKeys(false)) {
+            final boolean[] table = read(settings, "worlds." + world + ".interaction.whitelist", log);
             if (table != null) {
                 map.put(world, table);
             }
         }
-        byWorld = map.isEmpty() ? Map.of() : Map.copyOf(map);
+        byWorld = Map.copyOf(map);
+        settings.publish("interaction");
     }
 
     /**
@@ -95,9 +89,10 @@ public final class InteractionWhitelist {
      * recognizable — either way there is nothing to check, which the lookup answers with one null test
      */
     private static boolean @Nullable [] read(
-        final List<String> names, final String path, final Logger log
+        final SettingReader settings, final String path, final Logger log
     ) {
-        if (names.isEmpty()) {
+        final List<String> names = settings.names(path, "so it exempts no block");
+        if (names == null || names.isEmpty()) {
             return null;
         }
         final boolean[] table = new boolean[Material.values().length];

@@ -1,10 +1,13 @@
 package com.tricrotism.uworldguard.storage;
 
 import com.tricrotism.uworldguard.config.ConfigFile;
+import com.tricrotism.uworldguard.config.SettingReader;
 import com.tricrotism.uworldguard.domain.DefaultDomain;
 import com.tricrotism.uworldguard.flags.Flag;
 import com.tricrotism.uworldguard.flags.Flags;
 import com.tricrotism.uworldguard.flags.RegionGroup;
+import com.tricrotism.uworldguard.flags.State;
+import com.tricrotism.uworldguard.flags.StateFlag;
 import com.tricrotism.uworldguard.region.*;
 import com.tricrotism.uworldguard.util.BlockVector3;
 import org.bukkit.configuration.ConfigurationSection;
@@ -16,6 +19,7 @@ import org.jspecify.annotations.Nullable;
 import java.util.*;
 import java.util.function.Function;
 import java.util.logging.Logger;
+import java.util.stream.Collectors;
 
 /**
  * Converts a {@link RegionManager} to and from a YAML text document. Shared by every
@@ -33,6 +37,7 @@ public final class RegionSerializer {
      * character here can appear in a YAML key.
      */
     static final char SEPARATOR = (char) 0;
+    private static final int MOST_SHOWN = 40;
 
     /**
      * A parent link that cannot be honored is dropped rather than failing the world's load, so the
@@ -455,10 +460,19 @@ public final class RegionSerializer {
                 throw new InvalidConfigurationException("region '" + id + "' in line " + RegionNames.lineOf(id, text)
                     + " cannot be read: " + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage()), e);
             }
-            region.setPriority(sec.getInt("priority", 0));
-            readDomain(sec.getConfigurationSection("owners"), region.getOwners(), id, "owners");
-            readDomain(sec.getConfigurationSection("members"), region.getMembers(), id, "members");
+            final Object priority = sec.get("priority");
+            final Integer level = priority == null ? Integer.valueOf(0) : SettingReader.wholeNumber(priority);
+            if (level == null) {
+                load.unclear(id, "priority", priority, "0 is used");
+            }
+            region.setPriority(level == null ? 0 : level);
+            readDomain(sec.get("owners"), region.getOwners(), id, "owners", load);
+            readDomain(sec.get("members"), region.getMembers(), id, "members", load);
             final ConfigurationSection flags = sec.getConfigurationSection("flags");
+            if (flags == null && !isEmpty(sec.get("flags"))) {
+                throw new InvalidConfigurationException("region '" + id + "' in line " + RegionNames.lineOf(id, text)
+                    + " has something else than flags under 'flags:', so all of them would be lost");
+            }
             load.add(id, region, sec.getString("parent"),
                 flags == null ? Set.of() : flags.getKeys(false), key -> flags == null ? null : flags.get(key));
         }
@@ -475,16 +489,27 @@ public final class RegionSerializer {
         private final Map<String, String> parents = new HashMap<>();
         private final Map<String, Integer> droppedFlags = new TreeMap<>();
         private final Map<String, Integer> unresolvedFlags = new TreeMap<>();
+        private final List<String> notes = new ArrayList<>();
 
         Load(final RegionManager manager) {
             this.manager = manager;
+        }
+
+        /**
+         * @param instead what is used, as the rest of a sentence
+         */
+        void unclear(final String region, final String what, final @Nullable Object value, final String instead) {
+            final String text = value instanceof ConfigurationSection || value instanceof Collection<?> ? "a list or section"
+                : "'" + value + "'";
+            notes.add(what + " of region '" + region + "' is " + (text.length() <= MOST_SHOWN ? text : "too long to show")
+                + ", " + instead);
         }
 
         void add(
             final String id, final ProtectedRegion region, final @Nullable String parent,
             final Set<String> flags, final Function<String, @Nullable Object> values
         ) {
-            readFlags(flags, values, region, droppedFlags, unresolvedFlags);
+            readFlags(flags, values, region, this);
             if (parent != null) {
                 parents.put(id.toLowerCase(Locale.ROOT), parent);
             }
@@ -526,6 +551,7 @@ public final class RegionSerializer {
                     + " stored value(s) for flags no plugin has registered yet: " + unresolvedFlags
                     + ". They are saved unchanged and take effect when a plugin registers those flags.");
             }
+            manager.uwgLoadNotes(notes);
             manager.clearDirty();
         }
     }
@@ -540,14 +566,14 @@ public final class RegionSerializer {
         final String type = sec.getString("type", "cuboid");
         return switch (type.toLowerCase(Locale.ROOT)) {
             case "cuboid" -> new ProtectedCuboidRegion(id, readVec(sec, "min"), readVec(sec, "max"));
-            case "polygon" -> new ProtectedPolygonRegion(id, readPoints(sec), sec.getInt("min-y"), sec.getInt("max-y"));
+            case "polygon" -> new ProtectedPolygonRegion(id, readPoints(sec), number(sec, "min-y"), number(sec, "max-y"));
             case "cylinder" -> new ProtectedCylinderRegion(id,
-                sec.getInt("center-x"), sec.getInt("center-z"),
-                sec.getInt("radius-x"), sec.getInt("radius-z"),
-                sec.getInt("min-y"), sec.getInt("max-y"));
+                number(sec, "center-x"), number(sec, "center-z"),
+                number(sec, "radius-x"), number(sec, "radius-z"),
+                number(sec, "min-y"), number(sec, "max-y"));
             case "sphere" -> new ProtectedSphereRegion(id,
-                sec.getInt("center-x"), sec.getInt("center-y"), sec.getInt("center-z"),
-                sec.getInt("radius-x"), sec.getInt("radius-y"), sec.getInt("radius-z"));
+                number(sec, "center-x"), number(sec, "center-y"), number(sec, "center-z"),
+                number(sec, "radius-x"), number(sec, "radius-y"), number(sec, "radius-z"));
             case "global" -> new GlobalProtectedRegion();
             case "polyhedron" -> new ProtectedPolyhedronRegion(id, readPoints3(sec));
             case "composite" -> new ProtectedCompositeRegion(id, readShapes(sec, "parts"));
@@ -555,6 +581,25 @@ public final class RegionSerializer {
                 new ProtectedCarvedRegion(id, readRegion("solid", section(sec, "solid")), readShapes(sec, "holes"));
             default -> throw new IllegalArgumentException("unknown region type '" + type + "'");
         };
+    }
+
+    /**
+     * One that cannot be read refuses the region. Taken for 0 it would give the region another shape.
+     */
+    private static int number(final ConfigurationSection sec, final String key) {
+        final Object value = sec.get(key);
+        if (value == null) {
+            return 0;
+        }
+        final Integer number = SettingReader.wholeNumber(value);
+        if (number == null) {
+            throw new IllegalArgumentException("'" + key + "' has to be a whole number");
+        }
+        return number;
+    }
+
+    private static boolean isEmpty(final @Nullable Object value) {
+        return value == null || value instanceof final Collection<?> list && list.isEmpty() || value.toString().isBlank();
     }
 
     private Map<String, ProtectedRegion> readShapes(final ConfigurationSection sec, final String key) {
@@ -680,13 +725,18 @@ public final class RegionSerializer {
     }
 
     /**
-     * @param values  what is stored under each of {@code keys}
-     * @param dropped collects what could not be kept, counted by flag name, for the caller to report
+     * A flag that allows or denies counts as deny when its value cannot be read, and an allow for a group
+     * nobody can make out counts for nobody. Without the flag, the region would protect less than it says.
+     *
+     * @param values what is stored under each of {@code keys}
+     * @param load   collects what could not be kept
      */
     private static void readFlags(
-        final Set<String> keys, final Function<String, @Nullable Object> values, final ProtectedRegion region,
-        final Map<String, Integer> dropped, final Map<String, Integer> unresolved
+        final Set<String> keys, final Function<String, @Nullable Object> values, final ProtectedRegion region, final Load load
     ) {
+        final Map<String, Integer> dropped = load.droppedFlags;
+        final Map<String, Integer> unresolved = load.unresolvedFlags;
+        Map<Flag<?>, Object> unclearGroups = Map.of();
         for (final String key : keys) {
             if (key.endsWith("-group")) {
                 final Flag<?> flag = Flags.get(key.substring(0, key.length() - "-group".length()));
@@ -700,7 +750,10 @@ public final class RegionSerializer {
                 }
                 final RegionGroup group = RegionGroup.parse(String.valueOf(raw));
                 if (group == null) {
-                    dropped.merge(key + " (unreadable group)", 1, Integer::sum);
+                    if (unclearGroups.isEmpty()) {
+                        unclearGroups = new LinkedHashMap<>();
+                    }
+                    unclearGroups.put(flag, raw);
                     continue;
                 }
                 region.setFlagGroup(flag, group);
@@ -715,10 +768,28 @@ public final class RegionSerializer {
                 }
                 continue;
             }
-            if (!applyFlag(region, flag, values.apply(key))) {
+            if (applyFlag(region, flag, values.apply(key))) {
+                continue;
+            }
+            if (flag instanceof final StateFlag state) {
+                region.setFlag(state, State.DENY);
+                load.unclear(region.getId(), "flag " + key, values.apply(key), "deny is used");
+            } else if (flag == Flags.DISABLE_THROW) {
+                region.setFlag(Flags.DISABLE_THROW, true);
+                load.unclear(region.getId(), "flag " + key, values.apply(key), "true is used");
+            } else {
                 dropped.merge(key + " (unreadable value)", 1, Integer::sum);
+                load.unclear(region.getId(), "flag " + key, values.apply(key), "the region does not set this flag");
             }
         }
+        unclearGroups.forEach((flag, raw) -> {
+            final boolean allows = region.getFlag(flag) == State.ALLOW;
+            if (allows) {
+                region.setFlagGroup(flag, RegionGroup.NONE);
+            }
+            load.unclear(region.getId(), "flag " + flag.getName() + "-group", raw,
+                allows ? "the flag allows it to nobody" : "the flag counts for everybody");
+        });
     }
 
     /**
@@ -745,13 +816,10 @@ public final class RegionSerializer {
      * owning their region and the only record that they ever did is gone one save cycle later.
      */
     private void readDomain(
-        final @Nullable ConfigurationSection sec, final DefaultDomain domain,
-        final String regionId, final String role
+        final @Nullable Object stored, final DefaultDomain domain, final String regionId, final String role, final Load load
     ) {
-        if (sec == null) {
-            return;
-        }
-        for (final String raw : sec.getStringList("players")) {
+        final ConfigurationSection sec = stored instanceof final ConfigurationSection section ? section : null;
+        for (final String raw : names(sec == null ? stored : sec.get("players"), regionId, role, load)) {
             try {
                 domain.addPlayer(UUID.fromString(raw));
             } catch (final IllegalArgumentException _) {
@@ -761,9 +829,29 @@ public final class RegionSerializer {
                     + " should still be listed.");
             }
         }
-        for (final String group : sec.getStringList("groups")) {
+        for (final String group : names(sec == null ? null : sec.get("groups"), regionId, role, load)) {
             domain.addGroup(group);
         }
+    }
+
+    /**
+     * A list, or one name without a list around it.
+     */
+    private static List<String> names(
+        final @Nullable Object stored, final String regionId, final String role, final Load load
+    ) {
+        if (isEmpty(stored)) {
+            return List.of();
+        }
+        final List<String> names = new ArrayList<>();
+        for (final Object name : stored instanceof final Collection<?> list ? list : List.of(stored)) {
+            if (name instanceof ConfigurationSection || name instanceof Map<?, ?> || name instanceof Collection<?>) {
+                load.unclear(regionId, role, name, "it is left out");
+            } else if (name != null) {
+                names.add(name.toString());
+            }
+        }
+        return names;
     }
 
     private void writeDomain(final ConfigurationSection sec, final DefaultDomain domain) {
@@ -789,9 +877,22 @@ public final class RegionSerializer {
 
     private List<BlockVector3> readPoints3(final ConfigurationSection sec) {
         final List<BlockVector3> points = new ArrayList<>();
-        for (final String raw : sec.getStringList("points")) {
+        for (final String raw : pointTexts(sec)) {
             final int[] point = readPoint(raw, 3);
             points.add(BlockVector3.at(point[0], point[1], point[2]));
+        }
+        return points;
+    }
+
+    /**
+     * The points as text, one written as a list of its own included. None may be left out, as that gives
+     * the region another shape.
+     */
+    private static List<String> pointTexts(final ConfigurationSection sec) {
+        final List<String> points = new ArrayList<>();
+        for (final Object point : sec.getList("points", List.of())) {
+            points.add(point instanceof final Collection<?> axes
+                ? axes.stream().map(String::valueOf).collect(Collectors.joining(",")) : String.valueOf(point));
         }
         return points;
     }
@@ -812,8 +913,8 @@ public final class RegionSerializer {
 
     private List<BlockVector3> readPoints(final ConfigurationSection sec) {
         final List<BlockVector3> points = new ArrayList<>();
-        final int y = sec.getInt("min-y");
-        for (final String raw : sec.getStringList("points")) {
+        final int y = number(sec, "min-y");
+        for (final String raw : pointTexts(sec)) {
             final int[] point = readPoint(raw, 2);
             points.add(BlockVector3.at(point[0], y, point[1]));
         }

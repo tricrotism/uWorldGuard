@@ -62,30 +62,48 @@ public final class EventGate {
         }
     };
 
+    private static final String UNFILTERED = "so every event is handled in that world";
+
     private static volatile Map<String, WorldFilter> byWorld = Map.of();
 
     private EventGate() {
     }
 
     /**
-     * (Re)load the per-world event filters from {@code config.yml}.
+     * (Re)load the per-world event filters from {@code config.yml}. A world whose filter is unclear has
+     * none, since a wrong guess would leave it unprotected.
      */
     public static void load(final FileConfiguration config, final Logger log) {
+        final SettingReader read = new SettingReader("config.yml", config);
+        byWorld = load(config, read, log);
+        read.publish("events");
+    }
+
+    private static Map<String, WorldFilter> load(final FileConfiguration config, final SettingReader read, final Logger log) {
         final ConfigurationSection worlds = config.getConfigurationSection("worlds");
         if (worlds == null) {
-            byWorld = Map.of();
-            return;
+            return Map.of();
         }
         final Map<String, WorldFilter> map = new HashMap<>();
         for (final String world : worlds.getKeys(false)) {
+            final String path = "worlds." + world;
+            read.expectSections(path, path + ".events", path + ".interaction", path + ".blacklist");
             final ConfigurationSection worldSection = worlds.getConfigurationSection(world);
             final ConfigurationSection events =
                 worldSection == null ? null : worldSection.getConfigurationSection("events");
             if (events == null) {
                 continue;
             }
-            final boolean whitelist = events.getBoolean("whitelist-mode", false);
-            final List<String> disabled = events.getStringList("disabled");
+            final Object mode = events.get("whitelist-mode", null);
+            if (mode != null && SettingReader.yesOrNo(mode) == null) {
+                read.unclear(path + ".events.whitelist-mode", UNFILTERED);
+                continue;
+            }
+            final boolean whitelist = read.yes(path + ".events.whitelist-mode", false, false);
+            final List<String> disabled = read.names(path + ".events.disabled", UNFILTERED);
+            if (disabled == null) {
+                continue;
+            }
             // A blacklist with nothing listed disables nothing; a whitelist with nothing listed
             // disables everything, so only the empty blacklist is a no-op worth skipping.
             if (disabled.isEmpty() && !whitelist) {
@@ -98,7 +116,7 @@ public final class EventGate {
             }
             map.put(world, new WorldFilter(Set.copyOf(disabled), whitelist));
         }
-        byWorld = map.isEmpty() ? Map.of() : Map.copyOf(map);
+        return Map.copyOf(map);
     }
 
     /**

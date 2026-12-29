@@ -134,7 +134,27 @@ public class UWorldGuard extends com.sk89q.worldguard.bukkit.WorldGuardPlugin {
         if (build != null && current != null) {
             build.stopGhostClimb(current.stopGhostClimb());
         }
+        reportUnclearSettings();
         return null;
+    }
+
+    private void reportUnclearSettings() {
+        for (final String unclear : SettingReader.allUnclear()) {
+            getLogger().warning("Unclear in " + unclear + ".");
+        }
+    }
+
+    /**
+     * Said at every start until the admin has written the values as they are meant, since nobody can tell
+     * which start is the first one with this version.
+     */
+    private void reportHeededSettings() {
+        final List<String> heeded = SettingReader.allHeeded();
+        if (!heeded.isEmpty()) {
+            getLogger().warning("config.yml or messages.yml has values in quotes or without the dash of a list. Up to version"
+                + " 1.2.3 they were ignored without a word, now they count as what they say: " + String.join("; ", heeded)
+                + ". If you do not want that, change them. Written without the quotes, or as a list, this line goes away.");
+        }
     }
 
     /**
@@ -494,6 +514,10 @@ public class UWorldGuard extends com.sk89q.worldguard.bukkit.WorldGuardPlugin {
 
         scheduleAutoSave(settings);
         startOptional("messages it has shown stay in memory until a restart.", this::expireMessages);
+        reportHeededSettings();
+        reportUnclearSettings();
+        startOptional("staff are not told in game about unclear settings, only the console is.",
+            () -> SettingNotice.register(this, regionContainer));
 
         if (settings.updateCheck()) {
             startOptional("it does not check for updates.", () -> new UpdateChecker(this).start());

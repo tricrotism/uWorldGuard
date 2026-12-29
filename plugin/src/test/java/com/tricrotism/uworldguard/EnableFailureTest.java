@@ -97,7 +97,8 @@ class EnableFailureTest {
         "BlacklistLog.start", "the blacklist writes nothing into its log files",
         "TabNametags.start", "the region flag disable-collision does NOT work until a restart",
         "CollisionService.start", "the region flag disable-collision does NOT work until a restart",
-        "LoginMountChunks.register", "the server can stop for a moment when a player logs in riding");
+        "LoginMountChunks.register", "the server can stop for a moment when a player logs in riding",
+        "SettingNotice.register", "staff are not told in game about unclear settings");
 
     /**
      * What a failure in each part of the start leads to, by the method that calls the server.
@@ -121,6 +122,7 @@ class EnableFailureTest {
         Map.entry("RegionContainerImpl.watchLoad", Outcome.WORLD_LOCKED),
         Map.entry("RegionContainerImpl.announce", Outcome.CARRIED_ON),
         Map.entry("LoginMountChunks.register", Outcome.PART_MISSING),
+        Map.entry("SettingNotice.register", Outcome.PART_MISSING),
         Map.entry("UWorldGuard.expireMessages", Outcome.CARRIED_ON),
         Map.entry("UpdateChecker.start", Outcome.CARRIED_ON),
         Map.entry("HotSwap.reloadDependents", Outcome.CARRIED_ON));
@@ -314,7 +316,7 @@ class EnableFailureTest {
     private int countNeededListeners() {
         return (int) HandlerList.getRegisteredListeners(plugin).stream().map(registered -> registered.getListener().getClass())
             .filter(type -> type.getName().contains("tricrotism")
-                && !Set.of("LockedWorldListener", "TabNametags", "LoginMountChunks").contains(type.getSimpleName()))
+                && !Set.of("LockedWorldListener", "TabNametags", "LoginMountChunks", "SettingNotice").contains(type.getSimpleName()))
             .count();
     }
 
