@@ -494,6 +494,8 @@ storage:
         url: "jdbc:sqlite:plugins/uWorldGuard/regions.db"
 ```
 
+Give each server its own database: two servers sharing one overwrite each other's regions, which is not supported.
+
 If the database can't be opened at startup, uWorldGuard disables itself instead of running unprotected on empty YAML
 files.
 
