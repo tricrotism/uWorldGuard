@@ -611,10 +611,13 @@ public final class RegionContainerImpl implements RegionContainer {
     }
 
     /**
-     * Does nothing when a {@code /uwg reload} has tried and failed since this was planned, as that
-     * planned a later one, or when the server is stopping.
+     * Does nothing when a {@code /uwg reload} has unlocked the world since this was planned, or has failed,
+     * as that planned a later one, or when the server is stopping.
      */
     private void retry(final Lock lock, final int failures) {
+        if (!isWaiting(lock)) {
+            return;
+        }
         synchronized (lock) {
             if (lock.failures != failures) {
                 return;
