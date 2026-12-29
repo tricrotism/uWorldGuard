@@ -1,6 +1,6 @@
 # uWorldGuard configuration.
-# /uwg reload applies everything here except `storage`, `selection.wand-item`, `updates.check` and
-# `compatibility`, which need a restart.
+# /uwg reload applies everything here except `storage`, `shared-regions`, `selection.wand-item`,
+# `updates.check` and `compatibility`, which need a restart.
 
 storage:
     # yaml: one file per world. The right choice for almost every server.
@@ -42,6 +42,20 @@ storage:
         # long, plus the connect timeout and the time the world needs at half a megabit per second.
         # Ignored for SQLite. A socketTimeout in the URL is used instead, in milliseconds.
         read-timeout-seconds: 120
+
+# Lets several servers with the same map share single regions, such as spawn on survival 1 to 4. Pick
+# them with /uwg share <id>. An edit on one server reaches the others within about 2 seconds. All other
+# regions stay on their own server, and `storage` above is not affected.
+# Needs MySQL or MariaDB. Give every server the same database and group, and its worlds the same names.
+# While the database is down the shared regions still protect, but nobody can edit them.
+shared-regions:
+    enabled: false
+    # Servers with the same group share. Letters, digits, - and _.
+    group: ""
+    # For example "jdbc:mysql://10.0.0.5:3306/uworldguard", for MariaDB too.
+    url: ""
+    user: ""
+    password: ""
 
 selection:
     # Selection wand item when WorldEdit is not installed. With WorldEdit, its wand is used instead.

@@ -28,7 +28,7 @@ public final class SettingReader {
      * anywhere.
      */
     private static final Pattern HARMLESS = Pattern.compile("[^:/=@]{1,20}");
-    private static final Pattern HOLDS_SECRETS = Pattern.compile("storage(\\.sql(\\..*)?)?");
+    private static final Pattern HOLDS_SECRETS = Pattern.compile("storage(\\.sql(\\..*)?)?|shared-regions(\\..*)?");
 
     private record Notes(List<String> unclear, List<String> heeded) {}
 

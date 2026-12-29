@@ -19,6 +19,8 @@ import com.tricrotism.uworldguard.region.RegionQuery;
 import com.tricrotism.uworldguard.selection.SelectionService;
 import com.tricrotism.uworldguard.selection.WandSelectionProvider;
 import com.tricrotism.uworldguard.service.*;
+import com.tricrotism.uworldguard.shared.SharedCommands;
+import com.tricrotism.uworldguard.shared.SharedRegions;
 import com.tricrotism.uworldguard.storage.ConfiguredStorage;
 import com.tricrotism.uworldguard.storage.RegionStore;
 import com.tricrotism.uworldguard.storage.YamlRegionStore;
@@ -62,6 +64,7 @@ public class UWorldGuard extends com.sk89q.worldguard.bukkit.WorldGuardPlugin {
     private @Nullable WorldEditFlagGuard worldEditGuard;
     private @Nullable ListedChunks listedChunks;
     private @Nullable RegionStore store;
+    private @Nullable SharedRegions sharedRegions;
     private @Nullable MetricsBase metrics;
     private boolean packetsInstalled;
     private volatile @Nullable ScheduledTask autoSaveTask;
@@ -350,6 +353,23 @@ public class UWorldGuard extends com.sk89q.worldguard.bukkit.WorldGuardPlugin {
         attempt(Level.WARNING, "uWorldGuard has started and protects as usual, but " + missing, step);
     }
 
+    private @Nullable SharedRegions sharedRegions(final Settings settings, final RegionContainerImpl regions) {
+        if (!settings.sharedEnabled()) {
+            SharedRegions.forget(this);
+            return null;
+        }
+        final String problem = settings.sharedProblem();
+        if (problem != null) {
+            getLogger().severe("Regions are not shared with other servers, because " + problem + " under shared-regions in"
+                + " config.yml. Repair it and restart. Every region here protects as usual.");
+            return null;
+        }
+        final SharedRegions shared = new SharedRegions(this, regions, settings);
+        this.sharedRegions = shared;
+        shared.start();
+        return shared;
+    }
+
     private void expireMessages() {
         this.messageExpiryTask = getServer().getAsyncScheduler().runAtFixedRate(this,
             _ -> Messages.expire(), Messages.EXPIRE_MINUTES, Messages.EXPIRE_MINUTES, TimeUnit.MINUTES);
@@ -501,9 +521,10 @@ public class UWorldGuard extends com.sk89q.worldguard.bukkit.WorldGuardPlugin {
             getServer().getPluginManager().registerEvents(wand, this);
         }
 
+        final SharedRegions shared = sharedRegions(settings, regionContainer);
         new RegionCommands(this, regionContainer, selection, chatInput, messages)
             .register(new MigrationCommands(this, regionContainer), new CompatCommands(),
-                new BlacklistCommands(this, blacklist));
+                new BlacklistCommands(this, blacklist), new SharedCommands(this, shared));
 
         getServer().getPluginManager().registerEvents(playerTick, this);
         movement.start();
@@ -730,6 +751,11 @@ public class UWorldGuard extends com.sk89q.worldguard.bukkit.WorldGuardPlugin {
      */
     private void releaseRuntime() {
         attempt(this::cancelAutoSave);
+        final SharedRegions shared = this.sharedRegions;
+        this.sharedRegions = null;
+        if (shared != null) {
+            attempt(shared::stop);
+        }
         final ScheduledTask messageExpiry = this.messageExpiryTask;
         this.messageExpiryTask = null;
         if (messageExpiry != null) {

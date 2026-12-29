@@ -232,7 +232,6 @@ public final class RegionManager {
                 if (region.getParent() == replaced) {
                     region.setParent(null);
                 }
-                retire(replaced);
             }
             dirty.set(true);
             if (replaced != region) {
@@ -241,12 +240,16 @@ public final class RegionManager {
             indexPut(region);
             if (replaced != region) {
                 geometryChanged(replaced, region);
+                if (replaced != null) {
+                    retire(replaced);
+                }
             }
         }
     }
 
     /**
-     * Detach a region that just left the map. Callers of the WorldGuard API keep region objects, and
+     * Detach a region that just left the map, once no query can find it any more, as one that still did
+     * would miss what it inherits. Callers of the WorldGuard API keep region objects, and
      * an edit through a stale one used to reach this world: it re-sent the old geometry and flags to
      * the storage index. Its parent link goes too, or the parent kept counting it as a child forever.
      */
@@ -336,11 +339,11 @@ public final class RegionManager {
                     }
                 }
             }
-            retire(replaced);
             dirty.set(true);
             recount(replaced, replacement);
             indexPut(replacement);
             geometryChanged(replaced, replacement);
+            retire(replaced);
         }
         return replaced;
     }
