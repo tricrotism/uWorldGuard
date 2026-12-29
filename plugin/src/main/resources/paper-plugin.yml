@@ -31,6 +31,10 @@ dependencies:
             load: BEFORE
             required: false
             join-classpath: true
+        TAB:
+            load: OMIT
+            required: false
+            join-classpath: false
 
 authors: [ tricrotism ]
 website: https://tricrotism.com
