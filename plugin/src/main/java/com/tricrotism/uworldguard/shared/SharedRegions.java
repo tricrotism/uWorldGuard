@@ -32,7 +32,10 @@ import java.util.logging.Level;
 @NullMarked
 public final class SharedRegions implements Listener {
 
-    private static final long EXCHANGE_MILLIS = 1_500;
+    /**
+     * An edit waits up to this long to be sent, and up to this long again to be fetched.
+     */
+    private static final long EXCHANGE_MILLIS = 800;
     private static final Duration LAST_EXCHANGE = Duration.ofSeconds(8);
     private static final long SAID_AGAIN_NANOS = TimeUnit.MINUTES.toNanos(10);
 
