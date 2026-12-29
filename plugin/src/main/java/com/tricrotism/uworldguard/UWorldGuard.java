@@ -375,7 +375,7 @@ public class UWorldGuard extends com.sk89q.worldguard.bukkit.WorldGuardPlugin {
         final MessageService messages = new MessageService(this);
         final CollisionService collision = new CollisionService(this);
         this.collision = collision;
-        collision.followTab();
+        collision.start();
         final ChamberedPearlTracker pearls = new ChamberedPearlTracker(this);
         final ChatInputService chatInput = new ChatInputService();
         final ChatTags chatTags = new ChatTags();
@@ -410,10 +410,13 @@ public class UWorldGuard extends com.sk89q.worldguard.bukkit.WorldGuardPlugin {
         entities.registerEntityBreaks(this);
         final PlayerStateListener playerState = new PlayerStateListener(query, messages);
         getServer().getPluginManager().registerEvents(playerState, this);
+        getServer().getPluginManager().registerEvents(new RiderTeleportListener(playerState, movement), this);
         getServer().getPluginManager().registerEvents(new ItemUseListener(this, regionContainer, query, messages), this);
         getServer().getPluginManager().registerEvents(new EndCrystalListener(query, messages), this);
         getServer().getPluginManager().registerEvents(new WorkbenchListener(regionContainer, query, messages), this);
-        getServer().getPluginManager().registerEvents(new DeathListener(query, messages), this);
+        final DeathListener deaths = new DeathListener(query, messages);
+        getServer().getPluginManager().registerEvents(deaths, this);
+        CanvasRespawns.register(this, deaths, movement);
         final TravelListener travel = new TravelListener(query);
         getServer().getPluginManager().registerEvents(travel, this);
         StrandedTrips.register(this, new StrandedTrips.Rule() {

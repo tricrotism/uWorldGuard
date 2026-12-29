@@ -49,6 +49,15 @@ public final class DeathListener implements Listener {
 
     @EventHandler(priority = EventPriority.HIGH)
     public void onRespawn(final PlayerRespawnEvent event) {
+        chooseLocation(event);
+        reportRespawn(event.getPlayer(), event.getPlayer().getLocation(), event.getRespawnLocation());
+    }
+
+    /**
+     * Applies {@code respawn-location} of the regions the player died in. Reads the player and changes
+     * only the event, so it is safe while the player is in no world.
+     */
+    public void chooseLocation(final PlayerRespawnEvent event) {
         if (EventGate.disabled(event)) {
             return;
         }
@@ -60,10 +69,15 @@ public final class DeathListener implements Listener {
                 event.setRespawnLocation(target);
             }
         }
+    }
 
-        if (SessionDispatch.ACTIVE) {
-            SessionDispatch.testMove(player, player.getLocation(), event.getRespawnLocation(),
-                SessionDispatch.Move.RESPAWN);
+    /**
+     * Tells session handlers of other plugins that a player respawned. They may change the player, so
+     * call it on the player's own thread.
+     */
+    public void reportRespawn(final Player player, final Location died, final Location respawn) {
+        if (SessionDispatch.ACTIVE && !EventGate.disabled(died.getWorld(), "PlayerRespawnEvent")) {
+            SessionDispatch.testMove(player, died, respawn, SessionDispatch.Move.RESPAWN);
         }
     }
 }

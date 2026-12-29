@@ -6,6 +6,7 @@ import com.github.retrooper.packetevents.event.PacketListenerCommon;
 import com.github.retrooper.packetevents.event.PacketListenerPriority;
 import com.github.retrooper.packetevents.event.PacketSendEvent;
 import com.github.retrooper.packetevents.event.UserDisconnectEvent;
+import com.github.retrooper.packetevents.netty.buffer.ByteBufHelper;
 import com.github.retrooper.packetevents.netty.channel.ChannelHelper;
 import com.github.retrooper.packetevents.protocol.packettype.PacketType;
 import com.github.retrooper.packetevents.wrapper.PacketWrapper;
@@ -45,6 +46,9 @@ import java.util.concurrent.atomic.AtomicInteger;
  * <p>Once the first team goes out, or from the start after a hot swap, this also listens to outgoing
  * team packets. Holding a player takes them out of the team the server or another plugin put them in,
  * and a client told to remove a player from a team they are not in disconnects.
+ *
+ * <p>The same listener drops everything about the team {@link #hideTeam} names, which only the server
+ * itself reads.
  */
 @NullMarked
 public final class PacketSink implements PacketHooks.Sink, PacketListener {
@@ -56,6 +60,7 @@ public final class PacketSink implements PacketHooks.Sink, PacketListener {
      */
     private final Map<Object, ClientTeams> clients = new ConcurrentHashMap<>();
     private volatile boolean closed;
+    private volatile @Nullable String hidden;
 
     private PacketSink(final Plugin plugin) {
         this.plugin = plugin;
@@ -275,6 +280,29 @@ public final class PacketSink implements PacketHooks.Sink, PacketListener {
         }
     }
 
+    @Override
+    public void hideTeam(final String name) {
+        hidden = name;
+        watch();
+    }
+
+    /**
+     * The team a passing packet is about, without decoding the rest: a tab plugin can send a team packet
+     * per player to every viewer.
+     */
+    private static String teamName(final PacketSendEvent event) {
+        if (event.getLastUsedWrapper() instanceof WrapperPlayServerTeams decoded) {
+            return decoded.getTeamName();
+        }
+        final Object buffer = event.getByteBuf();
+        final int start = ByteBufHelper.readerIndex(buffer);
+        try {
+            return new PacketWrapper<>(event, false).readString();
+        } finally {
+            ByteBufHelper.readerIndex(buffer, start);
+        }
+    }
+
     private static void run(final Object channel, final Runnable packets) {
         try {
             ChannelHelper.runInEventLoop(channel, () -> {
@@ -299,6 +327,11 @@ public final class PacketSink implements PacketHooks.Sink, PacketListener {
     public void onPacketSend(final PacketSendEvent event) {
         final boolean teams = event.getPacketType() == PacketType.Play.Server.TEAMS;
         if (!teams && event.getPacketType() != PacketType.Play.Server.JOIN_GAME) {
+            return;
+        }
+        final String secret = hidden;
+        if (teams && secret != null && secret.equals(teamName(event))) {
+            event.setCancelled(true);
             return;
         }
         final ClientTeams client = clients.get(event.getChannel());
