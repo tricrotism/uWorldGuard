@@ -763,6 +763,9 @@ public final class MovementListener implements Listener {
      * cushion (26.3) also needs {@code ride}, since a cushion is not a vehicle and the vehicle check
      * never sees it. Tracking starts in {@link #onMounted}, once no other plugin can still cancel the
      * mount.
+     *
+     * <p>A player whom the server puts back on their mount at login is let down instead, see
+     * {@link LoginMounts}.
      */
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onMount(final EntityMountEvent event) {
@@ -776,12 +779,12 @@ public final class MovementListener implements Listener {
         if (!Bypass.has(player)) {
             final ApplicableRegionSet set = query.getApplicableRegions(mount);
             if (!set.testStateExemptingMembers(Flags.ENTRY, player.getUniqueId())) {
-                event.setCancelled(true);
+                event.setCancelled(!LoginMounts.letDownLater(player, mount));
                 messages.sendFlag(player, set.queryValue(Flags.ENTRY_DENY_MESSAGE, player.getUniqueId()), "entry-denied");
                 return;
             }
             if (mount.getType() == CUSHION && !set.testBuild(player.getUniqueId(), Flags.RIDE)) {
-                event.setCancelled(true);
+                event.setCancelled(!LoginMounts.letDownLater(player, mount));
                 return;
             }
         }
@@ -789,7 +792,7 @@ public final class MovementListener implements Listener {
             final Location seat = mount.getLocation();
             if (SessionDispatch.testMove(player, player.getLocation(), seat,
                 SessionDispatch.Move.EMBARK) != null) {
-                event.setCancelled(true);
+                event.setCancelled(!LoginMounts.letDownLater(player, mount));
             }
         }
     }
@@ -1317,6 +1320,14 @@ public final class MovementListener implements Listener {
                 }
             }, null);
         }
+    }
+
+    /**
+     * Runs whichever events a world disables, since it only marks the login.
+     */
+    @EventHandler(priority = EventPriority.LOWEST)
+    public void onJoinRiding(final PlayerJoinEvent event) {
+        LoginMounts.joined(plugin, event.getPlayer());
     }
 
     /**
