@@ -531,6 +531,9 @@ lower limit can't be read back, and the `INSERT` and `DELETE` permissions. Where
 console says which world is too large and what to set `max_allowed_packet` to. Raise it anyway if you back the database
 up: a dump holding such a row can't be restored under the lower limit.
 
+The database login needs `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `CREATE` and `ALTER`. When a save lacks one, the
+console names it, the stored regions stay as they are, and the changes stay in memory and are saved once it is granted.
+
 **When a world's regions can't be loaded**, because its file is damaged or the database is down, that world is locked
 rather than left open. Nobody can build, break, open containers, use blocks or fight there, and explosions, fire, fluids,
 pistons, hoppers and mobs change nothing. Players can still move, teleport, leave and talk, and staff with `/wg bypass`

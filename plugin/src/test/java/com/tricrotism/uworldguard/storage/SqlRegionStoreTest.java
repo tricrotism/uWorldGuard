@@ -456,4 +456,38 @@ class SqlRegionStoreTest {
         store = open();
         assertEquals(List.of(), warnings(() -> store.save("world", sized(9))));
     }
+
+    @Test
+    void aMissingPermissionIsNamedAndTheRowStays() throws Exception {
+        final RegionManager manager = regions(3);
+        store.save("world", manager);
+        final String before = db.rows.get("world");
+        manager.getRegion("region0").setPriority(5);
+        db.denied.add("UPDATE");
+        final SQLException e = assertThrows(SQLException.class, () -> store.save("world", manager));
+        assertTrue(e.getMessage().contains("World 'world' was not saved") && e.getMessage().contains("lacks UPDATE"), e.getMessage());
+        assertFalse(e.getMessage().contains("10.0.0.7"), "no address in it");
+        assertEquals(before, db.rows.get("world"));
+
+        db.denied.clear();
+        store.saveIfChanged("world", manager);
+        assertEquals(content(manager), content(loaded(open())));
+    }
+
+    @Test
+    void anUploadWithoutDeleteSaysWhatIsMissing() throws Exception {
+        final RegionManager manager = sized(17);
+        store.save("world", manager);
+        final String before = db.rows.get("world");
+        manager.getRegion("region0").setPriority(5);
+        db.denied.add("DELETE");
+        final SQLException e = assertThrows(SQLException.class, () -> store.save("world", manager));
+        assertTrue(e.getMessage().contains("lacks DELETE"), e.getMessage());
+        assertTrue(e.getMessage().contains("max_allowed_packet="), "raising the limit helps too: " + e.getMessage());
+        assertEquals(before, db.rows.get("world"));
+
+        db.denied.clear();
+        store.saveIfChanged("world", manager);
+        assertEquals(content(manager), content(loaded(open())));
+    }
 }
