@@ -124,10 +124,39 @@ public final class CollisionService {
     }
 
     /**
-     * Starts following the TAB plugin, whether it is enabled already or comes later.
+     * Follows the TAB plugin, whether it is enabled already or comes later, and has the first tick clear
+     * what a crash left behind. The scoreboard is not there yet when the plugin is enabled.
      */
-    public void followTab() {
+    public void start() {
         tab.start();
+        Bukkit.getGlobalRegionScheduler().execute(plugin, this::clearLeftovers);
+    }
+
+    /**
+     * The main scoreboard is saved, so after a crash both teams come back with that session's members,
+     * who would push nothing anywhere until somebody enters a region. The hidden team goes as a whole
+     * and unhidden, so a client that was told about it is told that it is gone.
+     *
+     * <p>Folia and its forks never had either team, and refuse to change one that came with a world
+     * from Paper.
+     */
+    private void clearLeftovers() {
+        final ScoreboardManager manager = plugin.getServer().getScoreboardManager();
+        if (manager == null) {
+            return;
+        }
+        final Scoreboard scoreboard = manager.getMainScoreboard();
+        final Team unpushable = unpushableReady ? null : scoreboard.getTeam(UNPUSHABLE_NAME);
+        if (unpushable != null) {
+            try {
+                unpushable.unregister();
+            } catch (final UnsupportedOperationException e) {
+                refused();
+            }
+        }
+        if (scoreboard.getTeam(TEAM_NAME) != null) {
+            team();
+        }
     }
 
     /**
@@ -174,9 +203,6 @@ public final class CollisionService {
             resync = Bukkit.getGlobalRegionScheduler().runAtFixedRate(plugin, _ -> resync(),
                 RESYNC_TICKS, RESYNC_TICKS);
         }
-        if (!drawnByTab.isEmpty() && team == null && !packetsOnly && leftoverTeam()) {
-            team();
-        }
         if (!changes.entered.isEmpty() || !changes.left.isEmpty()) {
             publish(new ArrayList<>(changes.entered), new ArrayList<>(changes.left));
         }
@@ -218,8 +244,8 @@ public final class CollisionService {
     }
 
     /**
-     * Starts with an empty team on first use, as a crash leaves the last session's members in the saved
-     * scoreboard. Null where the server refuses teams or the team could not be kept from the clients.
+     * Makes a new, hidden team on first use. Null where the server refuses teams or the team could not be
+     * kept from the clients.
      */
     private @Nullable Team unpushable(final Scoreboard scoreboard) {
         Team unpushable = scoreboard.getTeam(UNPUSHABLE_NAME);
@@ -341,11 +367,6 @@ public final class CollisionService {
             }
             queueRedraw();
         }, REDRAW_TICKS);
-    }
-
-    private boolean leftoverTeam() {
-        final ScoreboardManager manager = plugin.getServer().getScoreboardManager();
-        return manager != null && manager.getMainScoreboard().getTeam(TEAM_NAME) != null;
     }
 
     /**

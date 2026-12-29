@@ -102,7 +102,7 @@ class TabCollisionTest {
         PacketSink.install(plugin);
         collision = new CollisionService(plugin);
         packetsOnly(true);
-        collision.followTab();
+        collision.start();
     }
 
     private void disableOurs() {
@@ -810,6 +810,48 @@ class TabCollisionTest {
         cross("a", true);
         ticks(2);
         assertEquals(Set.of("a"), serverTeam("uwg_nopush"));
+    }
+
+    /**
+     * A player who was inside at the crash joins before anybody enters a region.
+     */
+    private void crashLeftoversGoBeforeAnyoneEnters(final boolean withTab) {
+        packetsOnly(false);
+        for (final String name : List.of("uwg_nopush", "uwg_nocollision")) {
+            final Team saved = server.getScoreboardManager().getMainScoreboard().registerNewTeam(name);
+            saved.setOption(Team.Option.COLLISION_RULE, Team.OptionStatus.NEVER);
+            saved.addEntry(name.equals("uwg_nopush") ? "a" : "b");
+        }
+        if (withTab) {
+            enableTab(true);
+        }
+        join("a");
+        join("b");
+        ticks(1);
+        assertNull(server.getScoreboardManager().getMainScoreboard().getTeam("uwg_nopush"));
+        assertEquals(Set.of(), serverTeam("uwg_nocollision"));
+        cross("a", true);
+        ticks(2);
+        assertEquals(Set.of("a"), serverTeam(withTab ? "uwg_nopush" : "uwg_nocollision"));
+        assertEquals(Set.of(), serverTeam(withTab ? "uwg_nocollision" : "uwg_nopush"));
+    }
+
+    @Test
+    void crashLeftoversGoBeforeAnyoneEntersWithTab() {
+        crashLeftoversGoBeforeAnyoneEnters(true);
+    }
+
+    @Test
+    void crashLeftoversGoBeforeAnyoneEntersWithoutTab() {
+        crashLeftoversGoBeforeAnyoneEnters(false);
+    }
+
+    @Test
+    void aCleanStartMakesNoTeam() {
+        packetsOnly(false);
+        join("a");
+        ticks(PASS);
+        assertEquals(Set.of(), server.getScoreboardManager().getMainScoreboard().getTeams());
     }
 
     @Test
