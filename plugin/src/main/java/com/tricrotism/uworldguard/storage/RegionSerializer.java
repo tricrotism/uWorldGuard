@@ -1,5 +1,6 @@
 package com.tricrotism.uworldguard.storage;
 
+import com.tricrotism.uworldguard.config.ConfigFile;
 import com.tricrotism.uworldguard.domain.DefaultDomain;
 import com.tricrotism.uworldguard.flags.Flag;
 import com.tricrotism.uworldguard.flags.Flags;
@@ -386,8 +387,16 @@ public final class RegionSerializer {
      *     malformed region, in which case {@code manager} may hold the regions before it
      */
     public void fromYaml(final String text, final RegionManager manager) throws InvalidConfigurationException {
+        fromYaml(text, 0, manager);
+    }
+
+    /**
+     * @param linesBefore how many lines of its file come before {@code text}, so that a refusal names the
+     *                    line an editor shows
+     */
+    void fromYaml(final String text, final int linesBefore, final RegionManager manager) throws InvalidConfigurationException {
         if (!fromStreamed(text, manager)) {
-            fromYamlTree(text, manager);
+            fromYamlTree("\n".repeat(linesBefore) + text, manager);
         }
     }
 
@@ -413,10 +422,17 @@ public final class RegionSerializer {
     void fromYamlTree(final String text, final RegionManager manager) throws InvalidConfigurationException {
         final YamlConfiguration yaml = new YamlConfiguration();
         yaml.options().pathSeparator(SEPARATOR);
-        yaml.loadFromString(text);
+        try {
+            yaml.loadFromString(text);
+        } catch (final InvalidConfigurationException | RuntimeException e) {
+            throw new InvalidConfigurationException(ConfigFile.explain(e, text), e);
+        }
         RegionNames.check(text);
         final ConfigurationSection root = yaml.getConfigurationSection("regions");
         if (root == null) {
+            if (RegionNames.saysNone(text)) {
+                return;
+            }
             throw new InvalidConfigurationException("it holds nothing under 'regions:', so its regions may have been"
                 + " lost. If the world is meant to have none, write 'regions: {}' instead");
         }
@@ -425,17 +441,19 @@ public final class RegionSerializer {
         for (final String id : root.getKeys(false)) {
             final ConfigurationSection sec = root.getConfigurationSection(id);
             if (sec == null) {
-                throw new InvalidConfigurationException("Region '" + id + "' has no content");
+                throw new InvalidConfigurationException("region '" + id + "' in line " + RegionNames.lineOf(id, text)
+                    + " has no content");
             }
             if (manager.hasRegion(id)) {
-                throw RegionNames.regionTwice(id);
+                throw RegionNames.regionTwice(id, "");
             }
 
             final ProtectedRegion region;
             try {
                 region = readRegion(id, sec);
             } catch (final RuntimeException e) {
-                throw new InvalidConfigurationException("Malformed region '" + id + "'", e);
+                throw new InvalidConfigurationException("region '" + id + "' in line " + RegionNames.lineOf(id, text)
+                    + " cannot be read: " + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage()), e);
             }
             region.setPriority(sec.getInt("priority", 0));
             readDomain(sec.getConfigurationSection("owners"), region.getOwners(), id, "owners");
@@ -759,6 +777,9 @@ public final class RegionSerializer {
 
     private BlockVector3 readVec(final ConfigurationSection sec, final String key) {
         final List<Integer> v = sec.getIntegerList(key);
+        if (v.size() < 3) {
+            throw new IllegalArgumentException("'" + key + "' has to be three whole numbers");
+        }
         return BlockVector3.at(v.get(0), v.get(1), v.get(2));
     }
 
@@ -769,19 +790,32 @@ public final class RegionSerializer {
     private List<BlockVector3> readPoints3(final ConfigurationSection sec) {
         final List<BlockVector3> points = new ArrayList<>();
         for (final String raw : sec.getStringList("points")) {
-            final String[] parts = raw.split(",");
-            points.add(BlockVector3.at(Integer.parseInt(parts[0].trim()),
-                Integer.parseInt(parts[1].trim()), Integer.parseInt(parts[2].trim())));
+            final int[] point = readPoint(raw, 3);
+            points.add(BlockVector3.at(point[0], point[1], point[2]));
         }
         return points;
+    }
+
+    private static int[] readPoint(final String raw, final int axes) {
+        final String[] parts = raw.split(",");
+        final int[] point = new int[axes];
+        try {
+            for (int i = 0; i < axes; i++) {
+                point[i] = Integer.parseInt(parts[i].trim());
+            }
+        } catch (final NumberFormatException | ArrayIndexOutOfBoundsException e) {
+            throw new IllegalArgumentException("the point '" + raw + "' has to be " + axes
+                + " whole numbers with commas between them", e);
+        }
+        return point;
     }
 
     private List<BlockVector3> readPoints(final ConfigurationSection sec) {
         final List<BlockVector3> points = new ArrayList<>();
         final int y = sec.getInt("min-y");
         for (final String raw : sec.getStringList("points")) {
-            final String[] parts = raw.split(",");
-            points.add(BlockVector3.at(Integer.parseInt(parts[0].trim()), y, Integer.parseInt(parts[1].trim())));
+            final int[] point = readPoint(raw, 2);
+            points.add(BlockVector3.at(point[0], y, point[1]));
         }
         return points;
     }
