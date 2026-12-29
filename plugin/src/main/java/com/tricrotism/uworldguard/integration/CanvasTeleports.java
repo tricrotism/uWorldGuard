@@ -21,6 +21,8 @@ import org.jspecify.annotations.NullMarked;
 
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -30,6 +32,11 @@ import java.util.concurrent.ConcurrentHashMap;
  * {@link PlayerPortalEvent}: not for ender pearls, chorus fruit, {@code teleportAsync}, {@code /tp}
  * or portals. It fires {@code EntityTeleportAsyncEvent} and {@code EntityPortalAsyncEvent} before,
  * and their {@code Post} forms after, so this hands those to the handlers Paper's events reach.
+ *
+ * <p>A teleported vehicle, through an End gateway for one, takes its riders along and only the vehicle
+ * is named. Each player on it is asked, and one refusal stops the whole trip. What the trip does to the
+ * riders is queued at once, as the event after a trip to another region no longer knows them. It runs a
+ * tick later from wherever they are then, so a trip that fails after all does nothing.
  *
  * <p>Paper never fires the Canvas events and Canvas never fires Paper's for these, so nothing is
  * judged twice.
@@ -74,18 +81,32 @@ public final class CanvasTeleports {
         final var events = plugin.getServer().getPluginManager();
 
         events.registerEvent(teleport.type, owner, EventPriority.HIGH, (listener, event) -> {
-            if (!teleport.type.isInstance(event) || !(((EntityEvent) event).getEntity() instanceof Player player)) {
+            if (!teleport.type.isInstance(event)) {
                 return;
             }
-            final PlayerTeleportEvent mirror = new PlayerTeleportEvent(player, (Location) teleport.read(event, 0),
-                (Location) teleport.read(event, 1), (PlayerTeleportEvent.TeleportCause) teleport.read(event, 2));
-            state.onTeleport(mirror);
-            if (!mirror.isCancelled()) {
-                movement.onTeleport(mirror);
+            final Entity entity = ((EntityEvent) event).getEntity();
+            if (!(entity instanceof Player) && entity.isEmpty()) {
+                return;
             }
-            if (mirror.isCancelled()) {
-                ((Cancellable) event).setCancelled(true);
+            final List<Player> players = new ArrayList<>(1);
+            addPlayers(entity, players);
+            final List<PlayerTeleportEvent> riders = new ArrayList<>(0);
+            for (final Player player : players) {
+                final PlayerTeleportEvent mirror = new PlayerTeleportEvent(player, (Location) teleport.read(event, 0),
+                    (Location) teleport.read(event, 1), (PlayerTeleportEvent.TeleportCause) teleport.read(event, 2));
+                state.onTeleport(mirror);
+                if (!mirror.isCancelled()) {
+                    movement.onTeleport(mirror);
+                }
+                if (mirror.isCancelled()) {
+                    ((Cancellable) event).setCancelled(true);
+                    return;
+                }
+                if (player != entity) {
+                    riders.add(mirror);
+                }
             }
+            riders.forEach(movement::onTeleported);
         }, plugin, true);
         events.registerEvent(teleported.type, owner, EventPriority.MONITOR, (listener, event) -> {
             if (teleported.type.isInstance(event) && ((EntityEvent) event).getEntity() instanceof Player player) {
@@ -150,6 +171,18 @@ public final class CanvasTeleports {
                 }
             }, plugin);
         return true;
+    }
+
+    /**
+     * Adds {@code entity} if it is a player, and every player on it.
+     */
+    private static void addPlayers(final Entity entity, final List<Player> players) {
+        if (entity instanceof Player player) {
+            players.add(player);
+        }
+        for (final Entity passenger : entity.getPassengers()) {
+            addPlayers(passenger, players);
+        }
     }
 
     /**
