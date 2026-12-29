@@ -58,11 +58,12 @@ public final class RegionSerializer {
     }
 
     /**
-     * A document with only this region in it. The same region gives the same text until it is edited.
+     * A document with only this region in it. Two regions that say the same give the same text, whatever
+     * order their flags and members were added in.
      */
     public String toYaml(final ProtectedRegion region) {
         final List<ProtectedRegion> single = List.of(region);
-        final String text = streamed(single);
+        final String text = streamed(single, true);
         return text != null ? text : toYamlTree(single);
     }
 
@@ -93,17 +94,17 @@ public final class RegionSerializer {
      * The document as {@link #toYaml} streams it, or {@code null} when a value needs a YAML library.
      */
     @Nullable String streamed(final RegionManager manager) {
-        return streamed(manager.getRegions());
+        return streamed(manager.getRegions(), false);
     }
 
-    private @Nullable String streamed(final Collection<ProtectedRegion> regions) {
+    private @Nullable String streamed(final Collection<ProtectedRegion> regions, final boolean sorted) {
         final StringBuilder out = new StringBuilder(64 + regions.size() * 320);
         out.append("regions:");
         int written = 0;
         try {
             for (final ProtectedRegion region : regions) {
                 key(out, 2, region.getId());
-                writeRegion(out, region, 4);
+                writeRegion(out, region, 4, sorted);
                 written++;
             }
         } catch (final Unwritable e) {
@@ -121,7 +122,15 @@ public final class RegionSerializer {
         }
     }
 
-    private void writeRegion(final StringBuilder out, final ProtectedRegion region, final int indent) {
+    private static <T> Map<Flag<?>, T> byName(final Map<Flag<?>, T> flags) {
+        final Map<Flag<?>, T> sorted = new TreeMap<>(Comparator.comparing(flag -> flag.getName()));
+        sorted.putAll(flags);
+        return sorted;
+    }
+
+    private void writeRegion(
+        final StringBuilder out, final ProtectedRegion region, final int indent, final boolean sorted
+    ) {
         writeShape(out, region, indent);
         key(out, indent, "priority").append(' ').append(region.getPriority());
         final ProtectedRegion parent = region.getParent();
@@ -130,13 +139,13 @@ public final class RegionSerializer {
             string(out, parent.getId());
         }
         key(out, indent, "owners");
-        writeDomain(out, region.getOwners(), indent + 2);
+        writeDomain(out, region.getOwners(), indent + 2, sorted);
         key(out, indent, "members");
-        writeDomain(out, region.getMembers(), indent + 2);
+        writeDomain(out, region.getMembers(), indent + 2, sorted);
         key(out, indent, "flags");
-        final Map<String, Object> unresolved = region.getUnresolvedFlags();
-        final Map<Flag<?>, Object> flags = region.getFlags();
-        final Map<Flag<?>, RegionGroup> groups = region.getFlagGroups();
+        final Map<String, Object> unresolved = sorted ? new TreeMap<>(region.getUnresolvedFlags()) : region.getUnresolvedFlags();
+        final Map<Flag<?>, Object> flags = sorted ? byName(region.getFlags()) : region.getFlags();
+        final Map<Flag<?>, RegionGroup> groups = sorted ? byName(region.getFlagGroups()) : region.getFlagGroups();
         if (unresolved.isEmpty() && flags.isEmpty() && groups.isEmpty()) {
             out.append(" {}");
             return;
@@ -238,9 +247,11 @@ public final class RegionSerializer {
         item(out, indent).append(v.z());
     }
 
-    private static void writeDomain(final StringBuilder out, final DefaultDomain domain, final int indent) {
+    private static void writeDomain(
+        final StringBuilder out, final DefaultDomain domain, final int indent, final boolean sorted
+    ) {
         key(out, indent, "players");
-        final Set<UUID> players = domain.getPlayers();
+        final Set<UUID> players = sorted ? new TreeSet<>(domain.getPlayers()) : domain.getPlayers();
         if (players.isEmpty()) {
             out.append(" []");
         }
@@ -248,7 +259,7 @@ public final class RegionSerializer {
             item(out, indent).append(uuid);
         }
         key(out, indent, "groups");
-        final Set<String> groups = domain.getGroups();
+        final Set<String> groups = sorted ? new TreeSet<>(domain.getGroups()) : domain.getGroups();
         if (groups.isEmpty()) {
             out.append(" []");
         }

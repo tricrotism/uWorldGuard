@@ -87,7 +87,7 @@ final class MySqlSharedTable implements SharedTable {
             statement.execute("CREATE TABLE IF NOT EXISTS uwg_shared_groups (name VARCHAR(64) CHARACTER SET utf8mb4"
                 + " COLLATE utf8mb4_bin NOT NULL PRIMARY KEY, revision BIGINT NOT NULL) ENGINE=InnoDB");
             statement.execute("CREATE TABLE IF NOT EXISTS uwg_shared_regions (group_name VARCHAR(64) NOT NULL,"
-                + " world VARCHAR(191) NOT NULL, id VARCHAR(191) NOT NULL, revision BIGINT NOT NULL,"
+                + " world VARCHAR(191) NOT NULL, id VARCHAR(191) NOT NULL, origin BIGINT NOT NULL, revision BIGINT NOT NULL,"
                 + " state VARCHAR(16) NOT NULL, parent VARCHAR(191) NULL, data LONGTEXT NOT NULL,"
                 + " PRIMARY KEY (group_name, world, id), KEY by_revision (group_name, revision))"
                 + " ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin");
@@ -103,14 +103,14 @@ final class MySqlSharedTable implements SharedTable {
     public List<Row> since(final long revision) throws SQLException {
         return run(connection -> {
             final List<Row> rows = new ArrayList<>();
-            try (PreparedStatement select = connection.prepareStatement("SELECT world, id, revision, state, parent, data"
+            try (PreparedStatement select = connection.prepareStatement("SELECT world, id, origin, revision, state, parent, data"
                 + " FROM uwg_shared_regions WHERE group_name = ? AND revision > ? ORDER BY revision")) {
                 select.setString(1, group);
                 select.setLong(2, revision);
                 try (ResultSet found = select.executeQuery()) {
                     while (found.next()) {
-                        rows.add(new Row(found.getString(1), found.getString(2), found.getLong(3),
-                            State.valueOf(found.getString(4)), found.getString(5), found.getString(6)));
+                        rows.add(new Row(found.getString(1), found.getString(2), found.getLong(3), found.getLong(4),
+                            State.valueOf(found.getString(5)), found.getString(6), found.getString(7)));
                     }
                 }
             }
@@ -120,16 +120,28 @@ final class MySqlSharedTable implements SharedTable {
 
     @Override
     public long write(
-        final String world, final String id, final State state, final @Nullable String parent, final String data
+        final String world, final String id, final long origin, final State state, final @Nullable String parent, final String data
     ) throws SQLException {
-        return run(connection -> inTransaction(connection,
-            revision -> store(connection, world, id, revision, state, parent, data)));
+        return run(connection -> inTransaction(connection, revision -> {
+            try (PreparedStatement update = connection.prepareStatement("UPDATE uwg_shared_regions SET revision = ?, state = ?,"
+                + " parent = ?, data = ? WHERE group_name = ? AND world = ? AND id = ? AND origin = ? AND state = 'SHARED'")) {
+                update.setLong(1, revision);
+                update.setString(2, state.name());
+                update.setString(3, parent);
+                update.setString(4, data);
+                update.setString(5, group);
+                update.setString(6, world);
+                update.setString(7, id);
+                update.setLong(8, origin);
+                return update.executeUpdate() > 0;
+            }
+        }));
     }
 
     @Override
     public long create(final String world, final String id, final @Nullable String parent, final String data) throws SQLException {
         return run(connection -> inTransaction(connection, revision -> !isShared(connection, world, id)
-            && store(connection, world, id, revision, State.SHARED, parent, data)));
+            && begin(connection, world, id, revision, parent, data)));
     }
 
     private interface Step {
@@ -191,17 +203,17 @@ final class MySqlSharedTable implements SharedTable {
         }
     }
 
-    private boolean store(
-        final Connection connection, final String world, final String id, final long revision, final State state,
+    private boolean begin(
+        final Connection connection, final String world, final String id, final long revision,
         final @Nullable String parent, final String data
     ) throws SQLException {
         try (PreparedStatement replace = connection.prepareStatement("REPLACE INTO uwg_shared_regions"
-            + " (group_name, world, id, revision, state, parent, data) VALUES (?, ?, ?, ?, ?, ?, ?)")) {
+            + " (group_name, world, id, origin, revision, state, parent, data) VALUES (?, ?, ?, ?, ?, 'SHARED', ?, ?)")) {
             replace.setString(1, group);
             replace.setString(2, world);
             replace.setString(3, id);
             replace.setLong(4, revision);
-            replace.setString(5, state.name());
+            replace.setLong(5, revision);
             replace.setString(6, parent);
             replace.setString(7, data);
             replace.executeUpdate();

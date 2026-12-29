@@ -355,6 +355,7 @@ public class UWorldGuard extends com.sk89q.worldguard.bukkit.WorldGuardPlugin {
 
     private @Nullable SharedRegions sharedRegions(final Settings settings, final RegionContainerImpl regions) {
         if (!settings.sharedEnabled()) {
+            SharedRegions.forget(this);
             return null;
         }
         final String problem = settings.sharedProblem();

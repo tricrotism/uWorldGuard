@@ -154,8 +154,8 @@ public final class Settings {
         if (!SHARED_GROUP.matcher(sharedGroup).matches()) {
             return "group has to be a name of letters, digits, - and _";
         }
-        return sharedUrl.startsWith("jdbc:mysql:") || sharedUrl.startsWith("jdbc:mariadb:") ? null
-            : "url has to be a MySQL or MariaDB address that starts with jdbc:mysql: or jdbc:mariadb:";
+        return sharedUrl.startsWith("jdbc:mysql:") ? null
+            : "url has to start with jdbc:mysql:, for MariaDB too, as the server only has that driver";
     }
 
     public boolean verboseLogging() {

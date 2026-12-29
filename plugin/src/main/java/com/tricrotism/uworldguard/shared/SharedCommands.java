@@ -18,7 +18,6 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.List;
 import java.util.Map;
-import java.util.logging.Level;
 
 /**
  * Picks the regions this server shares with others.
@@ -123,7 +122,7 @@ public final class SharedCommands {
             try {
                 sender.sendMessage(Messages.format(answer(action.on(current.sync(), name, id), done), Placeholder.unparsed("id", id)));
             } catch (final Exception e) {
-                plugin.getLogger().log(Level.WARNING, "A change of the shared region '" + id + "' failed", e);
+                plugin.getLogger().warning("A change of the shared region '" + id + "' failed: " + SharedRegions.described(e));
                 sender.sendMessage(Messages.format("<red>The database did not answer. The console says why. Look at"
                     + " <aqua>/uwg shared</aqua> before you try again."));
             }

@@ -42,6 +42,19 @@ class SharedSyncTest {
          * The next write is stored, and its answer lost.
          */
         boolean losesAnswer;
+        /**
+         * Runs once, while a server fetches.
+         */
+        Runnable meanwhile = () -> {};
+
+        Row row(final String id) {
+            return java.util.Objects.requireNonNull(rows.get(WORLD + "/" + id), id);
+        }
+
+        void store(final String id, final String data) {
+            final Row before = row(id);
+            rows.put(WORLD + "/" + id, new Row(WORLD, id, before.origin(), ++revision, SharedTable.State.SHARED, before.parent(), data));
+        }
 
         SharedTable connect() {
             return new SharedTable() {
@@ -54,17 +67,32 @@ class SharedSyncTest {
                 @Override
                 public List<Row> since(final long after) throws IOException {
                     answer();
+                    final Runnable now = meanwhile;
+                    meanwhile = () -> {};
+                    now.run();
                     return rows.values().stream().filter(row -> row.revision() > after)
                         .sorted(Comparator.comparingLong(Row::revision)).toList();
                 }
 
                 @Override
                 public long write(
-                    final String world, final String id, final State state, final @Nullable String parent, final String data
+                    final String world, final String id, final long origin, final State state, final @Nullable String parent,
+                    final String data
                 ) throws IOException {
                     answer();
+                    final Row there = rows.get(world + "/" + id);
+                    if (there == null || there.state() != State.SHARED || there.origin() != origin) {
+                        return -1;
+                    }
+                    return put(world, id, origin, state, parent, data);
+                }
+
+                private long put(
+                    final String world, final String id, final long origin, final State state, final @Nullable String parent,
+                    final String data
+                ) throws IOException {
                     writes++;
-                    rows.put(world + "/" + id, new Row(world, id, ++revision, state, parent, data));
+                    rows.put(world + "/" + id, new Row(world, id, origin, ++revision, state, parent, data));
                     if (losesAnswer) {
                         losesAnswer = false;
                         throw new IOException("lost");
@@ -77,7 +105,8 @@ class SharedSyncTest {
                     throws IOException {
                     answer();
                     final Row there = rows.get(world + "/" + id);
-                    return there != null && there.state() == State.SHARED ? -1 : write(world, id, State.SHARED, parent, data);
+                    return there != null && there.state() == State.SHARED ? -1
+                        : put(world, id, revision + 1, State.SHARED, parent, data);
                 }
 
                 @Override
@@ -364,9 +393,7 @@ class SharedSyncTest {
     @Test
     void aFlagOnlyOneServerKnowsSurvivesAnEditElsewhere() throws Exception {
         final Server[] servers = sharingSpawn();
-        final String known = database.rows.get(WORLD + "/spawn").data();
-        database.rows.put(WORLD + "/spawn", new Row(WORLD, "spawn", ++database.revision, SharedTable.State.SHARED, null,
-            known.replace("    flags:\n", "    flags:\n      some-plugin-flag: deny\n")));
+        database.store("spawn", database.row("spawn").data().replace("    flags:\n", "    flags:\n      some-plugin-flag: deny\n"));
         exchangeAll(servers);
         servers[2].get("spawn").setPriority(5);
         exchangeAll(servers);
@@ -376,8 +403,7 @@ class SharedSyncTest {
     @Test
     void aRowNobodyCanReadChangesNothing() throws Exception {
         final Server[] servers = sharingSpawn();
-        database.rows.put(WORLD + "/spawn",
-            new Row(WORLD, "spawn", ++database.revision, SharedTable.State.SHARED, null, "regions:\n  spawn:\n    type: heptagon\n"));
+        database.store("spawn", "regions:\n  spawn:\n    type: heptagon\n");
         exchangeAll(servers);
         exchangeAll(servers);
         assertEquals(State.DENY, servers[1].get("spawn").getFlag(Flags.PVP));
@@ -409,6 +435,102 @@ class SharedSyncTest {
         assertFalse(servers[0].regions.hasRegion("spawn"));
         assertFalse(servers[1].regions.hasRegion("spawn"));
         assertTrue(servers[0].said.isEmpty(), servers[0].said.toString());
+    }
+
+    @Test
+    void anEditMadeDuringAnExchangeIsSentAndNotOverwritten() throws Exception {
+        final Server[] servers = sharingSpawn();
+        servers[1].get("spawn").setPriority(2);
+        servers[1].exchange();
+        final ProtectedRegion held = servers[0].get("spawn");
+        database.meanwhile = () -> held.setPriority(3);
+        servers[0].exchange();
+        exchangeAll(servers);
+        for (final Server server : servers) {
+            assertEquals(3, server.get("spawn").getPriority());
+            assertTrue(server.said.isEmpty(), server.said.toString());
+        }
+        database.meanwhile = () -> servers[2].regions.removeRegion("spawn");
+        servers[1].get("spawn").setPriority(4);
+        servers[1].exchange();
+        servers[2].exchange();
+        exchangeAll(servers);
+        assertFalse(servers[0].regions.hasRegion("spawn"), "removed after the other edit");
+    }
+
+    @Test
+    void whoeverHoldsARegionGoesOnEditingTheOneInTheWorld() throws Exception {
+        final Server[] servers = sharingSpawn();
+        final ProtectedRegion held = servers[0].get("spawn");
+        final UUID player = UUID.randomUUID();
+        held.getOwners().addPlayer(UUID.randomUUID());
+        exchangeAll(servers);
+        servers[1].get("spawn").setFlag(Flags.PVP, null);
+        servers[1].get("spawn").setFlag(Flags.USE, State.DENY);
+        servers[1].get("spawn").getOwners().removePlayer(servers[1].get("spawn").getOwners().getPlayers().iterator().next());
+        servers[1].get("spawn").getMembers().addGroup("builders");
+        exchangeAll(servers);
+        assertSame(held, servers[0].get("spawn"));
+        assertNull(held.getFlag(Flags.PVP));
+        assertEquals(State.DENY, held.getFlag(Flags.USE));
+        assertTrue(held.getOwners().isEmpty());
+        assertTrue(held.getMembers().containsGroup("builders"));
+        held.getMembers().addPlayer(player);
+        exchangeAll(servers);
+        assertTrue(servers[3].get("spawn").getMembers().containsPlayer(player));
+    }
+
+    @Test
+    void aParentThatIsNotSharedStaysWhereItWasSet() throws Exception {
+        final Server[] servers = sharingSpawn();
+        final ProtectedRegion town = servers[0].define("town", 50);
+        servers[0].get("spawn").setParent(town);
+        exchangeAll(servers);
+        assertSame(town, servers[0].get("spawn").getParent());
+        assertEquals(1, servers[0].said.size());
+        assertEquals(1, servers[1].said.size());
+        servers[1].get("spawn").setPriority(3);
+        exchangeAll(servers);
+        assertSame(town, servers[0].get("spawn").getParent());
+        assertEquals(3, servers[0].get("spawn").getPriority());
+        servers[0].sync.share(WORLD, "town");
+        exchangeAll(servers);
+        assertSame(servers[2].get("town"), servers[2].get("spawn").getParent());
+    }
+
+    @Test
+    void aRegionSharedAgainWhileAServerWasOffDoesNotReplaceItsOwn() throws Exception {
+        final Server[] servers = sharingSpawn();
+        servers[0].sync.release(WORLD, "spawn");
+        servers[0].get("spawn").setPriority(9);
+        servers[0].sync.share(WORLD, "spawn");
+        servers[3].restart();
+        exchangeAll(servers);
+        assertEquals(0, servers[3].get("spawn").getPriority());
+        assertEquals(1, servers[3].sync.inTheWay().size());
+        servers[0].regions.removeRegion("spawn");
+        exchangeAll(servers);
+        assertTrue(servers[3].regions.hasRegion("spawn"));
+    }
+
+    @Test
+    void anEditDoesNotShareARegionAgainThatSomebodyReleased() throws Exception {
+        final Server[] servers = sharingSpawn();
+        servers[0].sync.release(WORLD, "spawn");
+        servers[1].get("spawn").setPriority(5);
+        exchangeAll(servers);
+        assertEquals(SharedTable.State.RELEASED, database.row("spawn").state());
+        assertEquals(5, servers[1].get("spawn").getPriority());
+        assertEquals(0, servers[0].get("spawn").getPriority());
+        assertTrue(servers[0].sync.inTheWay().isEmpty());
+    }
+
+    @Test
+    void theConsoleNeverGetsAnAddress() {
+        assertFalse(SharedRegions.described(new java.sql.SQLException(
+            "No suitable driver found for jdbc:mysql://10.0.0.5/x?password=hunter2")).contains("hunter2"));
+        assertEquals("SQLException: Communications link failure",
+            SharedRegions.described(new java.sql.SQLException("Communications link failure\n\nThe last packet")));
     }
 
     @Test
@@ -444,7 +566,9 @@ class SharedSyncTest {
                             && Arrays.stream(servers).noneMatch(s -> s.regions.hasRegion(id))) {
                             server.define(id, step);
                             try {
-                                server.sync.share(WORLD, id);
+                                if (server.sync.share(WORLD, id) == Outcome.TAKEN) {
+                                    server.regions.removeRegion(id);
+                                }
                             } catch (final IOException _) {
                                 continue;
                             }
@@ -501,6 +625,9 @@ class SharedSyncTest {
             assertEquals(writes, database.writes, "still writing, seed " + seed);
             for (final Server server : servers) {
                 assertEquals(described(servers[0]), described(server), "seed " + seed);
+                assertEquals(database.rows.values().stream().filter(row -> row.state() == SharedTable.State.SHARED).count(),
+                    described(server).lines().count(), "seed " + seed);
+                assertTrue(outages || server.regions.size() == described(server).lines().count(), "seed " + seed);
             }
         }
     }
@@ -508,6 +635,9 @@ class SharedSyncTest {
     private static String described(final Server server) {
         final StringBuilder out = new StringBuilder();
         for (final ProtectedRegion region : server.regions.uwgRegionsById()) {
+            if (!server.sync.isShared(WORLD, region.getId())) {
+                continue;
+            }
             out.append(region.getId()).append(' ').append(region.getMinimumPoint()).append(' ').append(region.getPriority()).append(' ')
                 .append(region.getParent() == null ? "-" : region.getParent().getId()).append(' ')
                 .append(new java.util.TreeSet<>(region.getMembers().getPlayers())).append('\n');

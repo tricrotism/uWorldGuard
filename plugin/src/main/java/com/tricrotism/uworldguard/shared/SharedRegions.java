@@ -20,10 +20,11 @@ import org.bukkit.plugin.Plugin;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.time.Duration;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.logging.Level;
 
 /**
  * Runs {@link SharedSync} while the server runs, and refuses edits of shared regions that could not reach
@@ -53,12 +54,25 @@ public final class SharedRegions implements Listener {
     private long said;
     private @Nullable ScheduledTask task;
 
+    private static final String NAMES_FILE = "shared-regions.yml";
+
+    /**
+     * For a server that starts with sharing off. Its copies are regions of its own from now on, so they
+     * are not replaced without a word when sharing is turned on again.
+     */
+    public static void forget(final Plugin plugin) {
+        try {
+            Files.deleteIfExists(plugin.getDataFolder().toPath().resolve(NAMES_FILE));
+        } catch (final IOException e) {
+            plugin.getLogger().warning(NAMES_FILE + " cannot be deleted: " + e);
+        }
+    }
+
     public SharedRegions(final Plugin plugin, final RegionContainerImpl container, final Settings settings) {
         this.plugin = plugin;
         this.container = container;
         this.group = settings.sharedGroup();
-        this.names = new SharedNames(plugin.getDataFolder().toPath().resolve("shared-regions.yml"), group,
-            plugin.getLogger()::warning);
+        this.names = new SharedNames(plugin.getDataFolder().toPath().resolve(NAMES_FILE), group, plugin.getLogger()::warning);
         this.table = new MySqlSharedTable(settings.sharedUrl(), settings.sharedUser(), settings.sharedPassword(), group);
         this.sync = new SharedSync(table, names, plugin.getLogger()::warning);
     }
@@ -104,8 +118,19 @@ public final class SharedRegions implements Listener {
         }
         failing = true;
         said = now;
-        plugin.getLogger().log(Level.WARNING, "The database of the shared regions (shared-regions in config.yml) does not"
-            + " answer. They still protect as before, but nobody can edit them until it does. uWorldGuard keeps trying.", e);
+        plugin.getLogger().warning("The database of the shared regions (shared-regions in config.yml) does not answer. They"
+            + " still protect as before, but nobody can edit them until it does. uWorldGuard keeps trying. The error is "
+            + described(e) + ".");
+    }
+
+    /**
+     * An error for the console. Drivers put the whole address into some of theirs, and an address can
+     * hold the password.
+     */
+    static String described(final Exception e) {
+        final String message = String.valueOf(e.getMessage());
+        final String line = message.lines().findFirst().orElse("");
+        return e.getClass().getSimpleName() + (message.contains("jdbc:") ? ", check the url" : ": " + line);
     }
 
     /**
@@ -123,8 +148,8 @@ public final class SharedRegions implements Listener {
             try {
                 sync.sendLast();
             } catch (final Exception e) {
-                plugin.getLogger().log(Level.WARNING, "The last edits of shared regions could not be sent. The other servers do"
-                    + " not have them, and this one will take over what they have.", e);
+                plugin.getLogger().warning("The last edits of shared regions could not be sent. The other servers do not have"
+                    + " them, and this one will take over what they have. The error is " + described(e) + ".");
             }
             table.close();
         });

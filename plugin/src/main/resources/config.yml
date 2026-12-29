@@ -52,7 +52,7 @@ shared-regions:
     enabled: false
     # Servers with the same group share. Letters, digits, - and _.
     group: ""
-    # For example "jdbc:mysql://10.0.0.5:3306/uworldguard"
+    # For example "jdbc:mysql://10.0.0.5:3306/uworldguard", for MariaDB too.
     url: ""
     user: ""
     password: ""

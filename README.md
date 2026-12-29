@@ -752,8 +752,9 @@ else stays on its own server.
 - **Database down.** Shared regions still protect, also after a restart, but nobody can edit them until it is back. If
   another plugin edits one meanwhile and another server does too, the other server's version counts.
 - A flag of a plugin only some servers have is kept by the others, but only works where that plugin is.
-- Turning `enabled` off on one server leaves it with its own copies. When it is turned on again, it takes over what the
-  others have.
+- Turning `enabled` off on one server leaves it with its own copies. When it is turned on again, copies that still say the
+  same are shared again, and the others count as regions of its own until you run `/wg shared take <id>`.
+- The address starts with `jdbc:mysql:` for MariaDB too.
 
 The regions are also in each server's normal storage. Which of them are shared is in `shared-regions.yml`.
 

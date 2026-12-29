@@ -42,13 +42,17 @@ public final class SharedSync {
      * failed yet, and an edit made meanwhile might never reach the others.
      */
     private static final long ANSWER_LASTS_NANOS = TimeUnit.SECONDS.toNanos(8);
+    /**
+     * What follows a region's shape in its text, at the indent only the region itself has it at.
+     */
+    private static final String AFTER_SHAPE = "\n    priority: ";
 
     /**
      * One region as it was last exchanged.
      *
      * @param lostParent a parent the others have and this server does not
      */
-    private record Exchanged(long revision, String text, @Nullable String lostParent) {}
+    private record Exchanged(long origin, long revision, String text, @Nullable String lostParent) {}
 
     /**
      * What has been exchanged for one loaded world. A world that is loaded again gets a new one.
@@ -70,6 +74,10 @@ public final class SharedSync {
      * Shared regions this server has another region in the place of, by world.
      */
     private final Map<String, Set<String>> inTheWay = new TreeMap<>();
+    /**
+     * Children whose parent is not on every server, by world, so each is named once.
+     */
+    private final Map<String, Set<String>> apart = new HashMap<>();
     /**
      * Rows this version cannot read, so each is named once.
      */
@@ -117,12 +125,12 @@ public final class SharedSync {
                 send();
             }
             for (final Row row : table.since(back ? 0 : seen)) {
-                rows.computeIfAbsent(row.world(), _ -> new HashMap<>()).put(row.id(), row);
+                remember(row);
                 seen = Math.max(seen, row.revision());
             }
             follow(open);
             for (final Map.Entry<String, Synced> world : worlds.entrySet()) {
-                takeIn(world.getKey(), world.getValue());
+                takeIn(world.getKey(), world.getValue(), back);
             }
             unanswered.clear();
             if (back) {
@@ -156,6 +164,10 @@ public final class SharedSync {
         open.forEach((name, manager) -> worlds.computeIfAbsent(name, _ -> new Synced(manager, new HashMap<>())));
     }
 
+    /**
+     * An edit of a region somebody has stopped sharing meanwhile is not written. It stays here, and the
+     * fetch that follows brings the news.
+     */
     private void send() throws Exception {
         for (final Map.Entry<String, Synced> entry : worlds.entrySet()) {
             final String world = entry.getKey();
@@ -166,10 +178,12 @@ public final class SharedSync {
                 final Exchanged last = shared.getValue();
                 final ProtectedRegion region = manager.getRegion(id);
                 if (region == null) {
-                    final long revision = table.write(world, id, State.REMOVED, null, "");
-                    remember(new Row(world, id, revision, State.REMOVED, null, ""));
-                    names.remove(world, id);
-                    i.remove();
+                    final long revision = table.write(world, id, last.origin(), State.REMOVED, null, "");
+                    if (revision >= 0) {
+                        remember(new Row(world, id, last.origin(), revision, State.REMOVED, null, ""));
+                        names.remove(world, id);
+                        i.remove();
+                    }
                     continue;
                 }
                 final String text = serializer.toYaml(region);
@@ -177,9 +191,11 @@ public final class SharedSync {
                     continue;
                 }
                 final String parent = region.getParent() == null ? last.lostParent() : lower(region.getParent().getId());
-                final long revision = table.write(world, id, State.SHARED, parent, text);
-                remember(new Row(world, id, revision, State.SHARED, parent, text));
-                shared.setValue(new Exchanged(revision, text, region.getParent() == null ? parent : null));
+                final long revision = table.write(world, id, last.origin(), State.SHARED, parent, text);
+                if (revision >= 0) {
+                    remember(new Row(world, id, last.origin(), revision, State.SHARED, parent, text));
+                    shared.setValue(new Exchanged(last.origin(), revision, text, region.getParent() == null ? parent : null));
+                }
             }
         }
     }
@@ -188,12 +204,12 @@ public final class SharedSync {
         rows.computeIfAbsent(row.world(), _ -> new HashMap<>()).put(row.id(), row);
     }
 
-    private void takeIn(final String world, final Synced synced) {
+    private void takeIn(final String world, final Synced synced, final boolean back) {
         final Map<String, Row> known = rows.getOrDefault(world, Map.of());
         final Set<String> blocked = new HashSet<>();
         final Set<String> begun = new HashSet<>();
         for (final Row row : List.copyOf(known.values())) {
-            takeIn(row, known, synced, begun, blocked);
+            takeIn(row, known, synced, begun, blocked, back);
         }
         link(known, synced);
         final Set<String> before = inTheWay.getOrDefault(world, Set.of());
@@ -209,10 +225,12 @@ public final class SharedSync {
         } else {
             inTheWay.put(world, blocked);
         }
+        nameThoseApart(world, synced);
     }
 
     private void takeIn(
-        final Row row, final Map<String, Row> known, final Synced synced, final Set<String> begun, final Set<String> blocked
+        final Row row, final Map<String, Row> known, final Synced synced, final Set<String> begun, final Set<String> blocked,
+        final boolean back
     ) {
         if (!begun.add(row.id())) {
             return;
@@ -224,33 +242,47 @@ public final class SharedSync {
         if (row.state() == State.SHARED) {
             final Row parent = row.parent() == null ? null : known.get(row.parent());
             if (parent != null) {
-                takeIn(parent, known, synced, begun, blocked);
+                takeIn(parent, known, synced, begun, blocked, back);
             }
-            place(row, last, synced, blocked);
+            place(row, last, synced, blocked, back);
             return;
         }
-        final boolean had = names.remove(row.world(), row.id());
+        final boolean same = names.isFrom(row.world(), row.id(), row.origin());
+        names.remove(row.world(), row.id());
         synced.regions().remove(row.id());
-        if (had && row.state() == State.REMOVED) {
+        if (same && row.state() == State.REMOVED) {
             removeWithoutEcho(row.id(), synced);
         }
     }
 
     /**
-     * Puts the shared region into the world. Its text is noted before anybody can edit it, so an edit
-     * made right after it is found.
+     * Brings the region in the world to what the row says. The text it then has is noted before, so an
+     * edit made meanwhile differs from it and is sent.
      */
-    private void place(final Row row, final @Nullable Exchanged last, final Synced synced, final Set<String> blocked) {
+    private void place(
+        final Row row, final @Nullable Exchanged last, final Synced synced, final Set<String> blocked, final boolean back
+    ) {
         final RegionManager manager = synced.manager();
         final ProtectedRegion present = manager.getRegion(row.id());
         if (present != null && last == null && row.data().equals(unanswered.get(row.world() + '/' + row.id()))) {
-            synced.regions().put(row.id(), new Exchanged(row.revision(), row.data(), null));
-            names.add(row.world(), row.id());
+            synced.regions().put(row.id(), new Exchanged(row.origin(), row.revision(), row.data(), null));
+            names.add(row.world(), row.id(), row.origin());
             return;
         }
-        final ProtectedRegion region;
+        final String here = present == null ? null : serializer.toYaml(present);
+        if (present != null && !row.data().equals(here) && !names.isFrom(row.world(), row.id(), row.origin())) {
+            names.remove(row.world(), row.id());
+            synced.regions().remove(row.id());
+            blocked.add(row.id());
+            return;
+        }
+        final boolean edited = last != null && last.origin() == row.origin() && !last.text().equals(here);
+        if (edited && !back) {
+            return;
+        }
+        final ProtectedRegion wanted;
         try {
-            region = serializer.readSingle(row.data(), row.id(), row.parent());
+            wanted = serializer.readSingle(row.data(), row.id(), row.parent());
         } catch (final InvalidConfigurationException | RuntimeException e) {
             if (unreadable.add(row)) {
                 log.accept("The shared region '" + row.id() + "' in world '" + row.world() + "' cannot be read, so this server"
@@ -258,48 +290,66 @@ public final class SharedSync {
             }
             return;
         }
-        if (present != null && last == null && !names.contains(row.world(), row.id())
-            && !serializer.toYaml(present).equals(row.data())) {
-            blocked.add(row.id());
-            return;
-        }
-        final String here = present == null || last == null ? null : serializer.toYaml(present);
-        if (here != null && !here.equals(last.text()) && !here.equals(row.data())) {
+        if (edited && !row.data().equals(here)) {
             log.accept("Region '" + row.id() + "' in world '" + row.world() + "' was edited here while the database did not"
                 + " answer, and on another server too. The other server's version counts.");
         }
-        final ProtectedRegion parent = row.parent() == null || !synced.regions().containsKey(row.parent()) ? null
-            : manager.getRegion(row.parent());
-        String lostParent = row.parent();
+        final ProtectedRegion parent = parentOf(row, present, synced);
         if (parent != null) {
             try {
-                region.setParent(parent);
-                lostParent = null;
+                wanted.setParent(parent);
             } catch (final IllegalArgumentException _) {
-                region.setParent(null);
+                wanted.setParent(null);
             }
         }
-        final String text = serializer.toYaml(region);
+        final String text = serializer.toYaml(wanted);
+        final String lostParent = wanted.getParent() == null ? row.parent() : null;
+        names.add(row.world(), row.id(), row.origin());
+        synced.regions().put(row.id(), new Exchanged(row.origin(), row.revision(), text, lostParent));
         try {
-            manager.addRegion(region);
+            if (here != null && shapeOf(here).equals(shapeOf(text))) {
+                RegionUpdate.apply(manager, present, wanted);
+                wanted.setParent(null);
+            } else {
+                manager.addRegion(wanted);
+            }
         } catch (final IllegalArgumentException _) {
-            region.setParent(null);
-            manager.addRegion(region);
+            wanted.setParent(null);
+            synced.regions().put(row.id(), new Exchanged(row.origin(), row.revision(), serializer.toYaml(wanted), row.parent()));
+            manager.addRegion(wanted);
         }
-        names.add(row.world(), row.id());
-        synced.regions().put(row.id(), new Exchanged(row.revision(), text, lostParent));
+    }
+
+    /**
+     * A parent only this server has, such as one another plugin set, stays as long as the row names it.
+     */
+    private static @Nullable ProtectedRegion parentOf(final Row row, final @Nullable ProtectedRegion present, final Synced synced) {
+        if (row.parent() == null) {
+            return null;
+        }
+        if (synced.regions().containsKey(row.parent())) {
+            return synced.manager().getRegion(row.parent());
+        }
+        final ProtectedRegion own = present == null ? null : present.getParent();
+        return own != null && lower(own.getId()).equals(row.parent()) ? own : null;
+    }
+
+    private static String shapeOf(final String text) {
+        final int end = text.indexOf(AFTER_SHAPE);
+        return end < 0 ? text : text.substring(0, end);
     }
 
     /**
      * Gives every region the parent the rows say, once this server has it. Two servers can each make the
      * other's region a parent at the same moment, which closes a circle. All of them have to break it at
      * the same place, so the links count in the order they were written and one that closes a circle is
-     * left out.
+     * left out. A parent that is not shared is left alone.
      */
     private void link(final Map<String, Row> known, final Synced synced) {
         final List<Row> children = new ArrayList<>();
         for (final Row row : known.values()) {
-            if (row.state() == State.SHARED && row.parent() != null) {
+            final Row parent = row.state() == State.SHARED && row.parent() != null ? known.get(row.parent()) : null;
+            if (parent != null && parent.state() == State.SHARED) {
                 children.add(row);
             }
         }
@@ -309,22 +359,20 @@ public final class SharedSync {
         children.sort(Comparator.comparingLong(Row::revision));
         final Map<String, String> links = new HashMap<>();
         for (final Row row : children) {
-            final Row parent = known.get(row.parent());
-            String up = parent == null || parent.state() != State.SHARED ? null : row.parent();
+            String up = row.parent();
             while (up != null && !up.equals(row.id())) {
                 up = links.get(up);
             }
-            if (up == null && parent != null && parent.state() == State.SHARED) {
+            if (up == null) {
                 links.put(row.id(), row.parent());
             }
         }
+        children.removeIf(row -> links.containsKey(row.id()) && !synced.regions().containsKey(row.parent()));
         for (final Row row : children) {
-            final String wanted = links.get(row.id());
-            link(row, wanted == null || !synced.regions().containsKey(wanted) ? null : wanted, true, synced);
+            link(row, links.get(row.id()), true, synced);
         }
         for (final Row row : children) {
-            final String wanted = links.get(row.id());
-            link(row, wanted == null || !synced.regions().containsKey(wanted) ? null : wanted, false, synced);
+            link(row, links.get(row.id()), false, synced);
         }
     }
 
@@ -348,8 +396,39 @@ public final class SharedSync {
         } catch (final IllegalArgumentException _) {
             return;
         }
-        synced.regions().put(row.id(),
-            new Exchanged(last.revision(), serializer.toYaml(child), child.getParent() == null ? row.parent() : null));
+        synced.regions().put(row.id(), new Exchanged(last.origin(), last.revision(), serializer.toYaml(child),
+            child.getParent() == null ? row.parent() : null));
+    }
+
+    /**
+     * A child without its parent has none of the parent's flags, owners and members, so an admin has to
+     * hear of it.
+     */
+    private void nameThoseApart(final String world, final Synced synced) {
+        final Set<String> now = new HashSet<>();
+        final Set<String> before = apart.getOrDefault(world, Set.of());
+        for (final Map.Entry<String, Exchanged> entry : synced.regions().entrySet()) {
+            final String id = entry.getKey();
+            final String lost = entry.getValue().lostParent();
+            final ProtectedRegion region = synced.manager().getRegion(id);
+            final ProtectedRegion parent = region == null ? null : region.getParent();
+            if (lost != null) {
+                now.add(id);
+                if (!before.contains(id)) {
+                    log.accept("The shared region '" + id + "' in world '" + world + "' has the parent '" + lost + "' on the other"
+                        + " servers, but not here, so it has none of that region's flags, owners and members on this server."
+                        + " Look at /uwg shared.");
+                }
+            } else if (parent != null && !synced.regions().containsKey(lower(parent.getId()))) {
+                now.add(id);
+                if (!before.contains(id)) {
+                    log.accept("The shared region '" + id + "' in world '" + world + "' has the parent '" + parent.getId()
+                        + "', which is not shared, so the other servers have it without that region's flags, owners and"
+                        + " members. Run /uwg share " + parent.getId() + " -w " + world + ".");
+                }
+            }
+        }
+        apart.put(world, now);
     }
 
     /**
@@ -373,7 +452,7 @@ public final class SharedSync {
             final ProtectedRegion orphan = synced.manager().getRegion(child);
             if (orphan != null) {
                 synced.regions().computeIfPresent(child,
-                    (_, last) -> new Exchanged(last.revision(), serializer.toYaml(orphan), null));
+                    (_, last) -> new Exchanged(last.origin(), last.revision(), serializer.toYaml(orphan), null));
             }
         }
     }
@@ -409,9 +488,9 @@ public final class SharedSync {
         if (revision < 0) {
             return Outcome.TAKEN;
         }
-        remember(new Row(world, id, revision, State.SHARED, parentId, text));
-        synced.regions().put(id, new Exchanged(revision, text, null));
-        names.add(world, id);
+        remember(new Row(world, id, revision, revision, State.SHARED, parentId, text));
+        synced.regions().put(id, new Exchanged(revision, revision, text, null));
+        names.add(world, id, revision);
         names.save();
         return Outcome.DONE;
     }
@@ -425,17 +504,20 @@ public final class SharedSync {
         if (!isAnswering() || synced == null) {
             return Outcome.NOT_ANSWERING;
         }
-        if (!synced.regions().containsKey(id)) {
+        final Exchanged last = synced.regions().get(id);
+        if (last == null) {
             return Outcome.NOT_SHARED;
         }
-        for (final String other : synced.regions().keySet()) {
-            final ProtectedRegion region = synced.manager().getRegion(other);
-            if (region != null && region.getParent() != null && lower(region.getParent().getId()).equals(id)) {
+        for (final Row row : rows.getOrDefault(world, Map.of()).values()) {
+            if (row.state() == State.SHARED && id.equals(row.parent())) {
                 return Outcome.HAS_SHARED_CHILD;
             }
         }
-        final long revision = reach(() -> table.write(world, id, State.RELEASED, null, ""));
-        remember(new Row(world, id, revision, State.RELEASED, null, ""));
+        final long revision = reach(() -> table.write(world, id, last.origin(), State.RELEASED, null, ""));
+        if (revision < 0) {
+            return Outcome.NOT_SHARED;
+        }
+        remember(new Row(world, id, last.origin(), revision, State.RELEASED, null, ""));
         synced.regions().remove(id);
         names.remove(world, id);
         names.save();
@@ -451,11 +533,12 @@ public final class SharedSync {
         if (!isAnswering() || synced == null) {
             return Outcome.NOT_ANSWERING;
         }
-        if (!inTheWay.getOrDefault(world, Set.of()).contains(id)) {
+        final Row row = rows.getOrDefault(world, Map.of()).get(id);
+        if (row == null || !inTheWay.getOrDefault(world, Set.of()).contains(id)) {
             return Outcome.NOT_FOUND;
         }
-        names.add(world, id);
-        takeIn(world, synced);
+        names.add(world, id, row.origin());
+        takeIn(world, synced, false);
         names.save();
         return synced.regions().containsKey(id) ? Outcome.DONE : Outcome.NOT_FOUND;
     }
