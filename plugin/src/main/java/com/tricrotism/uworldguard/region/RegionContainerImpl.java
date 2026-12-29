@@ -210,6 +210,7 @@ public final class RegionContainerImpl implements RegionContainer {
      * Set when the final saves begin, which take over from the planned tries.
      */
     private volatile boolean stopping;
+    private volatile BiConsumer<World, Boolean> unloadWatcher = (_, _) -> {};
     /**
      * True until the server's first tick. This plugin enables at {@code STARTUP}, before any world
      * exists, so every startup world arrives through {@link #load}. Those load in place, the way
@@ -741,6 +742,7 @@ public final class RegionContainerImpl implements RegionContainer {
             return;
         }
         if (removed.lock() != null) {
+            unloadWatcher.accept(world, true);
             return;
         }
         final String name = removed.name();
@@ -749,6 +751,15 @@ public final class RegionContainerImpl implements RegionContainer {
         final UnloadSave save = new UnloadSave(name, manager);
         unloadSaves.put(name, save);
         plugin.getServer().getAsyncScheduler().runNow(plugin, _ -> trySave(save));
+        unloadWatcher.accept(world, false);
+    }
+
+    /**
+     * @param watcher told of every world that is unloaded from now on, on the thread that unloads it, and
+     *                whether it was locked. Must not keep the world
+     */
+    public void watchUnloads(final BiConsumer<World, Boolean> watcher) {
+        unloadWatcher = watcher;
     }
 
     /**
