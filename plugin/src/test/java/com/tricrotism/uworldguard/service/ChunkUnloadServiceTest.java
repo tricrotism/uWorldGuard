@@ -20,7 +20,9 @@ import org.mockbukkit.mockbukkit.entity.PlayerMock;
 import org.mockbukkit.mockbukkit.plugin.PluginMock;
 import org.mockbukkit.mockbukkit.world.WorldMock;
 
+import java.io.IOException;
 import java.util.*;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -334,5 +336,59 @@ class ChunkUnloadServiceTest {
         assertNotSame(manager, container.get(world));
         server.getScheduler().performTicks(101);
         assertTrue(world.getPluginChunkTickets(0, 0).isEmpty(), "the regions loaded again hold no deny");
+    }
+
+    /**
+     * The other world uses the flag all along, so every pass looks at the locked one too. The unlock is
+     * polled for, since MockBukkit's wait for async tasks also cancels the reconcile.
+     */
+    @Test
+    void aWorldThatUnlocksHoldsItsChunksFromThenOn() throws InterruptedException {
+        final ServerMock server = MockBukkit.mock();
+        final PluginMock plugin = MockBukkit.createMockPlugin("uWorldGuard");
+        final TicketWorld[] worlds = {new TicketWorld(), new TicketWorld()};
+        for (int i = 0; i < worlds.length; i++) {
+            worlds[i].setName("world" + i);
+            server.addWorld(worlds[i]);
+        }
+        final AtomicBoolean damaged = new AtomicBoolean(true);
+        final RegionContainerImpl container = new RegionContainerImpl(plugin, new RegionStore() {
+            @Override
+            public void load(final String worldName, final RegionManager manager) throws IOException {
+                if (worldName.equals("world1") && damaged.get()) {
+                    throw new IOException("damaged");
+                }
+                final ProtectedCuboidRegion spawn = box("spawn", 0, 0, 1);
+                spawn.setFlag(Flags.CHUNK_UNLOAD, State.DENY);
+                manager.addRegion(spawn);
+            }
+
+            @Override
+            public void save(final String worldName, final RegionManager manager) {}
+        });
+        container.loadAll();
+        final ChunkUnloadService service = new ChunkUnloadService(plugin, container);
+        service.start();
+        server.getScheduler().performTicks(101);
+        final PlayerMock player = server.addPlayer();
+        for (final TicketWorld world : worlds) {
+            player.setLocation(new Location(world, 8.5, 64, 8.5));
+            service.visit(player);
+        }
+        assertTrue(worlds[0].getPluginChunkTickets(0, 0).contains(plugin));
+        assertTrue(worlds[1].getPluginChunkTickets(0, 0).isEmpty(), "a locked world holds nothing");
+
+        damaged.set(false);
+        assertEquals(List.of("world1"), container.retryLocked((_, _) -> {}));
+        for (int i = 0; i < 1_000 && container.get(worlds[1]).isLocked(); i++) {
+            server.getScheduler().performTicks(1);
+            Thread.sleep(5);
+        }
+        assertFalse(container.get(worlds[1]).isLocked());
+        server.getScheduler().performTicks(101);
+        service.visit(player);
+
+        assertTrue(worlds[0].getPluginChunkTickets(0, 0).contains(plugin));
+        assertTrue(worlds[1].getPluginChunkTickets(0, 0).contains(plugin), "its own regions decide now");
     }
 }
