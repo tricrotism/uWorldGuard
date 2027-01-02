@@ -14,7 +14,7 @@ people who do.
 | **Server**    | Paper (Folia-compatible) |
 | **Java**      | 25 or newer              |
 | **Needs**     | PacketEvents             |
-| **Version**   | 1.2.3                    |
+| **Version**   | 1.2.4                    |
 
 ---
 
@@ -22,7 +22,7 @@ people who do.
 
 ### Installing
 
-1. Drop `uWorldGuard-1.2.3.jar` and [PacketEvents](https://modrinth.com/plugin/packetevents) into your `plugins/`
+1. Drop `uWorldGuard-1.2.4.jar` and [PacketEvents](https://modrinth.com/plugin/packetevents) into your `plugins/`
    folder. On 26.4, use PacketEvents 2.15 or newer.
 2. Restart the server. **Not** `/reload`, because this plugin loads at startup.
 
@@ -923,7 +923,7 @@ The API module is published to your local Maven repo:
 repositories { mavenLocal() }
 
 dependencies {
-    compileOnly("com.tricrotism:uworldguard-api:1.2.3")
+    compileOnly("com.tricrotism:uworldguard-api:1.2.4")
 }
 ```
 
